@@ -130,7 +130,7 @@ export async function zapiszZlecenie(orgId: string, actor: string, d: { id: stri
 export interface Oferta {
   id: string; org_id: string; nr: number | null; status: typeof STATUSY_OFERTY[number]; order_id: string | null; client_id: string | null;
   klient: KlientDane; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number; uwagi: string;
-  wyliczenie: Wyliczenie; pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string }[];
+  wyliczenie: Wyliczenie; pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string; zastepuje?: string }[];
   photo_ids: string[]; chat_id: string | null; tg_message_id: string | null; created_at: string; updated_at: string; approved_at: string | null; status_at: string;
 }
 const OF = (o: any): Oferta => ({ ...o, rabat_pct: Number(o.rabat_pct), vat_pct: Number(o.vat_pct) });
@@ -214,6 +214,12 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
                    where id = $1 and org_id = $2`, [id, orgId, nr, klient.id, orderId, actor]);
     if (o.photo_ids.length) await c.query(`update files set linked_type = 'zlecenie', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [orgId, o.photo_ids, orderId]);
     await audit(c, orgId, actor, 'Zatwierdzono ofertę', { id, nr, brutto: w.brutto });
+    // korekta: poprzednia wersja przestaje obowiązywać
+    const zast = o.rozmowa.find(r => r.rodzaj === 'korekta')?.zastepuje;
+    if (zast) {
+      const { rows: [s] } = await c.query(`update offers set status = 'anulowana', status_at = now() where id = $1 and org_id = $2 and status in ('gotowa','wyslana') returning nr`, [zast, orgId]);
+      if (s) await audit(c, orgId, actor, 'Oferta zastąpiona korektą', { id: zast, nr: s.nr, przez: nr });
+    }
     return { nr, order_id: orderId, client_id: klient.id, wyliczenie: w };
   });
 }

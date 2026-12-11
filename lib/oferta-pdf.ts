@@ -46,7 +46,7 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
   const lines = [
     `Dzień dobry${o.klient.imie_nazwisko ? `, ${o.klient.imie_nazwisko.split(' ')[0]}` : ''}!`,
     '',
-    `Przesyłam ofertę nr ${numerOferty(o)}${s.firm_name ? ` od ${s.firm_name}` : ''}:`,
+    `Przesyłam ${o.rozmowa?.some(r => r.rodzaj === 'korekta') ? 'poprawioną ' : ''}ofertę nr ${numerOferty(o)}${s.firm_name ? ` od ${s.firm_name}` : ''}${(t => t ? ` (zastępuje ${t.tekst.replace(/^Korekta oferty /, '')})` : '')(o.rozmowa?.find(r => r.rodzaj === 'korekta'))}:`,
     '',
     ...w.pozycje.map((p, i) => `${i + 1}. ${p.nazwa}${p.opis.includes(',') ? ` – ${p.opis.replace(/^[^,]+, ?/, '')}` : ''}${p.dodatki.length ? `, ${p.dodatki.map(d => d.name.toLowerCase()).join(', ')}` : ''}: ${p.ilosc} szt.${p.razem != null ? ` – ${kwota(p.razem * (1 + o.vat_pct / 100))} brutto` : ''}`),
     w.montaz ? `Montaż: ${kwota(w.montaz.razem * (1 + o.vat_pct / 100))} brutto` : null,

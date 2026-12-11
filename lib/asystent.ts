@@ -36,6 +36,7 @@ Zasady dla akcji „oferta”:
 - dodatki: kody dodatków z katalogu, tylko jeśli wymienione (np. napęd elektryczny, kolor profilu antracyt).
 - montaz: "tak" / "nie" tylko, gdy padło wprost; inaczej zostaw jak w otwartej ofercie ("", jeśli nie było).
 - rabat_pct: tylko, gdy szef poda rabat (inaczej jak w otwartej ofercie, 0 = bez rabatu). uwagi: rzeczy ważne dla oferty, które nie pasują do pól (np. termin, piętro, parapet).
+- Gdy NIE MA otwartej oferty, a jest OSTATNIA ZATWIERDZONA OFERTA i wiadomość ją poprawia („pomyliłem się”, „jednak trzy okna”, „zmień tkaninę”, „dodaj montaż”), ustaw korekta=true, akcja=oferta i zwróć PEŁNY poprawiony stan tej oferty (wszystkie pozycje, z poprawką). Nie pytaj, której oferty to dotyczy. W pozostałych przypadkach korekta=false.
 - nowa=true tylko, gdy szef wyraźnie zaczyna wycenę dla INNEGO klienta, a otwarta oferta jest dla kogoś innego.
 - Ze zdjęć odczytaj wymiary z kartki, liczbę okien, rodzaj okna; wpisz w pozycje. Nie zgaduj wymiarów z samego wyglądu okna.
 - Nie pytaj w polu pytanie o rzeczy, których brak wyłapie kod (produkt, wymiary, tkanina, klient, montaż). Pytanie tylko, gdy coś jest sprzeczne.
@@ -66,12 +67,13 @@ const KLIENT = {
 };
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'dane', 'oferta'],
+  required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'korekta', 'dane', 'oferta'],
   properties: {
     akcja: { type: 'string', enum: ['oferta', ...KLUCZE_AKCJI, 'pytanie'] },
     podsumowanie: { type: 'string', description: 'Jedno krótkie zdanie po polsku, co zrozumiałeś.' },
     pytanie: { ...NUL('string'), description: 'Jedno krótkie pytanie albo "".' },
     polaczono_z_poprzednia: { type: 'boolean' },
+    korekta: { type: 'boolean', description: 'true, gdy wiadomość poprawia OSTATNIĄ ZATWIERDZONĄ OFERTĘ (wtedy akcja=oferta i pełny poprawiony stan w polu oferta).' },
     dane: {
       type: 'object', additionalProperties: false, description: 'Dla akcji zadanie/notatka. Dla oferty zostaw puste ("", 0, pusta lista).',
       required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje'],
@@ -108,7 +110,7 @@ const SCHEMA = {
   },
 };
 interface StanOferty { nowa: boolean; klient: Oferta['klient']; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number | null; uwagi: string | null }
-interface OdpAI { akcja: string; podsumowanie: string; pytanie: string | null; polaczono_z_poprzednia: boolean; dane: Dane; oferta: StanOferty }
+interface OdpAI { akcja: string; podsumowanie: string; pytanie: string | null; polaczono_z_poprzednia: boolean; korekta: boolean; dane: Dane; oferta: StanOferty }
 
 const POMOC = `Jestem asystentem do wycen i spraw firmy. Na pomiarze nagraj głosówkę albo napisz, np.:
 „Kowalski, Lipowa 5, tel. 600 100 200. Salon dwa okna 120 na 150, dzień-noc w kasecie, bambus. Kuchnia 80 na 120, plisa biała. Z montażem.”
@@ -206,6 +208,9 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   // pamięć rozmowy dla zadań/notatek: niedokończona sprawa sprzed max 30 min
   const [pend] = await q<{ text: string; question: string; photo_ids: string[] }>(
     `select text, question, photo_ids from telegram_pending where chat_id = $1 and created_at > now() - interval '30 minutes'`, [ctx.chat_id]);
+  // ostatnia zatwierdzona oferta z tego czatu: można ją jeszcze poprawić („pomyliłem się, są 3 okna”)
+  const [ostatnia] = szkic ? [] : await q<Oferta>(`select * from offers where org_id = $1 and user_id = $2 and status in ('gotowa','wyslana')
+      and approved_at > now() - interval '3 days' order by approved_at desc limit 1`, [ctx.org_id, ctx.user_id]);
   const katalog = await wczytajKatalog(ctx.org_id);
   const klienci = await q<{ name: string; phone: string; address: string }>(`select name, phone, address from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
 
@@ -221,6 +226,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
     klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address].filter(Boolean).join(', ')}`).join('\n')}` : null,
     szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: szkic.klient, pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: szkic.montaz === true ? 'tak' : szkic.montaz === false ? 'nie' : '', rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
     szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
+    ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: ostatnia.klient, pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: ostatnia.montaz === true ? 'tak' : ostatnia.montaz === false ? 'nie' : '', rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
     !szkic && pend && `NIEDOKOŃCZONA NOTATKA:\n${pend.text}\n\nTwoje pytanie: ${pend.question}`,
     `${szkic || pend ? 'NOWA WIADOMOŚĆ' : 'Wiadomość'} (${w.rodzaj === 'glos' ? 'transkrypcja głosówki' : w.rodzaj}):\n${w.tekst || '(samo zdjęcie, bez podpisu)'}`,
   ].filter(Boolean).join('\n\n') });
@@ -228,12 +234,12 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   const { dane: surowe, model } = await zapytajJSON<OdpAI>({ system: SYSTEM(katalogDlaAI(katalog)), tresc, schema: SCHEMA });
   const d = zNulami(surowe) as OdpAI;
 
-  if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w);
+  if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);
   return obsluzAkcje(ctx, pend, d, w, model);
 }
 
 // ---------- tryb oferty ----------
-async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wejscie) {
+async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wejscie, korygowana: Oferta | null = null) {
   const wpis = { kto: 'szef', rodzaj: w.rodzaj, tekst: w.tekst || '(zdjęcie)', at: new Date().toISOString() };
   if (szkic && d.akcja === 'oferta' && d.oferta.nowa) {
     await q(`update offers set chat_id = null where id = $1`, [szkic.id]);
@@ -241,6 +247,16 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
     szkic = null;
   }
   let id = szkic?.id;
+  if (!id && korygowana) {
+    // korekta zatwierdzonej oferty: nowy szkic z jej danymi; po zatwierdzeniu zastąpi poprzednią (ta sama sprawa, nowy numer)
+    const k = korygowana, nr = `${k.nr}/${new Date(k.approved_at ?? Date.now()).getFullYear()}`;
+    const start = [{ kto: 'bot', rodzaj: 'korekta', tekst: `Korekta oferty nr ${nr}`, at: new Date().toISOString(), zastepuje: k.id }];
+    [{ id }] = await q<{ id: string }>(`insert into offers (org_id, chat_id, user_id, client_id, order_id, klient, pozycje, montaz, rabat_pct, vat_pct, uwagi, photo_ids, rozmowa, created_by)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
+      [ctx.org_id, ctx.chat_id, ctx.user_id, k.client_id, k.order_id, JSON.stringify(k.klient), JSON.stringify(k.pozycje), k.montaz, k.rabat_pct, k.vat_pct, k.uwagi, k.photo_ids, JSON.stringify(start), actor(ctx)]);
+    await audit(pool, ctx.org_id, actor(ctx), 'Korekta oferty (szkic)', { id, zastepuje: k.id, nr: k.nr });
+    await send(ctx.chat_id, `✏️ Poprawiam ofertę nr ${nr}. Po zatwierdzeniu nowa wersja zastąpi poprzednią.`);
+  }
   if (!id) {
     const s = await getSettings(pool, ctx.org_id);
     [{ id }] = await q<{ id: string }>(`insert into offers (org_id, chat_id, user_id, vat_pct, created_by) values ($1,$2,$3,$4,$5) returning id`,
