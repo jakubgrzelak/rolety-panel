@@ -16,25 +16,36 @@ export const pool = g.__appPool ??= new pg.Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: ssl(),
   max: Number(process.env.DB_POOL || (process.env.VERCEL ? 1 : 5)),
+  // Na Vercelu funkcja „usypia” między zapytaniami, a pooler Supabase zamyka bezczynne połączenia.
+  // Krótki czas bezczynności + obsługa błędu: zerwane połączenie nie wywraca całego procesu.
+  idleTimeoutMillis: process.env.VERCEL ? 5_000 : 30_000,
+  connectionTimeoutMillis: 10_000,
 });
+if (!g.__appPool!.listenerCount('error')) pool.on('error', e => console.error('DB (bezczynne połączenie):', e.message));
+
+const zerwane = (e: unknown) => /Connection terminated|ECONNRESET|EPIPE|Client has encountered a connection error|connection.*(closed|ended)/i.test(String((e as Error)?.message ?? e));
 
 export type Tx = pg.PoolClient;
 
 export async function q<T = any>(sql: string, params: unknown[] = []): Promise<T[]> {
-  return (await pool.query(sql, params)).rows as T[];
+  try { return (await pool.query(sql, params)).rows as T[]; }
+  catch (e) { if (!zerwane(e)) throw e; return (await pool.query(sql, params)).rows as T[]; }   // jedna ponowna próba na świeżym połączeniu
 }
 
 export async function tx<T>(fn: (c: Tx) => Promise<T>): Promise<T> {
-  const c = await pool.connect();
+  let c = await pool.connect();
+  try { await c.query('begin'); }
+  catch (e) { c.release(true); if (!zerwane(e)) throw e; c = await pool.connect(); await c.query('begin'); }
+  let zly = false;
   try {
-    await c.query('begin');
     const r = await fn(c);
     await c.query('commit');
     return r;
   } catch (e) {
-    await c.query('rollback');
+    zly = zerwane(e);
+    await c.query('rollback').catch(() => {});
     throw e;
   } finally {
-    c.release();
+    c.release(zly);
   }
 }
