@@ -6,7 +6,7 @@
 //  2. Inne sprawy (zadanie, notatka) jak w szablonie: propozycja → zatwierdzenie.
 import { pool, q, tx } from './db.ts';
 import { audit, chatContext, raiseAlert, redeemTelegramCode, getSettings, type ChatCtx } from './service.ts';
-import { AKCJE, KLUCZE_AKCJI, type Dane } from './akcje.ts';
+import { AKCJE, KLUCZE_AKCJI, NOWE_STATUSY, type Dane } from './akcje.ts';
 import { aiEnabled, AIBlad, obraz, zapytajJSON, type Tresc } from './ai.ts';
 import { transkrybuj, transkrypcjaDostepna } from './transkrypcja.ts';
 import { readFile, storageDostepny, upload } from './storage.ts';
@@ -26,6 +26,7 @@ Wybierz JEDNĄ akcję:
 - oferta: wszystko, co dotyczy wyceny dla klienta: wymiary okien, produkty, tkaniny, kolory, dane klienta, montaż, rabat, poprawki do otwartej oferty. Gdy jest OTWARTA OFERTA, nowa wiadomość prawie zawsze ją uzupełnia lub poprawia.
 ${KLUCZE_AKCJI.map(k => `- ${k}: ${AKCJE[k].opis}`).join('\n')}
 - pytanie: gdy naprawdę nie wiadomo, o co chodzi.
+Gdy szef mówi, że klient przyjął / odrzucił ofertę, albo że materiał zamówiony, w produkcji, gotowe do montażu, zamontowane: wybierz akcję status (nie notatkę) i wpisz numer z list poniżej (dopasuj po kliencie, gdy nie poda numeru).
 
 Zasady dla akcji „oferta”:
 - W polu oferta zwróć PEŁNY, aktualny stan oferty: wszystkie pozycje (także te z otwartej oferty, których wiadomość nie zmienia) i dane klienta. Nie gub niczego.
@@ -76,10 +77,13 @@ const SCHEMA = {
     korekta: { type: 'boolean', description: 'true, gdy wiadomość poprawia OSTATNIĄ ZATWIERDZONĄ OFERTĘ (wtedy akcja=oferta i pełny poprawiony stan w polu oferta).' },
     dane: {
       type: 'object', additionalProperties: false, description: 'Dla akcji zadanie/notatka. Dla oferty zostaw puste ("", 0, pusta lista).',
-      required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje'],
+      required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje', 'nr_oferty', 'nr_zlecenia', 'nowy_status'],
       properties: {
         tytul: NUL('string'), opis: NUL('string'), klient: KLIENT,
         termin_iso: { ...NUL('string'), description: 'ISO 8601 z przesunięciem strefy, np. 2026-12-17T10:00:00+01:00' },
+        nr_oferty: { type: 'integer', description: 'Dla akcji status: numer oferty (0 = brak)' },
+        nr_zlecenia: { type: 'integer', description: 'Dla akcji status: numer zlecenia (0 = brak)' },
+        nowy_status: { type: 'string', enum: ['', ...NOWE_STATUSY], description: 'Dla akcji status' },
         termin_dokladny: { type: 'boolean' }, czas_min: NUL('integer'), kwota_zl: NUL('number'),
         pozycje: {
           type: 'array',
@@ -211,6 +215,12 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   // ostatnia zatwierdzona oferta z tego czatu: można ją jeszcze poprawić („pomyliłem się, są 3 okna”)
   const [ostatnia] = szkic ? [] : await q<Oferta>(`select * from offers where org_id = $1 and user_id = $2 and status in ('gotowa','wyslana')
       and approved_at > now() - interval '3 days' order by approved_at desc limit 1`, [ctx.org_id, ctx.user_id]);
+  const otwarte = await q<{ nr: number; status: string; klient: string; zl: number | null; etap: string | null }>(
+    `select f.nr, f.status, coalesce(f.klient->>'imie_nazwisko', '') klient, z.nr zl, z.stage etap from offers f left join orders z on z.id = f.order_id
+      where f.org_id = $1 and f.status in ('gotowa','wyslana','przyjeta') order by f.approved_at desc limit 15`, [ctx.org_id]);
+  const zlecenia = await q<{ nr: number; stage: string; name: string | null; title: string }>(
+    `select z.nr, z.stage, c.name, z.title from orders z left join clients c on c.id = z.client_id
+      where z.org_id = $1 and z.stage not in ('zamontowane','anulowane') order by z.updated_at desc limit 15`, [ctx.org_id]);
   const katalog = await wczytajKatalog(ctx.org_id);
   const klienci = await q<{ name: string; phone: string; address: string }>(`select name, phone, address from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
 
@@ -226,6 +236,8 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
     klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address].filter(Boolean).join(', ')}`).join('\n')}` : null,
     szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: szkic.klient, pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: szkic.montaz === true ? 'tak' : szkic.montaz === false ? 'nie' : '', rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
     szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
+    otwarte.length && `OTWARTE OFERTY (do akcji status):\n${otwarte.map(o => `- oferta nr ${o.nr}: ${o.klient || 'bez klienta'}, status ${o.status}${o.zl ? `, zlecenie nr ${o.zl} (${o.etap})` : ''}`).join('\n')}`,
+    zlecenia.length && `ZLECENIA W TOKU:\n${zlecenia.map(z => `- zlecenie nr ${z.nr}: ${z.name ?? ''} ${z.title}, etap ${z.stage}`).join('\n')}`,
     ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: ostatnia.klient, pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: ostatnia.montaz === true ? 'tak' : ostatnia.montaz === false ? 'nie' : '', rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
     !szkic && pend && `NIEDOKOŃCZONA NOTATKA:\n${pend.text}\n\nTwoje pytanie: ${pend.question}`,
     `${szkic || pend ? 'NOWA WIADOMOŚĆ' : 'Wiadomość'} (${w.rodzaj === 'glos' ? 'transkrypcja głosówki' : w.rodzaj}):\n${w.tekst || '(samo zdjęcie, bez podpisu)'}`,

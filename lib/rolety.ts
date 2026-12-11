@@ -225,9 +225,9 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
 }
 
 /** gotowa → wyslana → przyjeta / odrzucona; anulowana dla szkicu. Przyjęta przesuwa zlecenie na „zaakceptowana”. */
-export async function ustawStatusOferty(orgId: string, actor: string, id: string, status: string) {
+export async function ustawStatusOferty(orgId: string, actor: string, id: string, status: string, db?: Tx) {
   const dozwolone: Record<string, string[]> = { szkic: ['anulowana'], gotowa: ['wyslana', 'przyjeta', 'odrzucona', 'anulowana'], wyslana: ['przyjeta', 'odrzucona', 'gotowa'], przyjeta: ['wyslana'], odrzucona: ['wyslana'] };
-  return tx(async c => {
+  const run = async (c: Tx) => {
     const o = await pobierzOferte(orgId, id, c, true);
     if (!o) throw new UserError('Nie ma takiej oferty.');
     if (!dozwolone[o.status]?.includes(status)) throw new UserError('Nie można zmienić statusu tej oferty w ten sposób.');
@@ -236,7 +236,8 @@ export async function ustawStatusOferty(orgId: string, actor: string, id: string
     if (o.order_id && o.status === 'przyjeta') await ustawEtap(orgId, actor, o.order_id, 'wycena', c);
     await audit(c, orgId, actor, 'Status oferty', { id, nr: o.nr, status });
     return o;
-  });
+  };
+  return db ? run(db) : tx(run);
 }
 
 export async function listOferty(orgId: string) {

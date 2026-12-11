@@ -16,7 +16,17 @@ export interface Dane {
   czas_min: number | null;
   kwota_zl: number | null;
   pozycje: { nazwa: string; ilosc: number | null; wymiary: string | null; uwagi: string | null }[];
+  nr_oferty: number | null;       // dla akcji status
+  nr_zlecenia: number | null;
+  nowy_status: string | null;
 }
+
+const STATUS_OFERTY_PL: Record<string, string> = { wyslana: 'wysłana do klienta', przyjeta: 'przyjęta przez klienta ✅', odrzucona: 'odrzucona przez klienta' };
+const ETAP_PL: Record<string, string> = {
+  zapytanie: 'zapytanie', pomiar: 'pomiar', wycena: 'wycena', zaakceptowana: 'zaakceptowana', material_zamowiony: 'materiał zamówiony',
+  produkcja: 'produkcja', gotowe_do_montazu: 'gotowe do montażu', zamontowane: 'zamontowane', anulowane: 'anulowane',
+};
+export const NOWE_STATUSY = [...Object.keys(STATUS_OFERTY_PL), ...Object.keys(ETAP_PL)];
 
 export interface Kontekst { orgId: string; actor: string; userId: string | null; photoIds: string[] }
 export interface Wynik { id?: string; tekst: string }
@@ -65,6 +75,33 @@ export const AKCJE: Record<string, Akcja> = {
       if (k.photoIds.length) await c.query(`update files set linked_type = 'note', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [k.orgId, k.photoIds, n.id]);
       await audit(c, k.orgId, k.actor, 'Dodano notatkę', { id: n.id });
       return { id: n.id, tekst: 'Notatka zapisana.' };
+    },
+  },
+
+  status: {
+    opis: 'Zmiana statusu oferty (klient przyjął / odrzucił / wysłana) albo etapu zlecenia (materiał zamówiony, produkcja, gotowe do montażu, zamontowane). Wpisz nr_oferty albo nr_zlecenia z list OTWARTE OFERTY / ZLECENIA i nowy_status.',
+    brakuje: d => !d.nowy_status ? 'Na jaki status mam zmienić?' : !d.nr_oferty && !d.nr_zlecenia ? 'Której oferty albo którego zlecenia to dotyczy (numer albo klient)?' : null,
+    podglad: d => [
+      d.nr_oferty && STATUS_OFERTY_PL[d.nowy_status!]
+        ? `🔄 <b>Oferta nr ${d.nr_oferty}</b> → ${esc(STATUS_OFERTY_PL[d.nowy_status!])}${d.nowy_status === 'przyjeta' ? '\nZlecenie przejdzie na etap „zaakceptowana”.' : ''}`
+        : `🔄 <b>Zlecenie nr ${d.nr_zlecenia ?? '?'}</b> → ${esc(ETAP_PL[d.nowy_status!] ?? d.nowy_status)}`,
+      linia('Klient', klientTxt(d)),
+    ].filter(Boolean).join('\n'),
+    async wykonaj(c, k, d) {
+      const { ustawStatusOferty, ustawEtap } = await import('./rolety.ts');
+      const { UserError } = await import('./service.ts');
+      if (d.nr_oferty && STATUS_OFERTY_PL[d.nowy_status!]) {
+        const { rows: [o] } = await c.query(`select id, order_id from offers where org_id = $1 and nr = $2`, [k.orgId, d.nr_oferty]);
+        if (!o) throw new UserError(`Nie ma oferty nr ${d.nr_oferty}.`);
+        await ustawStatusOferty(k.orgId, k.actor, o.id, d.nowy_status!, c);
+        return { id: o.id, tekst: `Oferta nr ${d.nr_oferty}: ${STATUS_OFERTY_PL[d.nowy_status!]}.${d.nowy_status === 'przyjeta' && o.order_id ? ' Zlecenie: zaakceptowana.' : ''}` };
+      }
+      let nr = d.nr_zlecenia;
+      if (!nr && d.nr_oferty) nr = (await c.query(`select o.nr from offers f join orders o on o.id = f.order_id where f.org_id = $1 and f.nr = $2`, [k.orgId, d.nr_oferty])).rows[0]?.nr;
+      const { rows: [z] } = await c.query(`select id from orders where org_id = $1 and nr = $2`, [k.orgId, nr]);
+      if (!z || !ETAP_PL[d.nowy_status!]) throw new UserError(`Nie ma zlecenia nr ${nr ?? '?'}.`);
+      await ustawEtap(k.orgId, k.actor, z.id, d.nowy_status!, c);
+      return { id: z.id, tekst: `Zlecenie nr ${nr}: ${ETAP_PL[d.nowy_status!]}.` };
     },
   },
 };
