@@ -62,8 +62,15 @@ export async function usePasswordLink(token: string, password: string) {
 }
 
 // ---------- zespół (zakładka „Zespół”, tylko właściciel) ----------
-export type Role = 'wlasciciel' | 'pracownik';
-const ROLES: Role[] = ['wlasciciel', 'pracownik'];
+export type Role = 'wlasciciel' | 'biuro' | 'zaklad' | 'monter';
+export const ROLES: Role[] = ['wlasciciel', 'biuro', 'zaklad', 'monter'];
+/** Zakład i monter: tylko „Dziś” i zlecenia, bez cen, klientów do edycji i bota. */
+export const ograniczona = (role: string) => role === 'zaklad' || role === 'monter';
+
+/** Lista osób do wyboru (kto jedzie na pomiar / montaż); widzą ją wszyscy w firmie. */
+export async function listLudzie(orgId: string) {
+  return q<{ id: string; name: string; role: Role }>(`select id, coalesce(nullif(name, ''), email) as name, role from users where org_id = $1 order by role = 'wlasciciel' desc, name`, [orgId]);
+}
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function listTeam(orgId: string) {
@@ -94,7 +101,7 @@ async function newLink(c: { query: typeof pool.query }, userId: string, days = 7
 /** Nowa osoba w firmie: losowe hasło (nikt go nie zna) i jednorazowy link do ustawienia własnego. */
 export async function addMember(orgId: string, actor: string, d: { email?: string; name?: string; role?: string }) {
   const email = String(d.email ?? '').trim().toLowerCase(), name = String(d.name ?? '').trim().slice(0, 100);
-  const role = (ROLES.includes(d.role as Role) ? d.role : 'pracownik') as Role;
+  const role = (ROLES.includes(d.role as Role) ? d.role : 'biuro') as Role;
   if (!EMAIL.test(email)) throw new UserError('Wpisz poprawny adres e-mail.');
   if (!name) throw new UserError('Wpisz imię tej osoby.');
   return tx(async c => {
@@ -305,8 +312,13 @@ export async function dashboard(orgId: string, role: string) {
     await syncAutoTasks(orgId).catch(e => console.error('Zadania auto:', e));
   }
   const r = await import('./rolety.ts');
-  const [settings, tasks, proposals, alerts, oferty, zlecenia, klienci] = await Promise.all([
-    getSettings(pool, orgId), listTasks(orgId), listProposals(orgId, true), listAlerts(orgId), r.listOferty(orgId), r.listZlecenia(orgId), r.listKlienci(orgId),
+  if (ograniczona(role)) {
+    // zakład i monter: bez cen, ofert, klientów i propozycji z bota
+    const [settings, zlecenia, ludzie] = await Promise.all([getSettings(pool, orgId), r.listZlecenia(orgId, false), listLudzie(orgId)]);
+    return { settings, tasks: [], proposals: [], alerts: [], oferty: [], zlecenia, klienci: [], ludzie, owner: false };
+  }
+  const [settings, tasks, proposals, alerts, oferty, zlecenia, klienci, ludzie] = await Promise.all([
+    getSettings(pool, orgId), listTasks(orgId), listProposals(orgId, true), listAlerts(orgId), r.listOferty(orgId), r.listZlecenia(orgId), r.listKlienci(orgId), listLudzie(orgId),
   ]);
-  return { settings, tasks, proposals, alerts, oferty, zlecenia, klienci, owner: role === 'wlasciciel' };
+  return { settings, tasks, proposals, alerts, oferty, zlecenia, klienci, ludzie, owner: role === 'wlasciciel' };
 }

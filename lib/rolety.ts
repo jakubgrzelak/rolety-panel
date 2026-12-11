@@ -93,24 +93,60 @@ export async function noweZlecenie(c: Tx, orgId: string, actor: string, d: { cli
   return { id: o.id as string, nr };
 }
 
-export async function dodajZlecenie(orgId: string, actor: string, d: { client_id?: string; klient?: KlientDane; title?: string; address?: string; stage?: string; note?: string }) {
+export async function dodajZlecenie(orgId: string, actor: string, d: { client_id?: string; klient?: KlientDane; title?: string; address?: string; stage?: string; note?: string; pomiar_at?: string | null; pomiar_user?: string | null }) {
   const title = String(d.title ?? '').trim();
-  if (!title) throw new UserError('Wpisz, czego dotyczy zlecenie.');
+  if (!title) throw new UserError('Wpisz, czego dotyczy zapytanie.');
+  if (!d.client_id && !d.klient?.imie_nazwisko && !d.klient?.telefon) throw new UserError('Podaj klienta: nazwisko albo telefon.');
+  const pomiar = d.pomiar_at ? czasZ(d.pomiar_at) : null;
   return tx(async c => {
-    const clientId = d.client_id || (d.klient?.imie_nazwisko || d.klient?.telefon ? (await znajdzLubDodajKlienta(c, orgId, actor, d.klient!)).id : null);
-    return noweZlecenie(c, orgId, actor, { client_id: clientId, title, address: String(d.address ?? d.klient?.adres ?? ''), stage: ETAPY.includes(d.stage as Etap) ? d.stage as Etap : 'zapytanie', note: d.note });
+    const clientId = d.client_id || (await znajdzLubDodajKlienta(c, orgId, actor, d.klient!)).id;
+    const stage = pomiar ? 'pomiar' : ETAPY.includes(d.stage as Etap) ? d.stage as Etap : 'zapytanie';
+    const z = await noweZlecenie(c, orgId, actor, { client_id: clientId, title, address: String(d.address ?? d.klient?.adres ?? ''), stage, note: d.note });
+    if (pomiar) await ustawTermin(orgId, actor, z.id, 'pomiar', pomiar.toISOString(), d.pomiar_user ?? null, c);
+    return z;
   });
 }
 
-export async function listZlecenia(orgId: string) {
-  return q(`select o.id, o.nr, o.title, o.address, o.stage, o.stage_changed_at, o.note, o.created_at, o.updated_at,
+const czasZ = (v: unknown) => {
+  const t = new Date(String(v));
+  if (isNaN(+t)) throw new UserError('Zła data.');
+  return t;
+};
+
+/** Termin pomiaru albo montażu (data z godziną) i osoba. null kasuje termin. Umówiony pomiar przesuwa zapytanie na etap „pomiar”. */
+export async function ustawTermin(orgId: string, actor: string, id: string, rodzaj: string, at: string | null, userId: string | null, db: Db = pool) {
+  if (rodzaj !== 'pomiar' && rodzaj !== 'montaz') throw new UserError('Zły rodzaj terminu.');
+  const t = at ? czasZ(at) : null;
+  if (userId) {
+    const { rows: [u] } = await db.query('select 1 from users where id = $1 and org_id = $2', [userId, orgId]);
+    if (!u) throw new UserError('Nie ma takiej osoby w firmie.');
+  }
+  const { rows: [o] } = await db.query(`update orders set ${rodzaj}_at = $3, ${rodzaj}_user = $4, updated_at = now(),
+      stage = case when $5 = 'pomiar' and $3::timestamptz is not null and stage = 'zapytanie' then 'pomiar' else stage end,
+      stage_changed_at = case when $5 = 'pomiar' and $3::timestamptz is not null and stage = 'zapytanie' then now() else stage_changed_at end
+    where id = $1 and org_id = $2 returning nr`, [id, orgId, t, userId, rodzaj]);
+  if (!o) throw new UserError('Nie ma takiego zlecenia.');
+  await audit(db, orgId, actor, rodzaj === 'pomiar' ? 'Termin pomiaru' : 'Termin montażu', { id, nr: o.nr, at: t, user: userId });
+  return o.nr as number;
+}
+
+/** zCenami=false dla zakładu i montera: bez kwot ofert, za to z listą pozycji do produkcji/montażu. */
+export async function listZlecenia(orgId: string, zCenami = true) {
+  const rows = await q(`select o.id, o.nr, o.title, o.address, o.stage, o.stage_changed_at, o.note, o.created_at, o.updated_at,
+                   o.pomiar_at, o.pomiar_user, o.montaz_at, o.montaz_user,
                    c.id as client_id, c.name as client_name, c.phone as client_phone,
                    (select json_agg(json_build_object('id', f.id, 'nr', f.nr, 'status', f.status, 'brutto', (f.wyliczenie->>'brutto')::float) order by f.created_at)
                     from offers f where f.order_id = o.id and f.status <> 'anulowana') as oferty,
+                   (select f.wyliczenie->'pozycje' from offers f where f.order_id = o.id and f.status in ('przyjeta','wyslana','gotowa')
+                    order by f.status = 'przyjeta' desc, f.approved_at desc limit 1) as poz,
                    (select count(*)::int from files fl where fl.org_id = o.org_id and fl.linked_type = 'zlecenie' and fl.linked_id = o.id) as zdjecia
             from orders o left join clients c on c.id = o.client_id
             where o.org_id = $1 and (o.stage not in ('zamontowane', 'anulowane') or o.stage_changed_at > now() - interval '60 days')
             order by o.updated_at desc limit 300`, [orgId]);
+  return rows.map(({ poz, oferty, ...z }) => ({
+    ...z, oferty: zCenami ? oferty : null,
+    pozycje: (poz ?? []).map((p: any) => ({ nazwa: p.nazwa, opis: p.opis, ilosc: p.ilosc, dodatki: (p.dodatki ?? []).map((d: any) => d.name) })),
+  }));
 }
 
 export async function ustawEtap(orgId: string, actor: string, id: string, stage: string, db: Db = pool) {
@@ -206,6 +242,13 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
     const klient = o.client_id ? { id: o.client_id } : await znajdzLubDodajKlienta(c, orgId, actor, o.klient);
     let orderId = o.order_id;
     if (!orderId) {
+      // zapytanie / pomiar tego klienta już jest w systemie: oferta trafia do niego zamiast tworzyć nowe zlecenie
+      const { rows: [z] } = await c.query(`select id from orders where org_id = $1 and client_id = $2 and stage in ('zapytanie','pomiar','wycena')
+        and not exists (select 1 from offers f where f.order_id = orders.id and f.status in ('gotowa','wyslana','przyjeta') and f.id <> $3)
+        order by created_at desc limit 1`, [orgId, klient.id, id]);
+      orderId = z?.id ?? null;
+    }
+    if (!orderId) {
       const title = [...new Set(w.pozycje.map(p => p.nazwa.replace(/ \(.*\)$/, '')))].slice(0, 3).join(', ') || 'Oferta';
       orderId = (await noweZlecenie(c, orgId, actor, { client_id: klient.id, title, address: o.klient.adres ?? '', stage: 'wycena' })).id;
     } else await ustawEtap(orgId, actor, orderId, 'wycena', c);
@@ -260,8 +303,14 @@ export async function regulyRolety(orgId: string) {
                           where org_id = $1 and status = 'szkic' and updated_at < now() - interval '1 day' and pozycje <> '[]'::jsonb`, [orgId]);
   for (const s of szkice) out.push({ key: `szkic:${s.id}`, title: `Dokończ wycenę${s.kto ? ': ' + s.kto : ''} (szkic oferty)`, note: 'Szkic czeka dłużej niż dobę.' });
   const pomiar = await q(`select o.id, o.nr, c.name from orders o left join clients c on c.id = o.client_id
-                          where o.org_id = $1 and o.stage = 'pomiar' and o.stage_changed_at < now() - interval '2 days'
+                          where o.org_id = $1 and o.stage = 'pomiar' and coalesce(o.pomiar_at, o.stage_changed_at) < now() - interval '2 days'
                           and not exists (select 1 from offers f where f.order_id = o.id and f.status <> 'anulowana')`, [orgId]);
+  const bezTerminu = await q(`select o.id, o.nr, c.name, c.phone from orders o left join clients c on c.id = o.client_id
+                          where o.org_id = $1 and o.stage = 'zapytanie' and o.pomiar_at is null and o.created_at < now() - interval '1 day'`, [orgId]);
+  for (const o of bezTerminu) out.push({ key: `umow-pomiar:${o.id}`, title: `Umów pomiar: ${o.name ?? 'zlecenie nr ' + o.nr}`, note: o.phone ? `Tel. ${o.phone}` : 'Zapytanie bez terminu pomiaru.' });
+  const montazBez = await q(`select o.id, o.nr, c.name, c.phone from orders o left join clients c on c.id = o.client_id
+                          where o.org_id = $1 and o.stage = 'gotowe_do_montazu' and o.montaz_at is null and o.stage_changed_at < now() - interval '2 days'`, [orgId]);
+  for (const o of montazBez) out.push({ key: `umow-montaz:${o.id}`, title: `Umów montaż: ${o.name ?? 'zlecenie nr ' + o.nr}`, note: o.phone ? `Tel. ${o.phone}` : 'Gotowe do montażu, brak terminu.' });
   for (const o of pomiar) out.push({ key: `pomiar-bez-wyceny:${o.id}`, title: `Wycena po pomiarze: ${o.name ?? 'zlecenie nr ' + o.nr}`, note: 'Pomiar zrobiony ponad 2 dni temu, brak oferty.' });
   return out;
 }

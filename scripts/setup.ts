@@ -1,5 +1,5 @@
 // Zakłada firmę i konto właściciela (albo dodaje użytkownika do istniejącej firmy).
-// Użycie: node scripts/setup.ts --firma "Nazwa firmy" --email jan@example.com [--rola pracownik] [--link]
+// Użycie: node scripts/setup.ts --firma "Nazwa firmy" --email jan@example.com [--rola biuro|zaklad|monter] [--link]
 // Bez --link: hasło podajesz w okienku (nie zostaje w historii terminala).
 // Z --link: nikt nie wybiera hasła za użytkownika; skrypt wypisuje jednorazowy link (7 dni), przez który ustawi je sam.
 // Dla istniejącego konta --link tworzy nowy link (np. gdy ktoś zapomniał hasła).
@@ -15,7 +15,7 @@ const { values: a } = parseArgs({ options: {
 } });
 const PANEL = process.env.PANEL_URL ?? 'http://localhost:3000';
 if (!a.email || (!a.firma && !a.link)) {
-  console.log('Użycie: node scripts/setup.ts --firma "Nazwa firmy" --email adres@example.com [--rola pracownik] [--link]');
+  console.log('Użycie: node scripts/setup.ts --firma "Nazwa firmy" --email adres@example.com [--rola biuro|zaklad|monter] [--link]');
   process.exit(1);
 }
 const [existing] = await q<{ id: string }>('select id from users where email = lower($1)', [a.email.trim()]);
@@ -32,7 +32,7 @@ if (!existing) {
     org = { id: await createOrganization(a.firma) };
     console.log('Utworzono firmę:', a.firma);
   } else console.log('Firma już była:', a.firma);
-  await createUser(org.id, a.email, password!, a.rola === 'pracownik' ? 'pracownik' : 'wlasciciel');
+  await createUser(org.id, a.email, password!, (['biuro', 'zaklad', 'monter'].includes(a.rola!) ? a.rola : 'wlasciciel') as 'wlasciciel');
   console.log(`Konto ${a.email} gotowe.`);
 } else if (!a.link) {
   console.log(`Konto ${a.email} już istnieje. Dodaj --link, żeby wysłać mu nowy link do ustawienia hasła.`);

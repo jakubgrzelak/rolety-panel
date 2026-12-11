@@ -2,8 +2,9 @@
 // Szkielet panelu: nagłówek z liczbami, zakładki, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
 // Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Btn, P, TZ, api, dzis, godz, kiedy, temu, useP, zl, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
+import { Btn, P, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, zl, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
 import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
+import { Dzis } from './dzis.tsx';
 
 /** Dymek z pytaniem zamiast window.confirm(). „word” = trzeba wpisać słowo (np. USUŃ) przy nieodwracalnych. */
 function AskBox({ a, close }: { a: Ask; close: () => void }) {
@@ -34,7 +35,7 @@ function Skeleton() {
 // ---------- panel ----------
 export default function Panel() {
   const [data, setData] = useState<Data | null>(null);
-  const [tab, setTab] = useState<Tab>('oferty');
+  const [tab, setTab] = useState<Tab>('dzis');
   const [sel, setSel] = useState<string | null>(null);
   const [toast, setToast] = useState<{ t: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
@@ -130,11 +131,13 @@ export default function Panel() {
   const wToku = data.zlecenia.filter(z => !['zamontowane', 'anulowane'].includes(z.stage));
   const doMontazu = data.zlecenia.filter(z => z.stage === 'gotowe_do_montazu');
   const live = fresh.fails < 2;
-  const tabs = ([
-    ['oferty', 'Oferty', szkice.length, 'w'], ['zlecenia', 'Zlecenia', 0, ''], ['klienci', 'Klienci', 0, ''], ['dzis', 'Dziś', dzisiaj.length, ''],
+  const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
+  const tabs = (ogr ? [['dzis', 'Dziś', 0, ''], ['zlecenia', 'Zlecenia', 0, '']] : [
+    ['dzis', 'Dziś', dzisiaj.length, ''], ['oferty', 'Oferty', szkice.length, 'w'], ['zlecenia', 'Zlecenia', 0, ''], ['klienci', 'Klienci', 0, ''],
     ['cennik', 'Cennik', 0, ''], ...(czeka.length || tab === 'propozycje' ? [['propozycje', 'Do zatwierdzenia', czeka.length, 'w']] : []),
     ...(data.owner ? [['zespol', 'Zespół', 0, '']] : []), ['ustawienia', 'Ustawienia', 0, ''],
-  ] as [Tab, string, number, string][]);
+  ]) as [Tab, string, number, string][];
+  const widoczna = tabs.some(([k]) => k === tab) ? tab : 'dzis';
 
   return (
     <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel }}>
@@ -149,27 +152,27 @@ export default function Panel() {
             <button className="hb" onClick={async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; }}>Wyloguj</button>
           </div>
         </div>
-        <div className="kpis">
+        {!ogr && <div className="kpis">
           <button className="kpi w" onClick={() => go('oferty')}><b className="num" key={'s' + szkice.length}>{szkice.length}</b><span>wycen w toku</span></button>
           <button className="kpi hl" onClick={() => go('oferty')}><b className="num" key={'b' + bezOdp.length}>{bezOdp.length}</b><span>ofert bez odpowiedzi</span></button>
           <div className="kpi"><b className="num">{zl(bezOdp.reduce((s, o) => s + (o.wyliczenie?.brutto ?? 0), 0), false)}</b><span>w ofertach czekających</span></div>
           <button className="kpi" onClick={() => go('zlecenia')}><b className="num" key={'z' + wToku.length}>{wToku.length}</b><span>zleceń w toku</span></button>
           <button className="kpi m" onClick={() => go('zlecenia')}><b className="num" key={'m' + doMontazu.length}>{doMontazu.length}</b><span>gotowe do montażu</span></button>
           <button className="kpi" onClick={() => go('dzis')}><b className="num" key={'d' + dzisiaj.length}>{dzisiaj.length}</b><span>zadań na dziś</span></button>
-        </div>
+        </div>}
       </header>
       <nav className="tabs" role="tablist">
-        {tabs.map(([k, l, n, c]) => <button key={k} className="tab" role="tab" aria-selected={tab === k} onClick={() => go(k)}>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
+        {tabs.map(([k, l, n, c]) => <button key={k} className="tab" role="tab" aria-selected={widoczna === k} onClick={() => go(k)}>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
       </nav>
-      {tab === 'oferty' && <Oferty d={data} flash={flash} />}
-      {tab === 'zlecenia' && <Zlecenia d={data} flash={flash} />}
-      {tab === 'klienci' && <Klienci d={data} />}
-      {tab === 'cennik' && <CennikTab d={data} />}
-      {!['oferty', 'zlecenia', 'klienci', 'cennik'].includes(tab) && <main className="main">
-        {tab === 'dzis' && <Dzis data={data} flash={flash} />}
-        {tab === 'propozycje' && <Propozycje data={data} flash={flash} />}
-        {tab === 'zespol' && data.owner && <Zespol data={data} />}
-        {tab === 'ustawienia' && <Ustawienia data={data} />}
+      {widoczna === 'oferty' && <Oferty d={data} flash={flash} />}
+      {widoczna === 'zlecenia' && <Zlecenia d={data} flash={flash} />}
+      {widoczna === 'klienci' && <Klienci d={data} />}
+      {widoczna === 'cennik' && <CennikTab d={data} />}
+      {!['oferty', 'zlecenia', 'klienci', 'cennik'].includes(widoczna) && <main className="main">
+        {widoczna === 'dzis' && <Dzis d={data} zadania={<Zadania data={data} flash={flash} />} />}
+        {widoczna === 'propozycje' && <Propozycje data={data} flash={flash} />}
+        {widoczna === 'zespol' && data.owner && <Zespol data={data} />}
+        {widoczna === 'ustawienia' && <Ustawienia data={data} />}
       </main>}
       {ask && <AskBox a={ask} close={() => setAsk(null)} />}
       <div className={'toast' + (toast ? ' on' : '') + (toast?.bad ? ' bad' : '')} role="status">{toast?.t}</div>
@@ -177,19 +180,19 @@ export default function Panel() {
   );
 }
 
-// ---------- Dziś: zadania ----------
-function Dzis({ data, flash }: { data: Data; flash: Set<string> }) {
+// ---------- Dziś: zadania (część zakładki „Dziś” dla właściciela i biura) ----------
+function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
   const { act, ask } = useP();
   const [title, setTitle] = useState('');
   const add = async () => { if (await act('dodaj', 'zadanie', { title, day: dzis() }, { ok: 'Dodane' })) setTitle(''); };
   return (
-    <div className="card pad">
-      <div className="row between"><h3 className="mt0">Do zrobienia</h3><span className="meta">{new Date().toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+    <div className="card pad dz-sec">
+      <h3 className="h">Zadania i przypomnienia</h3>
       <form className="row mt8" onSubmit={e => { e.preventDefault(); if (title.trim()) add(); }}>
         <input className="in" style={{ flex: 1 }} value={title} onChange={e => setTitle(e.target.value)} placeholder="Nowe zadanie, np. zamówić prowadnice" />
         <Btn k="dodaj" cls="pri" disabled={!title.trim()} onClick={add}>Dodaj</Btn>
       </form>
-      {!data.tasks.length ? <div className="empty"><b>Na dziś nic</b>Zadania dodasz tutaj albo głosówką w Telegramie.</div> : <>
+      {!data.tasks.length ? <p className="meta">Na dziś nic. Zadania dodasz tutaj albo głosówką w Telegramie.</p> : <>
         {[['', data.tasks.filter(t => t.day <= dzis())], ['Najbliższe dni', data.tasks.filter(t => t.day > dzis())]].map(([naglowek, lista]) => (lista as Task[]).length > 0 && <div key={naglowek as string}>
         {naglowek && <h3 className="sec">{naglowek as string}</h3>}
         <ul className="tl-list mt12">
@@ -213,7 +216,7 @@ function Dzis({ data, flash }: { data: Data; flash: Set<string> }) {
 }
 
 // ---------- Do zatwierdzenia: propozycje z Telegrama ----------
-const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka' };
+const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka', status: 'Zmiana statusu', zapytanie: 'Nowe zapytanie', termin: 'Termin' };
 const ZRODLO: Record<string, string> = { glos: '🎙 głosówka', tekst: '💬 tekst', zdjecie: '📷 zdjęcie', panel: 'panel' };
 const STATUS: Record<string, [string, string]> = { czeka: ['czeka', 's-oczekuje'], zatwierdzona: ['zatwierdzona', 's-potwierdzona'], odrzucona: ['odrzucona', 's-odwolana'], blad: ['błąd', 's-brak_odpowiedzi'] };
 
@@ -263,7 +266,7 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
 // ---------- Zespół (tylko właściciel) ----------
 function Zespol({ data }: { data: Data }) {
   const { act, ask } = useP();
-  const [f, setF] = useState({ name: '', email: '', role: 'pracownik' });
+  const [f, setF] = useState({ name: '', email: '', role: 'biuro' });
   const [link, setLink] = useState<{ who: string; url: string } | null>(null);
   const show = (who: string, token?: string) => token && setLink({ who, url: `${location.origin}/haslo?t=${token}` });
   return <div className="card pad">
@@ -274,7 +277,7 @@ function Zespol({ data }: { data: Data }) {
       {data.team.map(m => <tr key={m.id}>
         <td><b>{m.name || '—'}</b><small>{m.email}</small></td>
         <td><select className="in" value={m.role} disabled={m.id === data.user.id} onChange={e => act('r' + m.id, 'zespol-rola', { id: m.id, role: e.target.value }, { ok: 'Zmienione' })}>
-          <option value="wlasciciel">właściciel</option><option value="pracownik">pracownik</option></select></td>
+          {Object.entries(ROLE_PL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
         <td className="meta">{m.last_login ? temu(m.last_login) : m.link_valid_to ? 'czeka na hasło' : 'nigdy'}</td>
         <td className="row">{m.id !== data.user.id && <>
           <Btn k={'l' + m.id} cls="xs" onClick={async () => show(m.name || m.email, (await act('l' + m.id, 'zespol-link', { id: m.id }))?.token)}>Nowy link</Btn>
@@ -286,8 +289,8 @@ function Zespol({ data }: { data: Data }) {
     <div className="row">
       <input className="in" style={{ maxWidth: 180 }} placeholder="Imię" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} />
       <input className="in" style={{ maxWidth: 240 }} placeholder="E-mail" type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} />
-      <select className="in" style={{ maxWidth: 150 }} value={f.role} onChange={e => setF({ ...f, role: e.target.value })}><option value="pracownik">pracownik</option><option value="wlasciciel">właściciel</option></select>
-      <Btn k="add" cls="pri" onClick={async () => { const r = await act('add', 'zespol-dodaj', f, { ok: 'Dodano' }); if (r) { show(f.name, r.token); setF({ name: '', email: '', role: 'pracownik' }); } }}>Dodaj</Btn>
+      <select className="in" style={{ maxWidth: 230 }} value={f.role} onChange={e => setF({ ...f, role: e.target.value })}>{Object.entries(ROLE_PL).map(([k, l]) => <option key={k} value={k}>{l} ({ROLE_OPIS[k]})</option>)}</select>
+      <Btn k="add" cls="pri" onClick={async () => { const r = await act('add', 'zespol-dodaj', f, { ok: 'Dodano' }); if (r) { show(f.name, r.token); setF({ name: '', email: '', role: 'biuro' }); } }}>Dodaj</Btn>
     </div>
   </div>;
 }

@@ -16,13 +16,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     const { action } = await ctx.params;
     const org = u.org_id, who = u.email;
     const owner = () => { if (u.role !== 'wlasciciel') throw new svc.UserError('Tylko właściciel może to zmienić.'); };
+    // zakład: produkcja → gotowe do montażu; monter: termin montażu i „zamontowane”. Nic więcej.
+    if (svc.ograniczona(u.role)) {
+      const ok = u.role === 'zaklad'
+        ? action === 'zlecenie-etap' && ['produkcja', 'gotowe_do_montazu'].includes(b.stage)
+        : (action === 'zlecenie-etap' && b.stage === 'zamontowane') || (action === 'zlecenie-termin' && b.rodzaj === 'montaz');
+      if (!ok) return json({ blad: 'Brak uprawnień do tej zmiany.' }, 403);
+    }
     switch (action) {
       case 'zadanie': return json({ ok: true, id: await svc.saveTask(org, who, b) });
       case 'zadanie-odhacz': await svc.setTaskDone(org, who, String(b.id), !!b.done); break;
       case 'zadanie-usun': await svc.deleteTask(org, who, String(b.id)); break;
       case 'propozycja': return json({ ok: true, ...(await zdecyduj(org, who, u.id, String(b.id), !!b.zatwierdz)) });
       case 'alert-widziane': return json({ ok: true, ...(await svc.seeAlerts(org, who, b.id)) });
-      case 'telegram-kod': return json(await svc.createTelegramCode(org, u.id, who));
+      case 'telegram-kod': if (u.role !== 'wlasciciel' && u.role !== 'biuro') throw new svc.UserError('Bot jest na razie dla właściciela i biura.'); return json(await svc.createTelegramCode(org, u.id, who));
       case 'telegram-odlacz': owner(); await svc.unlinkTelegram(org, who, String(b.chat_id)); break;
       case 'ustawienia': owner(); await svc.saveSettings(org, who, b); break;
       case 'zespol-dodaj': owner(); return json({ ok: true, ...(await svc.addMember(org, who, b)) });
@@ -38,6 +45,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       // zlecenia i klienci
       case 'zlecenie-nowe': return json({ ok: true, ...(await rol.dodajZlecenie(org, who, b)) });
       case 'zlecenie-etap': await rol.ustawEtap(org, who, String(b.id), String(b.stage)); break;
+      case 'zlecenie-termin': await rol.ustawTermin(org, who, String(b.id), String(b.rodzaj), b.at || null, b.user_id || null); break;
       case 'zlecenie-zapisz': await rol.zapiszZlecenie(org, who, b); break;
       case 'klient-zapisz': return json({ ok: true, id: await rol.zapiszKlienta(org, who, b) });
       case 'klient-karta': return json(await rol.kartaKlienta(org, String(b.id)));

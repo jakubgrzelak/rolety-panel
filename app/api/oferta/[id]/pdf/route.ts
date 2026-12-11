@@ -1,7 +1,7 @@
 import { currentUser } from '@/lib/auth.ts';
 import { handle, json } from '@/lib/api.ts';
 import { pobierzOferte, przelicz } from '@/lib/rolety.ts';
-import { getSettings } from '@/lib/service.ts';
+import { getSettings, ograniczona } from '@/lib/service.ts';
 import { pool } from '@/lib/db.ts';
 import { numerOferty, ofertaPdf } from '@/lib/oferta-pdf.ts';
 
@@ -10,6 +10,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
   return handle(async () => {
     const u = await currentUser();
     if (!u) return json({ blad: 'Zaloguj się.' }, 401);
+    if (ograniczona(u.role)) return json({ blad: 'Brak uprawnień.' }, 403);
     const { id } = await ctx.params;
     const o = await pobierzOferte(u.org_id, id);
     if (!o) return json({ blad: 'Nie ma takiej oferty.' }, 404);

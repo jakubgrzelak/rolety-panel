@@ -19,6 +19,7 @@ export interface Dane {
   nr_oferty: number | null;       // dla akcji status
   nr_zlecenia: number | null;
   nowy_status: string | null;
+  rodzaj_terminu: string | null;  // dla akcji termin: pomiar / montaz
 }
 
 const STATUS_OFERTY_PL: Record<string, string> = { wyslana: 'wysłana do klienta', przyjeta: 'przyjęta przez klienta ✅', odrzucona: 'odrzucona przez klienta' };
@@ -107,5 +108,44 @@ export const AKCJE: Record<string, Akcja> = {
     },
   },
 };
+
+Object.assign(AKCJE, {
+  zapytanie: {
+    opis: 'NOWE zapytanie od klienta, którego zlecenia jeszcze nie ma na liście (dzwonił, chce rolety, trzeba przyjechać na pomiar). termin_iso = termin pomiaru. Bez wymiarów (z wymiarami to oferta).',
+    brakuje: d => !d.klient.imie_nazwisko && !d.klient.telefon ? 'Jak się nazywa klient albo jaki ma telefon?'
+      : !d.termin_iso ? 'Kiedy pomiar? Podaj dzień i godzinę.' : null,
+    podglad: d => [
+      `📞 <b>Nowe zapytanie</b>${d.tytul ? ': ' + esc(d.tytul) : ''}`,
+      linia('Klient', klientTxt(d)),
+      d.termin_iso && `📏 Pomiar: <b>${esc(kiedyPl(d.termin_iso))}</b>${d.termin_dokladny ? '' : ' (godzina orientacyjna)'}`,
+      linia('Szczegóły', d.opis),
+    ].filter(Boolean).join('\n'),
+    async wykonaj(c, k, d) {
+      const { znajdzLubDodajKlienta, noweZlecenie, ustawTermin } = await import('./rolety.ts');
+      const kl = await znajdzLubDodajKlienta(c, k.orgId, k.actor, d.klient);
+      const z = await noweZlecenie(c, k.orgId, k.actor, { client_id: kl.id, title: d.tytul || d.opis || 'Zapytanie', address: d.klient.adres ?? '', stage: 'zapytanie', note: d.opis ?? '' });
+      if (d.termin_iso) await ustawTermin(k.orgId, k.actor, z.id, 'pomiar', d.termin_iso, k.userId, c);
+      return { id: z.id, tekst: `Zlecenie nr ${z.nr}${d.termin_iso ? `, pomiar ${kiedyPl(d.termin_iso)}` : ''}.` };
+    },
+  },
+
+  termin: {
+    opis: 'Umówienie albo przełożenie pomiaru lub montażu w ISTNIEJĄCYM zleceniu (z listy ZLECENIA). rodzaj_terminu = pomiar / montaz, termin_iso = nowy termin, nr_zlecenia.',
+    brakuje: d => !d.nr_zlecenia ? 'Którego zlecenia dotyczy termin (klient albo numer)?' : !d.rodzaj_terminu ? 'To termin pomiaru czy montażu?' : !d.termin_iso ? 'Na kiedy? Podaj dzień i godzinę.' : null,
+    podglad: d => [
+      `📅 <b>${d.rodzaj_terminu === 'montaz' ? 'Montaż' : 'Pomiar'}</b> – zlecenie nr ${d.nr_zlecenia}`,
+      d.termin_iso && `🕒 <b>${esc(kiedyPl(d.termin_iso))}</b>${d.termin_dokladny ? '' : ' (godzina orientacyjna)'}`,
+      linia('Klient', klientTxt(d)),
+    ].filter(Boolean).join('\n'),
+    async wykonaj(c, k, d) {
+      const { ustawTermin } = await import('./rolety.ts');
+      const { UserError } = await import('./service.ts');
+      const { rows: [z] } = await c.query(`select id from orders where org_id = $1 and nr = $2`, [k.orgId, d.nr_zlecenia]);
+      if (!z) throw new UserError(`Nie ma zlecenia nr ${d.nr_zlecenia}.`);
+      await ustawTermin(k.orgId, k.actor, z.id, d.rodzaj_terminu!, d.termin_iso, k.userId, c);
+      return { id: z.id, tekst: `${d.rodzaj_terminu === 'montaz' ? 'Montaż' : 'Pomiar'} zapisany: ${kiedyPl(d.termin_iso!)}.` };
+    },
+  },
+} satisfies Record<string, Akcja>);
 
 export const KLUCZE_AKCJI = Object.keys(AKCJE);

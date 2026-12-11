@@ -18,7 +18,12 @@ export interface Oferta {
   pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string }[]; photo_ids: string[]; z_telegrama: boolean;
   created_at: string; updated_at: string; approved_at: string | null; approved_by: string | null; status_at: string; autor: string | null; zlecenie_nr: number | null;
 }
-export interface Zlecenie { id: string; nr: number; title: string; address: string; stage: string; stage_changed_at: string; note: string; created_at: string; updated_at: string; client_id: string | null; client_name: string | null; client_phone: string | null; oferty: { id: string; nr: number | null; status: string; brutto: number | null }[] | null; zdjecia: number }
+export interface Zlecenie { id: string; nr: number; title: string; address: string; stage: string; stage_changed_at: string; note: string; created_at: string; updated_at: string; client_id: string | null; client_name: string | null; client_phone: string | null; oferty: { id: string; nr: number | null; status: string; brutto: number | null }[] | null; zdjecia: number;
+  pomiar_at: string | null; pomiar_user: string | null; montaz_at: string | null; montaz_user: string | null;
+  pozycje: { nazwa: string; opis: string; ilosc: number; dodatki: string[] }[] }
+export interface Osoba { id: string; name: string; role: string }
+export const ROLE_PL: Record<string, string> = { wlasciciel: 'właściciel', biuro: 'biuro', zaklad: 'zakład', monter: 'monter' };
+export const ROLE_OPIS: Record<string, string> = { wlasciciel: 'wszystko', biuro: 'wszystko poza ustawieniami i zespołem', zaklad: 'produkcja, bez cen', monter: 'montaże, bez cen' };
 export interface KlientRow { id: string; name: string; phone: string; email: string; address: string; note: string; created_at: string; zlecenia: number; ostatnie: string | null; obrot: number }
 export interface Cennik {
   lists: { id: string; supplier: string; name: string; valid_from: string | null; narzut_pct: number; rabat_pct: number; active: boolean; source: string; produkty: number }[];
@@ -31,7 +36,7 @@ export interface Data {
   tasks: Task[]; proposals: Proposal[]; alerts: Alert[]; owner: boolean;
   oferty: Oferta[]; zlecenia: Zlecenie[]; klienci: KlientRow[]; cennik: Cennik;
   user: { id: string; email: string; name: string; role: string; org: string };
-  team: Member[]; chats: Chat[]; zdjecia: Record<string, string>;
+  team: Member[]; chats: Chat[]; zdjecia: Record<string, string>; ludzie: Osoba[];
 }
 export type Tab = 'dzis' | 'oferty' | 'zlecenia' | 'klienci' | 'cennik' | 'propozycje' | 'zespol' | 'ustawienia';
 export type Act = (key: string, action: string, payload: unknown, o?: { ok?: string; quiet?: boolean }) => Promise<any>;

@@ -676,3 +676,28 @@ button.ep[aria-pressed=true]{background:var(--cb);box-shadow:0 0 0 2px var(--c) 
   .etapy-pasek{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(96px,1fr);overflow-x:auto;scrollbar-width:none}
   .zhead{flex-wrap:wrap}
 }
+
+/* ---------- Dziś według roli, terminy pomiaru i montażu ---------- */
+.dz{display:flex;flex-direction:column;gap:12px;max-width:980px}
+.dz-top h2{font-size:22px;margin:0}
+.dz-sec{border-left:4px solid var(--line)}
+.dz-sec.a-pomiar{border-left-color:var(--acc)}.dz-sec.a-montaz{border-left-color:var(--ok)}.dz-sec.a-warn{border-left-color:var(--warn)}
+.dz-sec .h{display:flex;align-items:center;gap:8px}
+.dz-sec>p.meta{margin:0}
+.dz-list{list-style:none;margin:0;padding:0}
+.dz-row{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.dz-row:first-child{border-top:0;padding-top:2px}
+.dz-row .kv{margin-top:2px}
+.dz-row .kv a{color:inherit}
+.when{flex:none;min-width:92px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--acc)}
+.when.late{color:var(--bad)}
+.poz{margin:6px 0 0;padding-left:18px;font-size:13.5px}
+.poz li{margin:2px 0}
+.termin{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
+.termin .in{width:auto}
+.trm{display:inline-flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.trm .bad{color:var(--bad)}
+.trm .lnk.sm{font-size:12.5px}
+.fld{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--soft)}
+.zcard[aria-current=true]{outline:2px solid var(--acc);outline-offset:1px}
+@media (max-width:640px){.dz-row{flex-direction:column;gap:2px}.when{min-width:0}}

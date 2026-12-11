@@ -1,7 +1,8 @@
 'use client';
 // Zakładki firmy roletowej: Oferty (szkice z Telegrama i z panelu), Zlecenia (etapy), Klienci (historia po telefonie / nazwisku), Cennik.
 import { useEffect, useMemo, useState } from 'react';
-import { Btn, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
+import { TerminEdit } from './dzis.tsx';
+import { Btn, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
 
 // ======================= OFERTY =======================
 export function Oferty({ d, flash }: { d: Data; flash: Set<string> }) {
@@ -185,42 +186,64 @@ function WyborKlienta({ k, onChange, disabled }: { k: Klient; onChange: (k: Klie
 
 // ======================= ZLECENIA =======================
 export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
-  const { act, go } = useP();
+  const { act, go, sel } = useP();
+  const rola = d.user.role, ogr = rola === 'zaklad' || rola === 'monter';
   const [etap, setEtap] = useState<string>('w_toku');
-  const [nowe, setNowe] = useState<null | { name: string; phone: string; title: string; address: string; stage: string }>(null);
+  const [edyt, setEdyt] = useState<string | null>(null);
+  const pusteZ = { name: '', phone: '', title: '', address: '', pomiar: '', kto: d.ludzie.find(l => l.role === 'wlasciciel')?.id ?? '' };
+  const [nowe, setNowe] = useState<null | typeof pusteZ>(null);
   const lista = d.zlecenia.filter(z => etap === 'w_toku' ? !['zamontowane', 'anulowane'].includes(z.stage) : z.stage === etap);
   const ile = (s: string) => d.zlecenia.filter(z => z.stage === s).length;
+  const imie = (id: string | null) => d.ludzie.find(l => l.id === id)?.name;
+  // z „Dziś” (#zlecenia/<id>): pokaż i podświetl to zlecenie
+  useEffect(() => { if (sel) { setEtap('w_toku'); setTimeout(() => document.getElementById('z-' + sel)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); } }, [sel]);
+  const dozwolone = (z: typeof d.zlecenia[number]) => rola === 'zaklad' ? [z.stage, 'produkcja', 'gotowe_do_montazu'] : rola === 'monter' ? [z.stage, 'zamontowane'] : ETAPY.map(([k]) => k);
+  const termin = (z: typeof d.zlecenia[number], rodzaj: 'pomiar' | 'montaz') => {
+    const at = rodzaj === 'pomiar' ? z.pomiar_at : z.montaz_at, kto = imie(rodzaj === 'pomiar' ? z.pomiar_user : z.montaz_user);
+    const wolno = !ogr || (rola === 'monter' && rodzaj === 'montaz');
+    if (!at && (!wolno || (rodzaj === 'montaz' && !['gotowe_do_montazu', 'produkcja', 'material_zamowiony', 'zaakceptowana'].includes(z.stage)) || (rodzaj === 'pomiar' && !['zapytanie', 'pomiar'].includes(z.stage)))) return null;
+    if (edyt === rodzaj + z.id) return <TerminEdit z={z} rodzaj={rodzaj} d={d} onDone={() => setEdyt(null)} />;
+    return <span className="trm">{rodzaj === 'pomiar' ? '📏 Pomiar' : '🔧 Montaż'}: {at ? <b>{kiedy(at)}</b> : <span className="bad">brak terminu</span>}{kto && at ? ` · ${kto}` : ''}
+      {wolno && <button className="lnk sm" onClick={() => setEdyt(rodzaj + z.id)}>{at ? 'zmień' : 'umów'}</button>}</span>;
+  };
   return <div className="main">
     <div className="filters">
       <button className="chip" aria-pressed={etap === 'w_toku'} onClick={() => setEtap('w_toku')}>Wszystkie w toku<span className="ccount">{d.zlecenia.filter(z => !['zamontowane', 'anulowane'].includes(z.stage)).length}</span></button>
       {ile('anulowane') > 0 && <button className="chip" aria-pressed={etap === 'anulowane'} onClick={() => setEtap('anulowane')}>Anulowane<span className="ccount">{ile('anulowane')}</span></button>}
       <span className="sp" />
-      <button className="btn pri" onClick={() => setNowe({ name: '', phone: '', title: '', address: '', stage: 'zapytanie' })}>+ Nowe zlecenie</button>
+      {!ogr && <button className="btn pri" onClick={() => setNowe(pusteZ)}>+ Nowe zapytanie</button>}
     </div>
     {nowe && <div className="card pad mb10">
-      <h3 className="mt0">Nowe zlecenie</h3>
+      <h3 className="mt0">Nowe zapytanie</h3>
       <div className="g2"><input className="in" placeholder="Klient: imię i nazwisko" value={nowe.name} onChange={e => setNowe({ ...nowe, name: e.target.value })} />
-        <input className="in" placeholder="Telefon" value={nowe.phone} onChange={e => setNowe({ ...nowe, phone: e.target.value })} /></div>
+        <input className="in" placeholder="Telefon" inputMode="tel" value={nowe.phone} onChange={e => setNowe({ ...nowe, phone: e.target.value })} /></div>
       <input className="in mt6" placeholder="Czego dotyczy (np. rolety dzień-noc, 5 okien)" value={nowe.title} onChange={e => setNowe({ ...nowe, title: e.target.value })} />
-      <div className="g2 mt6"><input className="in" placeholder="Adres" value={nowe.address} onChange={e => setNowe({ ...nowe, address: e.target.value })} />
-        <select className="in" value={nowe.stage} onChange={e => setNowe({ ...nowe, stage: e.target.value })}>{ETAPY.slice(0, 3).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
-      <div className="row mt8"><Btn k="zl-nowe" cls="pri" onClick={async () => { if (await act('zl-nowe', 'zlecenie-nowe', { title: nowe.title, address: nowe.address, stage: nowe.stage, klient: { imie_nazwisko: nowe.name, telefon: nowe.phone, adres: nowe.address } }, { ok: 'Dodane' })) setNowe(null); }}>Dodaj</Btn>
+      <input className="in mt6" placeholder="Adres pomiaru" value={nowe.address} onChange={e => setNowe({ ...nowe, address: e.target.value })} />
+      <div className="g2 mt6">
+        <label className="fld">Termin pomiaru<input className="in" type="datetime-local" value={nowe.pomiar} onChange={e => setNowe({ ...nowe, pomiar: e.target.value })} /></label>
+        <label className="fld">Kto jedzie<select className="in" value={nowe.kto} onChange={e => setNowe({ ...nowe, kto: e.target.value })}>
+          {d.ludzie.filter(l => ['wlasciciel', 'biuro'].includes(l.role)).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+      </div>
+      {!nowe.pomiar && <p className="meta mt6">Bez terminu zapytanie trafi do „Dziś” jako „do umówienia pomiaru”.</p>}
+      <div className="row mt8"><Btn k="zl-nowe" cls="pri" onClick={async () => { if (await act('zl-nowe', 'zlecenie-nowe', { title: nowe.title, address: nowe.address, klient: { imie_nazwisko: nowe.name, telefon: nowe.phone, adres: nowe.address }, pomiar_at: nowe.pomiar ? new Date(nowe.pomiar).toISOString() : null, pomiar_user: nowe.kto || null }, { ok: nowe.pomiar ? 'Zapytanie dodane, pomiar umówiony' : 'Zapytanie dodane' })) setNowe(null); }}>Dodaj</Btn>
         <button className="btn" onClick={() => setNowe(null)}>Anuluj</button></div>
     </div>}
-    <div className="etapy-pasek">{ETAPY.slice(0, 8).map(([k, l]) => <button key={k} className={'ep st-' + k} aria-pressed={etap === k} onClick={() => setEtap(etap === k ? 'w_toku' : k)}><b>{ile(k)}</b><span>{l}</span></button>)}</div>
-    {!lista.length ? <div className="card"><div className="empty"><b>Brak zleceń</b>Zlecenie powstaje samo po zatwierdzeniu oferty albo dodasz je tutaj.</div></div> :
-      <div className="cards">{lista.map(z => <article key={z.id} className={'card pad zcard st-' + z.stage + (flash.has(z.id) ? ' flash' : '')}>
+    {!ogr && <div className="etapy-pasek">{ETAPY.slice(0, 8).map(([k, l]) => <button key={k} className={'ep st-' + k} aria-pressed={etap === k} onClick={() => setEtap(etap === k ? 'w_toku' : k)}><b>{ile(k)}</b><span>{l}</span></button>)}</div>}
+    {!lista.length ? <div className="card"><div className="empty"><b>Brak zleceń</b>{ogr ? 'Nic tu teraz nie ma.' : 'Zlecenie zaczyna się od zapytania albo powstaje samo po zatwierdzeniu oferty.'}</div></div> :
+      <div className="cards">{lista.map(z => <article key={z.id} id={'z-' + z.id} aria-current={z.id === sel} className={'card pad zcard st-' + z.stage + (flash.has(z.id) ? ' flash' : '')}>
         <div className="zhead">
           <div className="grow"><span className="meta">nr {z.nr}</span> <b className="zt">{z.title || '—'}</b></div>
-          <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" onChange={e => act('et' + z.id, 'zlecenie-etap', { id: z.id, stage: e.target.value }, { ok: `Etap: ${ETAP_PL[e.target.value]}` })}>
-            {ETAPY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" disabled={dozwolone(z).length < 2} onChange={e => act('et' + z.id, 'zlecenie-etap', { id: z.id, stage: e.target.value }, { ok: `Etap: ${ETAP_PL[e.target.value]}` })}>
+            {ETAPY.filter(([k]) => dozwolone(z).includes(k)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         </div>
         <div className="kv">
-          {z.client_name && <span>👤 {z.client_id ? <button className="lnk" onClick={() => go('klienci', z.client_id!)}><b>{z.client_name}</b></button> : <b>{z.client_name}</b>}{z.client_phone ? ` · ${z.client_phone}` : ''}</span>}
+          {z.client_name && <span>👤 {z.client_id && !ogr ? <button className="lnk" onClick={() => go('klienci', z.client_id!)}><b>{z.client_name}</b></button> : <b>{z.client_name}</b>}{z.client_phone ? <> · <a href={`tel:${z.client_phone}`}>{z.client_phone}</a></> : ''}</span>}
           {z.address && <span>📍 {z.address}</span>}
           {z.zdjecia > 0 && <span>📷 {z.zdjecia}</span>}
           <span>etap od {temu(z.stage_changed_at)}</span>
         </div>
+        <div className="kv mt6">{termin(z, 'pomiar')}{termin(z, 'montaz')}</div>
+        {ogr && z.pozycje.length > 0 && <ul className="poz">{z.pozycje.map((p, i) => <li key={i}><b>{p.ilosc}×</b> {p.nazwa}{p.opis.includes(',') ? ' – ' + p.opis.replace(/^[^,]+, ?/, '') : ''}{p.dodatki.length ? `, ${p.dodatki.join(', ').toLowerCase()}` : ''}</li>)}</ul>}
         {z.oferty?.length ? <div className="row mt8">{z.oferty.map(o => <button key={o.id} className="chip sm" onClick={() => go('oferty', o.id)}>Oferta {o.nr ?? 'szkic'} · {STATUS_OFERTY[o.status]} · {zl(o.brutto, false)}</button>)}</div> : null}
       </article>)}</div>}
   </div>;
