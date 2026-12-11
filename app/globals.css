@@ -718,3 +718,8 @@ button.ep[aria-pressed=true]{background:var(--cb);box-shadow:0 0 0 2px var(--c) 
 .spr-d p{margin:4px 0}
 .spr-img{max-width:220px;border-radius:8px;display:block;margin:6px 0}
 .kvl{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px;font-size:13.5px}
+/* listy rozwijane: własna strzałka z odstępem od krawędzi, tekst na nią nie nachodzi */
+select.in{--strzalka:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238a93a2' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  appearance:none;-webkit-appearance:none;padding-right:34px;text-overflow:ellipsis;background-image:var(--strzalka);background-repeat:no-repeat;background-position:right 12px center;background-size:12px 8px}
+select.in.sm,select.in.sm.auto{padding-right:26px;background-position:right 9px center;background-size:10px 7px}
+select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-repeat:no-repeat;background-position:right 9px center;background-size:10px 7px}
