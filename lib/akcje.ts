@@ -84,7 +84,7 @@ export const AKCJE: Record<string, Akcja> = {
     podglad: d => [
       d.nr_oferty && STATUS_OFERTY_PL[d.nowy_status!]
         ? `🔄 <b>Oferta nr ${d.nr_oferty}</b> → ${esc(STATUS_OFERTY_PL[d.nowy_status!])}${d.nowy_status === 'przyjeta' ? '\nZlecenie przejdzie na etap „zaakceptowana”.' : ''}`
-        : `🔄 <b>Zlecenie nr ${d.nr_zlecenia ?? '?'}</b> → ${esc(ETAP_PL[d.nowy_status!] ?? d.nowy_status)}`,
+        : `🔄 <b>Zlecenie ${d.nr_zlecenia ? `nr ${d.nr_zlecenia}` : `z oferty nr ${d.nr_oferty}`}</b> → ${esc(ETAP_PL[d.nowy_status!] ?? d.nowy_status)}`,
       linia('Klient', klientTxt(d)),
     ].filter(Boolean).join('\n'),
     async wykonaj(c, k, d) {
@@ -94,14 +94,16 @@ export const AKCJE: Record<string, Akcja> = {
         const { rows: [o] } = await c.query(`select id, order_id from offers where org_id = $1 and nr = $2`, [k.orgId, d.nr_oferty]);
         if (!o) throw new UserError(`Nie ma oferty nr ${d.nr_oferty}.`);
         await ustawStatusOferty(k.orgId, k.actor, o.id, d.nowy_status!, c);
-        return { id: o.id, tekst: `Oferta nr ${d.nr_oferty}: ${STATUS_OFERTY_PL[d.nowy_status!]}.${d.nowy_status === 'przyjeta' && o.order_id ? ' Zlecenie: zaakceptowana.' : ''}` };
+        return { id: o.id, tekst: `Oferta nr ${d.nr_oferty}: ${STATUS_OFERTY_PL[d.nowy_status!]}.${d.nowy_status === 'przyjeta' && o.order_id ? ' Zlecenie: zaakceptowana. Następny krok: zamówienie materiału.' : ''}` };
       }
       let nr = d.nr_zlecenia;
       if (!nr && d.nr_oferty) nr = (await c.query(`select o.nr from offers f join orders o on o.id = f.order_id where f.org_id = $1 and f.nr = $2`, [k.orgId, d.nr_oferty])).rows[0]?.nr;
       const { rows: [z] } = await c.query(`select id from orders where org_id = $1 and nr = $2`, [k.orgId, nr]);
       if (!z || !ETAP_PL[d.nowy_status!]) throw new UserError(`Nie ma zlecenia nr ${nr ?? '?'}.`);
       await ustawEtap(k.orgId, k.actor, z.id, d.nowy_status!, c);
-      return { id: z.id, tekst: `Zlecenie nr ${nr}: ${ETAP_PL[d.nowy_status!]}.` };
+      const kolej = ['zapytanie', 'pomiar', 'wycena', 'zaakceptowana', 'material_zamowiony', 'produkcja', 'gotowe_do_montazu', 'zamontowane'];
+      const dalej = kolej[kolej.indexOf(d.nowy_status!) + 1];
+      return { id: z.id, tekst: `Zlecenie nr ${nr}: ${ETAP_PL[d.nowy_status!]}.${dalej && kolej.includes(d.nowy_status!) ? ` Następny krok: ${ETAP_PL[dalej]}.` : ''}` };
     },
   },
 };

@@ -26,7 +26,8 @@ Wybierz JEDNĄ akcję:
 - oferta: wszystko, co dotyczy wyceny dla klienta: wymiary okien, produkty, tkaniny, kolory, dane klienta, montaż, rabat, poprawki do otwartej oferty. Gdy jest OTWARTA OFERTA, nowa wiadomość prawie zawsze ją uzupełnia lub poprawia.
 ${KLUCZE_AKCJI.map(k => `- ${k}: ${AKCJE[k].opis}`).join('\n')}
 - pytanie: gdy naprawdę nie wiadomo, o co chodzi.
-Gdy szef mówi, że klient przyjął / odrzucił ofertę, albo że materiał zamówiony, w produkcji, gotowe do montażu, zamontowane: wybierz akcję status (nie notatkę) i wpisz numer z list poniżej (dopasuj po kliencie, gdy nie poda numeru).
+Gdy szef mówi, że klient przyjął / odrzucił ofertę, albo że materiał zamówiony, w produkcji, gotowe do montażu, zamontowane: wybierz akcję status (nie notatkę) i wpisz numer z list poniżej (dopasuj po kliencie; gdy nie ma ani klienta, ani numeru, weź najnowszą sprawę z OSTATNICH SPRAW i nie dopytuj).
+Etapy zlecenia potocznie: „materiał na stanie / mamy towar / przyszedł materiał / zamówiłem materiał” = material_zamowiony; „robimy / w produkcji / szyjemy” = produkcja; „gotowe / można montować” = gotowe_do_montazu; „zamontowane / po montażu” = zamontowane; „umówiony pomiar” = pomiar.
 
 Zasady dla akcji „oferta”:
 - W polu oferta zwróć PEŁNY, aktualny stan oferty: wszystkie pozycje (także te z otwartej oferty, których wiadomość nie zmienia) i dane klienta. Nie gub niczego.
@@ -221,6 +222,16 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   const zlecenia = await q<{ nr: number; stage: string; name: string | null; title: string }>(
     `select z.nr, z.stage, c.name, z.title from orders z left join clients c on c.id = z.client_id
       where z.org_id = $1 and z.stage not in ('zamontowane','anulowane') order by z.updated_at desc limit 15`, [ctx.org_id]);
+  // pamięć rozmowy: ostatnie sprawy z tego czatu (krótkie „już jest na stanie” dotyczy najnowszej)
+  const ostatnieSprawy = await q<{ kiedy: string; co: string }>(`
+    select to_char(t at time zone 'Europe/Warsaw', 'HH24:MI') kiedy, co from (
+      select p.created_at t, p.summary || coalesce(' [' || p.action || case when (p.data->>'nr_oferty') is not null then ', oferta nr ' || (p.data->>'nr_oferty') else '' end
+             || coalesce(', zlecenie nr ' || coalesce(p.data->>'nr_zlecenia', (select z.nr::text from offers f join orders z on z.id = f.order_id where f.org_id = p.org_id and f.nr = (p.data->>'nr_oferty')::int)), '') || ', ' || p.status || ']', '') co
+        from proposals p where p.chat_id = $1 and p.created_at > now() - interval '6 hours'
+      union all
+      select coalesce(f.approved_at, f.updated_at), 'Oferta' || coalesce(' nr ' || f.nr, ' (szkic)') || ' dla ' || coalesce(f.klient->>'imie_nazwisko', '?') || coalesce(', zlecenie nr ' || z.nr, '') || ', status ' || f.status
+        from offers f left join orders z on z.id = f.order_id where f.user_id = $2 and f.updated_at > now() - interval '6 hours' and f.status <> 'anulowana'
+    ) x order by t desc limit 6`, [ctx.chat_id, ctx.user_id]);
   const katalog = await wczytajKatalog(ctx.org_id);
   const klienci = await q<{ name: string; phone: string; address: string }>(`select name, phone, address from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
 
@@ -236,6 +247,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
     klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address].filter(Boolean).join(', ')}`).join('\n')}` : null,
     szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: szkic.klient, pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: szkic.montaz === true ? 'tak' : szkic.montaz === false ? 'nie' : '', rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
     szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
+    ostatnieSprawy.length && `OSTATNIE SPRAWY W TEJ ROZMOWIE (najnowsza pierwsza). Wiadomość bez nazwiska i numeru dotyczy najnowszej z nich:\n${ostatnieSprawy.map(r => `- ${r.kiedy} ${r.co}`).join('\n')}`,
     otwarte.length && `OTWARTE OFERTY (do akcji status):\n${otwarte.map(o => `- oferta nr ${o.nr}: ${o.klient || 'bez klienta'}, status ${o.status}${o.zl ? `, zlecenie nr ${o.zl} (${o.etap})` : ''}`).join('\n')}`,
     zlecenia.length && `ZLECENIA W TOKU:\n${zlecenia.map(z => `- zlecenie nr ${z.nr}: ${z.name ?? ''} ${z.title}, etap ${z.stage}`).join('\n')}`,
     ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: ostatnia.klient, pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: ostatnia.montaz === true ? 'tak' : ostatnia.montaz === false ? 'nie' : '', rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
