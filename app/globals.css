@@ -707,3 +707,14 @@ button.ep[aria-pressed=true]{background:var(--cb);box-shadow:0 0 0 2px var(--c) 
 .hist li{padding:5px 0;border-bottom:1px solid var(--line)}
 .hist li:last-child{border-bottom:0}
 .hist small{color:var(--soft)}
+/* sprawdzian bota i demo */
+.spr{list-style:none;padding:0;margin:0;display:grid;gap:4px}
+.spr>li{border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.spr>li.zle{border-color:var(--bad);background:var(--badbg)}
+.spr-h{display:flex;gap:8px;align-items:center;text-align:left;width:100%}
+.spr-i{width:20px;text-align:center}
+.spr-p{margin:4px 0 0 28px;padding-left:14px;color:var(--bad);font-size:13px}
+.spr-d{margin:8px 0 2px 28px;font-size:13.5px}
+.spr-d p{margin:4px 0}
+.spr-img{max-width:220px;border-radius:8px;display:block;margin:6px 0}
+.kvl{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:4px;font-size:13.5px}

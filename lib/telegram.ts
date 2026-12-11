@@ -20,18 +20,44 @@ export const keyboard = (rows: Button[][]) => ({ inline_keyboard: rows });
 
 export const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function send(chatId: number, text: string, o: { html?: boolean; replyTo?: number; buttons?: Button[][] } = {}) {
-  return tg<{ message_id: number }>('sendMessage', {
-    chat_id: chatId, text,
-    ...(o.html ? { parse_mode: 'HTML', link_preview_options: { is_disabled: true } } : {}),
-    ...(o.replyTo ? { reply_parameters: { message_id: o.replyTo, allow_sending_without_reply: true } } : {}),
-    ...(o.buttons ? { reply_markup: keyboard(o.buttons) } : {}),
-  });
+const LIMIT = 3900;   // Telegram przyjmuje do 4096 znaków; zapas na encje HTML
+
+/** Dzieli długi tekst po liniach (znaczniki HTML trzymamy w obrębie linii, więc się nie rozjadą). */
+export function podziel(text: string, limit = LIMIT): string[] {
+  if (text.length <= limit) return [text];
+  const czesci: string[] = [];
+  let cur = '';
+  for (let line of text.split('\n')) {
+    while (line.length > limit) { if (cur) { czesci.push(cur); cur = ''; } czesci.push(line.slice(0, limit)); line = line.slice(limit); }
+    if (cur && cur.length + 1 + line.length > limit) { czesci.push(cur); cur = line; }
+    else cur = cur ? `${cur}\n${line}` : line;
+  }
+  if (cur.trim()) czesci.push(cur);
+  return czesci;
+}
+
+/** Wiadomość; za długa idzie w kilku częściach, przyciski przy ostatniej. Zwraca ostatnią. */
+export async function send(chatId: number, text: string, o: { html?: boolean; replyTo?: number; buttons?: Button[][] } = {}) {
+  const czesci = podziel(text);
+  let ost: { message_id: number } = { message_id: 0 };
+  for (const [i, t] of czesci.entries()) {
+    const last = i === czesci.length - 1;
+    ost = await tg<{ message_id: number }>('sendMessage', {
+      chat_id: chatId, text: t,
+      ...(o.html ? { parse_mode: 'HTML', link_preview_options: { is_disabled: true } } : {}),
+      ...(o.replyTo && i === 0 ? { reply_parameters: { message_id: o.replyTo, allow_sending_without_reply: true } } : {}),
+      ...(o.buttons && last ? { reply_markup: keyboard(o.buttons) } : {}),
+    });
+  }
+  return ost;
 }
 
 export function edit(chatId: number, messageId: number, text: string, o: { html?: boolean; buttons?: Button[][] } = {}) {
+  const czesci = podziel(text);
+  // edycja jest jedną wiadomością: przy długim tekście zostaje początek i ostatnia część (zwykle status)
+  const t = czesci.length > 1 ? `${czesci[0].split('\n').slice(0, 12).join('\n')}\n…\n${czesci[czesci.length - 1].split('\n').slice(-3).join('\n')}` : text;
   return tg('editMessageText', {
-    chat_id: chatId, message_id: messageId, text,
+    chat_id: chatId, message_id: messageId, text: t,
     ...(o.html ? { parse_mode: 'HTML', link_preview_options: { is_disabled: true } } : {}),
     reply_markup: keyboard(o.buttons ?? []),
   }).catch(e => console.error(e instanceof Error ? e.message : e));   // np. „message is not modified”

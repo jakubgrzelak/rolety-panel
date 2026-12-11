@@ -317,6 +317,101 @@ function Ustawienia({ data }: { data: Data }) {
       <label className="chk"><input type="checkbox" checked={s.test_mode} onChange={e => act('tm', 'ustawienia', { test_mode: e.target.checked }, { ok: 'Zapisane' })} /> Tryb testowy (nic nie wychodzi do klientów)</label>
       <label className="chk mt8"><input type="checkbox" checked={s.ai_enabled} onChange={e => act('ai', 'ustawienia', { ai_enabled: e.target.checked }, { ok: 'Zapisane' })} /> AI włączone (bot i podpowiedzi)</label>
     </div>}
+    {data.owner && <SprawdzianBota />}
+    {data.owner && <FirmaDemo />}
+  </div>;
+}
+
+// ---------- sprawdzian bota: scenariusze na prawdziwym AI, bez zapisu danych ----------
+type Scen = { id: string; tytul: string; opis: string; rodzaj: string; tekst: string; zdjecie: boolean };
+type WynikScen = { ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[] } | 'trwa' | null;
+function SprawdzianBota() {
+  const [lista, setLista] = useState<Scen[] | null>(null);
+  const [wyn, setWyn] = useState<Record<string, WynikScen>>({});
+  const [otw, setOtw] = useState<string | null>(null);
+  const [blad, setBlad] = useState('');
+  const jeden = async (id: string) => {
+    setWyn(w => ({ ...w, [id]: 'trwa' }));
+    try { const r = await api('bot-test', { id }); setWyn(w => ({ ...w, [id]: r })); }
+    catch (e) { setWyn(w => ({ ...w, [id]: { ok: false, problemy: [(e as Error).message], podsumowanie: '', pytanie: null, sekundy: 0, pozycje: [] } })); }
+  };
+  const wszystkie = async () => {
+    setBlad('');
+    let l = lista;
+    if (!l) { try { l = await api('bot-test-lista', {}) as Scen[]; setLista(l); } catch (e) { setBlad((e as Error).message); return; } }
+    setWyn(Object.fromEntries(l.map(x => [x.id, null])));
+    const kolejka = [...l];
+    await Promise.all([0, 1, 2].map(async () => { for (let x = kolejka.shift(); x; x = kolejka.shift()) await jeden(x.id); }));
+  };
+  const zrob = Object.values(wyn).filter(w => w && w !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
+  const trwa = Object.values(wyn).some(w => w === 'trwa' || w === null) && zrob.length < (lista?.length ?? 0);
+  const ok = zrob.filter(w => w.ok).length;
+  return <div className="card pad">
+    <h3 className="mt0">Sprawdzian bota</h3>
+    <p className="meta">Kilkanaście typowych wiadomości (głosówki z liczbami słowami, zdjęcie odręcznej kartki, wymiary w mm, poprawka po zatwierdzeniu, „materiał jest”, terminy) puszczonych przez prawdziwe AI. Nic nie zapisuje w danych firmy. Trwa ok. 1–2 minuty.</p>
+    <div className="row mt8">
+      <Btn k="spr" cls="pri" disabled={trwa} onClick={wszystkie}>{trwa ? `Sprawdzam… ${zrob.length}/${lista?.length ?? '?'}` : zrob.length ? 'Sprawdź jeszcze raz' : 'Uruchom sprawdzian'}</Btn>
+      {zrob.length > 0 && !trwa && <span className={'pill ' + (ok === zrob.length ? 'st-gotowa' : 'st-odrzucona')}>{ok}/{zrob.length} zaliczone</span>}
+    </div>
+    {blad && <div className="note bad mt10">{blad}</div>}
+    {lista && <ul className="spr mt12">{lista.map(x => {
+      const w = wyn[x.id];
+      return <li key={x.id} className={w && w !== 'trwa' ? (w.ok ? 'ok' : 'zle') : ''}>
+        <button className="lnk spr-h" onClick={() => setOtw(otw === x.id ? null : x.id)}>
+          <span className="spr-i">{w === 'trwa' ? '⏳' : w == null ? '·' : w.ok ? '✅' : '❌'}</span>
+          <b>{x.tytul}</b>{w && w !== 'trwa' && <span className="meta"> · {w.sekundy} s</span>}
+        </button>
+        {w && w !== 'trwa' && !w.ok && <ul className="spr-p">{w.problemy.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+        {otw === x.id && <div className="spr-d">
+          <p className="meta">{x.opis}</p>
+          {x.zdjecie && <img src="/sprawdzian/kartka-pelna.jpg" alt="Kartka z pomiaru" className="spr-img" />}
+          <p><span className="meta">{x.rodzaj === 'glos' ? '🎤 Głosówka' : x.rodzaj === 'zdjecie' ? '📷 Zdjęcie z podpisem' : '✍️ Tekst'}:</span> „{x.tekst}”</p>
+          {w && w !== 'trwa' && <>
+            <p><span className="meta">Bot zrozumiał:</span> {w.podsumowanie}{w.pytanie ? <><br /><span className="meta">Pyta:</span> {w.pytanie}</> : null}</p>
+            {w.pozycje.length > 0 && <ul className="poz">{w.pozycje.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+          </>}
+          <button className="btn xs mt6" disabled={w === 'trwa'} onClick={() => jeden(x.id)}>Sprawdź ten jeden</button>
+        </div>}
+      </li>;
+    })}</ul>}
+  </div>;
+}
+
+// ---------- firma demo do pokazów ----------
+type StanDemo = { jest: false } | { jest: true; toDemo: boolean; loginy: { email: string; role: string; name: string }[]; telegramWDemo: boolean; mamTelegram: boolean };
+function FirmaDemo() {
+  const { act, ask } = useP();
+  const [st, setSt] = useState<StanDemo | null>(null);
+  const [haslo, setHaslo] = useState('');
+  const odswiez = useCallback(() => api('demo-stan', {}).then(setSt).catch(() => setSt({ jest: false })), []);
+  useEffect(() => { odswiez(); }, [odswiez]);
+  if (!st) return null;
+  if (!st.jest) return <div className="card pad">
+    <h3 className="mt0">Firma demo (do pokazów)</h3>
+    <p className="meta">Osobna firma z przykładowym cennikiem, klientami i zleceniami na każdym etapie (pomiary dziś, montaż dziś, produkcja…). Twoje prawdziwe dane zostają nietknięte.</p>
+    <Btn k="demo" cls="pri" onClick={async () => { const r = await act('demo', 'demo-utworz', {}, { ok: 'Firma demo gotowa' }); if (r) { setHaslo(r.haslo); odswiez(); } }}>Utwórz firmę demo</Btn>
+  </div>;
+  if (st.toDemo) return <div className="card pad">
+    <h3 className="mt0">To jest firma demo</h3>
+    <p className="meta">Po pokazie przywróć dane do stanu początkowego (daty liczą się od dziś).</p>
+    <Btn k="dres" cls="pri" onClick={() => ask({ title: 'Wyczyścić demo i wgrać dane od nowa?', yes: 'Resetuj', onYes: async () => { await act('dres', 'demo-reset', {}, { ok: 'Demo zresetowane' }); location.reload(); } })}>Resetuj demo</Btn>
+  </div>;
+  return <div className="card pad">
+    <h3 className="mt0">Firma demo (do pokazów)</h3>
+    <p className="meta">Zaloguj się w drugiej przeglądarce albo oknie prywatnym. Jedno hasło do wszystkich trzech kont.</p>
+    <ul className="kvl">{st.loginy.map(l => <li key={l.email}><span className="meta">{ROLE_PL[l.role as keyof typeof ROLE_PL] ?? l.role}:</span> <b>{l.email}</b></li>)}</ul>
+    {haslo ? <div className="note info mt8">Hasło (zapisz, nie pokażę go drugi raz): <b className="big">{haslo}</b></div>
+      : <button className="btn xs mt6" onClick={async () => { const r = await act('dpw', 'demo-haslo', {}); if (r) setHaslo(r.haslo); }}>Nowe hasło do demo</button>}
+    <h4 className="mt12">Telegram na czas pokazu</h4>
+    {st.telegramWDemo
+      ? <><p className="meta">Twój Telegram pisze teraz do <b>firmy demo</b>.</p>
+        <Btn k="dtg" cls="pri" onClick={async () => { await act('dtg', 'demo-telegram', { naDemo: false }, { ok: 'Telegram wrócił do firmy' }); odswiez(); }}>Wróć Telegramem do firmy</Btn></>
+      : <><p className="meta">Przełącz, a głosówki i zdjęcia trafią do demo zamiast do prawdziwej firmy.</p>
+        <Btn k="dtg" disabled={!st.mamTelegram} onClick={async () => { await act('dtg', 'demo-telegram', { naDemo: true }, { ok: 'Telegram pisze do demo' }); odswiez(); }}>Przełącz Telegram na demo</Btn>
+        {!st.mamTelegram && <span className="meta"> najpierw połącz Telegram (wyżej)</span>}</>}
+    <div className="row mt12">
+      <Btn k="dres" onClick={() => ask({ title: 'Wyczyścić demo i wgrać dane od nowa?', yes: 'Resetuj', onYes: () => act('dres', 'demo-reset', {}, { ok: 'Demo zresetowane' }) })}>Resetuj demo</Btn>
+    </div>
   </div>;
 }
 

@@ -162,35 +162,70 @@ export async function obsluzUpdate(u: any) {
   if (!audio && !foto && !tekst) return void send(chatId, 'Rozumiem głosówki, tekst i zdjęcia.', { replyTo: m.message_id });
   if (!aiEnabled()) return void send(chatId, 'AI jest wyłączone (brak klucza Claude na serwerze).');
   if (!(await getSettings(pool, ctx.org_id)).ai_enabled) return void send(chatId, 'AI jest wyłączone w ustawieniach firmy.');
-  await typing(chatId);
-
+  const stop = pisze(chatId);
   try {
-    // 1. zdjęcie → Storage (+ album: kolejne zdjęcia z tej samej grupy dopinamy bez nowego wywołania AI)
-    let photoId: string | null = null, photoBuf: Buffer | null = null, mime = 'image/jpeg';
+    // 1. zdjęcie → Storage (przed kolejką: pobieranie może iść równolegle)
+    let zdjecie: Zdjecie | null = null;
     if (foto) {
       if (!storageDostepny()) return void send(chatId, 'Zapisywanie zdjęć nie jest skonfigurowane (Supabase Storage).');
       const f = await download(foto.file_id);
-      mime = foto.mime_type ?? 'image/jpeg';
-      photoBuf = f.buf;
-      photoId = (await upload(ctx.org_id, f.buf, mime, { createdBy: actor(ctx), tgFileId: foto.file_unique_id, mediaGroup: m.media_group_id ?? null })).id;
-      if (m.media_group_id && !tekst && await dopnijDoAlbumu(ctx, m.media_group_id, photoId)) return;
+      const mime = foto.mime_type ?? 'image/jpeg';
+      zdjecie = { id: (await upload(ctx.org_id, f.buf, mime, { createdBy: actor(ctx), tgFileId: foto.file_unique_id, mediaGroup: m.media_group_id ?? null })).id, buf: f.buf, mime };
     }
-    // 2. głos → tekst
+    // 2. głos → tekst (druga próba przy błędzie)
     let wejscie = tekst, rodzaj: 'glos' | 'tekst' | 'zdjecie' = foto ? 'zdjecie' : 'tekst';
     if (audio) {
       if (!transkrypcjaDostepna()) return void send(chatId, 'Głosówki są wyłączone (brak klucza do transkrypcji).');
-      wejscie = await transkrybuj((await download(audio.file_id)).buf, SLOWNIK);
+      const buf = (await download(audio.file_id)).buf;
+      wejscie = await transkrybuj(buf, SLOWNIK).catch(async () => { await new Promise(r => setTimeout(r, 3000)); return transkrybuj(buf, SLOWNIK); });
       rodzaj = 'glos';
       if (!wejscie) return void send(chatId, 'Nie udało się odczytać głosówki. Nagraj ją jeszcze raz.', { replyTo: m.message_id });
     }
-    await przetworz(ctx, { tekst: wejscie, rodzaj, photoId, photoBuf, mime, mediaGroup: m.media_group_id ?? null, messageId: m.message_id });
+    // 3. kolejka na czat: wiadomości z jednego czatu przetwarzamy po kolei (głosówka + zdjęcie wysłane naraz nie nadpiszą się)
+    await poKolei(chatId, async () => {
+      const zdjecia: Zdjecie[] = zdjecie ? [zdjecie] : [];
+      if (zdjecie && m.media_group_id) {
+        // album: pierwsze zdjęcie zbiera całą grupę w jedno wywołanie AI, kolejne już tylko sprawdzają, że są dopięte
+        if (await zdjecieUzyte(zdjecie.id)) return;
+        if (!tekst && await dopnijDoAlbumu(ctx, m.media_group_id, zdjecie.id)) return;
+        await new Promise(r => setTimeout(r, 1500));
+        const reszta = await q<{ id: string }>(`select id from files where org_id = $1 and media_group = $2 and id <> $3 order by created_at limit 5`, [ctx.org_id, m.media_group_id, zdjecie.id]);
+        for (const r of reszta) { const f = await readFile(ctx.org_id, r.id); if (f) zdjecia.push({ id: r.id, ...f }); }
+        // podpis albumu bywa przy innym zdjęciu niż pierwsze
+        if (!wejscie) wejscie = (await q<{ t: string }>(`select string_agg(input_text, ' ') t from proposals where media_group = $1`, [m.media_group_id]))[0]?.t ?? '';
+      }
+      await przetworz(ctx, { tekst: wejscie, rodzaj, zdjecia, mediaGroup: m.media_group_id ?? null, messageId: m.message_id });
+    });
   } catch (e) {
     console.error('Bot:', e);
     const msg = e instanceof AIBlad ? e.message : 'błąd serwera';
     await send(chatId, 'Coś poszło nie tak po mojej stronie i nie przetworzyłem tej wiadomości. Spróbuj jeszcze raz za chwilę. Jeśli się powtórzy, szczegóły są w panelu.', { replyTo: m.message_id });
     await raiseAlert(pool, ctx.org_id, 'blad_bota', `bot:${chatId}:${m.message_id}`, 'Bot nie przetworzył wiadomości', { blad: msg });
+  } finally {
+    stop();
   }
 }
+
+/** „pisze…” w Telegramie przez cały czas pracy (Telegram gasi je po ~5 s). */
+function pisze(chatId: number) {
+  void typing(chatId);
+  const t = setInterval(() => void typing(chatId), 4500);
+  return () => clearInterval(t);
+}
+
+/** Blokada na czat w bazie (działa między instancjami Vercela). Po 100 s blokada wygasa sama. */
+async function poKolei(chatId: number, fn: () => Promise<void>) {
+  const koniec = Date.now() + 100_000;
+  for (;;) {
+    const [r] = await q(`insert into chat_locks (chat_id, until) values ($1, now() + interval '100 seconds')
+                         on conflict (chat_id) do update set until = excluded.until where chat_locks.until < now() returning chat_id`, [chatId]);
+    if (r || Date.now() > koniec) break;
+    await new Promise(res => setTimeout(res, 700));
+  }
+  try { await fn(); } finally { await q('delete from chat_locks where chat_id = $1', [chatId]).catch(() => {}); }
+}
+
+const zdjecieUzyte = async (id: string) => !!(await q(`select 1 from offers where $1::uuid = any(photo_ids) union all select 1 from proposals where $1::uuid = any(photo_ids) limit 1`, [id])).length;
 
 const actor = (c: ChatCtx) => `telegram:${c.name || c.tg_name || c.email}`;
 const otwartySzkic = async (chatId: number) => {
@@ -208,7 +243,62 @@ async function dopnijDoAlbumu(ctx: ChatCtx, group: string, photoId: string) {
   return !!p;
 }
 
-type Wejscie = { tekst: string; rodzaj: 'glos' | 'tekst' | 'zdjecie'; photoId: string | null; photoBuf: Buffer | null; mime: string; mediaGroup: string | null; messageId: number };
+type Zdjecie = { id: string; buf: Buffer; mime: string };
+type Wejscie = { tekst: string; rodzaj: 'glos' | 'tekst' | 'zdjecie'; zdjecia: Zdjecie[]; mediaGroup: string | null; messageId: number; uwagaWymiary?: string[] };
+
+/** Kontekst rozmowy dla AI (z bazy w przetworz, a w sprawdzianie bota: z gotowych scenariuszy). */
+export interface KontekstAI {
+  od: string; klienci: { name: string; phone: string; address: string }[];
+  szkic: Oferta | null; pend?: { text: string; question: string } | null; ostatnia?: Oferta | null;
+  otwarte: { nr: number; status: string; klient: string; zl: number | null; etap: string | null }[];
+  zlecenia: { nr: number; stage: string; name: string | null; title: string; pomiar: string | null; montaz: string | null }[];
+  ostatnieSprawy: { kiedy: string; co: string }[];
+}
+const montazAI = (m: boolean | null) => m === true ? 'tak' : m === false ? 'nie' : '';
+export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, teraz = terazDlaAI()) {
+  const { szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, klienci } = k;
+  return [
+    `Chwila wiadomości: ${teraz}`,
+    `Od: ${k.od}`,
+    klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address].filter(Boolean).join(', ')}`).join('\n')}` : null,
+    szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: szkic.klient, pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(szkic.montaz), rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
+    szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
+    ostatnieSprawy.length && `OSTATNIE SPRAWY W TEJ ROZMOWIE (najnowsza pierwsza). Wiadomość bez nazwiska i numeru dotyczy najnowszej z nich:\n${ostatnieSprawy.map(r => `- ${r.kiedy} ${r.co}`).join('\n')}`,
+    otwarte.length && `OTWARTE OFERTY (do akcji status):\n${otwarte.map(o => `- oferta nr ${o.nr}: ${o.klient || 'bez klienta'}, status ${o.status}${o.zl ? `, zlecenie nr ${o.zl} (${o.etap})` : ''}`).join('\n')}`,
+    zlecenia.length && `ZLECENIA W TOKU:\n${zlecenia.map(z => `- zlecenie nr ${z.nr}: ${z.name ?? ''} ${z.title}, etap ${z.stage}${z.pomiar ? `, pomiar ${z.pomiar}` : ''}${z.montaz ? `, montaż ${z.montaz}` : ''}`).join('\n')}`,
+    ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: ostatnia.klient, pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(ostatnia.montaz), rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
+    !szkic && pend && `NIEDOKOŃCZONA NOTATKA:\n${pend.text}\n\nTwoje pytanie: ${pend.question}`,
+    `${szkic || pend ? 'NOWA WIADOMOŚĆ' : 'Wiadomość'} (${w.rodzaj === 'glos' ? 'transkrypcja głosówki' : w.rodzaj}):\n${w.tekst || '(samo zdjęcie, bez podpisu)'}`,
+  ].filter(Boolean).join('\n\n');
+}
+
+/** Jedno wywołanie Claude + druga próba po chwilowym błędzie (przeciążenie, sieć). Wymiary w mm / m przeliczone na cm. */
+export async function zapytajAI(katalog: string, tresc: Tresc[]) {
+  let r;
+  try { r = await zapytajJSON<OdpAI>({ system: SYSTEM(katalog), tresc, schema: SCHEMA }); }
+  catch (e) {
+    if (!(e instanceof AIBlad && e.ponow)) throw e;
+    await new Promise(res => setTimeout(res, 4000));
+    r = await zapytajJSON<OdpAI>({ system: SYSTEM(katalog), tresc, schema: SCHEMA });
+  }
+  const d = zNulami(r.dane) as OdpAI;
+  const przeliczone = naCentymetry(d.oferta?.pozycje ?? []);
+  return { dane: d, model: r.model, przeliczone };
+}
+
+/** „1200 na 1500” (mm) albo „1,2 na 1,5” (m) → cm. Zwraca opis zmian (bot o nich mówi). */
+export function naCentymetry(pozycje: { szer_cm: number | null; wys_cm: number | null; pomieszczenie?: string | null }[]) {
+  const zmiany: string[] = [];
+  const cm = (v: number | null) => v == null ? v : v > 600 ? Math.round(v / 10) : v < 6 ? Math.round(v * 100) : v;
+  for (const p of pozycje) {
+    const [s, w] = [cm(p.szer_cm), cm(p.wys_cm)];
+    if (s !== p.szer_cm || w !== p.wys_cm) {
+      zmiany.push(`${p.pomieszczenie ? p.pomieszczenie + ': ' : ''}${p.szer_cm}×${p.wys_cm} → ${s}×${w} cm`);
+      p.szer_cm = s; p.wys_cm = w;
+    }
+  }
+  return zmiany;
+}
 
 async function przetworz(ctx: ChatCtx, w: Wejscie) {
   const szkic = await otwartySzkic(ctx.chat_id);
@@ -242,23 +332,11 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
     const f = await readFile(ctx.org_id, id);
     if (f) tresc.push(obraz(f.buf, f.mime));
   }
-  if (w.photoBuf) tresc.push(obraz(w.photoBuf, w.mime));
-  tresc.push({ type: 'text', text: [
-    `Chwila wiadomości: ${terazDlaAI()}`,
-    `Od: ${ctx.name || ctx.tg_name}`,
-    klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address].filter(Boolean).join(', ')}`).join('\n')}` : null,
-    szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: szkic.klient, pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: szkic.montaz === true ? 'tak' : szkic.montaz === false ? 'nie' : '', rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
-    szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
-    ostatnieSprawy.length && `OSTATNIE SPRAWY W TEJ ROZMOWIE (najnowsza pierwsza). Wiadomość bez nazwiska i numeru dotyczy najnowszej z nich:\n${ostatnieSprawy.map(r => `- ${r.kiedy} ${r.co}`).join('\n')}`,
-    otwarte.length && `OTWARTE OFERTY (do akcji status):\n${otwarte.map(o => `- oferta nr ${o.nr}: ${o.klient || 'bez klienta'}, status ${o.status}${o.zl ? `, zlecenie nr ${o.zl} (${o.etap})` : ''}`).join('\n')}`,
-    zlecenia.length && `ZLECENIA W TOKU:\n${zlecenia.map(z => `- zlecenie nr ${z.nr}: ${z.name ?? ''} ${z.title}, etap ${z.stage}${z.pomiar ? `, pomiar ${z.pomiar}` : ''}${z.montaz ? `, montaż ${z.montaz}` : ''}`).join('\n')}`,
-    ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: ostatnia.klient, pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: ostatnia.montaz === true ? 'tak' : ostatnia.montaz === false ? 'nie' : '', rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
-    !szkic && pend && `NIEDOKOŃCZONA NOTATKA:\n${pend.text}\n\nTwoje pytanie: ${pend.question}`,
-    `${szkic || pend ? 'NOWA WIADOMOŚĆ' : 'Wiadomość'} (${w.rodzaj === 'glos' ? 'transkrypcja głosówki' : w.rodzaj}):\n${w.tekst || '(samo zdjęcie, bez podpisu)'}`,
-  ].filter(Boolean).join('\n\n') });
+  for (const z of w.zdjecia) tresc.push(obraz(z.buf, z.mime));
+  tresc.push({ type: 'text', text: tekstDlaAI({ od: ctx.name || ctx.tg_name, klienci, szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy }, w) });
 
-  const { dane: surowe, model } = await zapytajJSON<OdpAI>({ system: SYSTEM(katalogDlaAI(katalog)), tresc, schema: SCHEMA });
-  const d = zNulami(surowe) as OdpAI;
+  const { dane: d, model, przeliczone } = await zapytajAI(katalogDlaAI(katalog), tresc);
+  w.uwagaWymiary = przeliczone;
 
   if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);
   return obsluzAkcje(ctx, pend, d, w, model);
@@ -300,7 +378,7 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
     if (st.rabat_pct != null && st.rabat_pct >= 0 && st.rabat_pct <= 50) o.rabat_pct = st.rabat_pct;
     if (st.uwagi) o.uwagi = st.uwagi;
   }
-  if (w.photoId) o.photo_ids = [...o.photo_ids, w.photoId];
+  for (const z of w.zdjecia) if (!o.photo_ids.includes(z.id)) o.photo_ids = [...o.photo_ids, z.id];
   o.rozmowa = [...o.rozmowa, wpis].slice(-40);
   await q(`update offers set klient = $2, pozycje = $3, montaz = $4, rabat_pct = $5, uwagi = $6, photo_ids = $7, rozmowa = $8, updated_at = now() where id = $1`,
     [o.id, JSON.stringify(o.klient), JSON.stringify(o.pozycje), o.montaz, o.rabat_pct, o.uwagi, o.photo_ids, JSON.stringify(o.rozmowa)]);
@@ -314,13 +392,17 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
     await q(`update offers set pytanie = $2, rozmowa = $3 where id = $1`, [o.id, pytanie, JSON.stringify(o.rozmowa)]);
     const ile = o.pozycje.length ? `Mam już ${o.pozycje.length} ${o.pozycje.length === 1 ? 'pozycję' : o.pozycje.length < 5 ? 'pozycje' : 'pozycji'}${o.klient.imie_nazwisko ? ` dla: ${esc(o.klient.imie_nazwisko)}` : ''}.` : '';
     const przyciskiMontaz: Button[][] | undefined = /montażem/.test(pytanie) ? [[{ text: '🔧 Z montażem', callback_data: `of:mz1:${o.id}` }, { text: 'Bez montażu', callback_data: `of:mz0:${o.id}` }]] : undefined;
-    await send(ctx.chat_id, [ile, `❓ ${esc(pytanie)}`, w.rodzaj === 'glos' ? `\n<i>Usłyszałem: „${esc(w.tekst.slice(0, 300))}”</i>` : null].filter(Boolean).join('\n'),
+    await send(ctx.chat_id, [ile, uwagaWymiarow(w), `❓ ${esc(pytanie)}`, w.rodzaj === 'glos' ? `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 300))}”</i>` : null].filter(Boolean).join('\n'),
       { html: true, replyTo: w.messageId, buttons: przyciskiMontaz });
     return;
   }
   await q(`update offers set pytanie = null where id = $1`, [o.id]);
-  await pokazSzkic(ctx, o, w.messageId, w.rodzaj === 'glos' ? w.tekst : null);
+  await pokazSzkic(ctx, o, w.messageId, w.rodzaj === 'glos' ? w.tekst : null, uwagaWymiarow(w));
 }
+
+const jednaLinia = (t: string) => t.replace(/\s*\n\s*/g, ' ');
+/** Informacja, że wymiary podane w mm albo metrach zostały przeliczone na cm (żeby szef mógł to wyłapać). */
+const uwagaWymiarow = (w: Wejscie) => w.uwagaWymiary?.length ? `ℹ️ Przeliczyłem na cm: ${esc(w.uwagaWymiary.join('; '))}` : null;
 
 const przyciskiOferty = (id: string): Button[][] => [
   [{ text: '✅ Zatwierdź', callback_data: `of:ok:${id}` }, { text: '✏️ Popraw', callback_data: `of:fix:${id}` }],
@@ -328,15 +410,15 @@ const przyciskiOferty = (id: string): Button[][] => [
 ];
 
 /** Podsumowanie wyceny z przyciskami. Poprzednie podsumowanie traci przyciski, żeby nie zatwierdzić starej wersji. */
-async function pokazSzkic(ctx: ChatCtx, o: Oferta, replyTo?: number, uslyszalem?: string | null) {
+async function pokazSzkic(ctx: ChatCtx, o: Oferta, replyTo?: number, uslyszalem?: string | null, dopisek?: string | null) {
   const w = o.wyliczenie?.pozycje ? o.wyliczenie : await przelicz(pool, ctx.org_id, o);
   if (o.tg_message_id) await edit(ctx.chat_id, Number(o.tg_message_id), `${podgladSzkicu(o, w)}\n\n<i>(nowsza wersja niżej)</i>`, { html: true });
   if (w.braki.length) {
     await send(ctx.chat_id, `${podgladSzkicu(o, w)}\n\n❓ ${esc(w.braki[0])}`, { html: true, replyTo });
     return;
   }
-  const tekst = [podgladSzkicu(o, w), uslyszalem && `\n<i>Usłyszałem: „${esc(uslyszalem.slice(0, 300))}”</i>`].filter(Boolean).join('\n');
-  const msg = await send(ctx.chat_id, tekst.slice(0, 4000), { html: true, replyTo, buttons: przyciskiOferty(o.id) });
+  const tekst = [podgladSzkicu(o, w), dopisek && `\n${dopisek}`, uslyszalem && `\n<i>Usłyszałem: „${esc(jednaLinia(uslyszalem).slice(0, 300))}”</i>`].filter(Boolean).join('\n');
+  const msg = await send(ctx.chat_id, tekst, { html: true, replyTo, buttons: przyciskiOferty(o.id) });
   await q('update offers set tg_message_id = $2 where id = $1', [o.id, msg.message_id]);
 }
 
@@ -362,10 +444,10 @@ export async function zatwierdzSzkic(orgId: string, who: string, id: string) {
 
 // ---------- inne sprawy: zadanie / notatka (jak w szablonie) ----------
 async function obsluzAkcje(ctx: ChatCtx, pend: { text: string; question: string; photo_ids: string[] } | undefined, d: OdpAI, w: Wejscie, model: string) {
-  const photoIds = [...(pend?.photo_ids ?? []), ...(w.photoId ? [w.photoId] : [])];
+  const photoIds = [...(pend?.photo_ids ?? []), ...w.zdjecia.map(z => z.id)];
   const polaczona = !!(pend && d.polaczono_z_poprzednia);
   const pelny = polaczona ? `${pend!.text}\n\nUzupełnienie: ${w.tekst}` : w.tekst;
-  const zdjecia = polaczona ? photoIds : (w.photoId ? [w.photoId] : []);
+  const zdjecia = polaczona ? photoIds : w.zdjecia.map(z => z.id);
   await q('delete from telegram_pending where chat_id = $1', [ctx.chat_id]);
 
   const akcja = AKCJE[d.akcja];
@@ -384,7 +466,7 @@ async function obsluzAkcje(ctx: ChatCtx, pend: { text: string; question: string;
     akcja!.podglad(d.dane),
     polaczona && '<i>Połączone z poprzednią wiadomością.</i>',
     zdjecia.length ? `📷 zdjęcia: ${zdjecia.length}` : null,
-    w.rodzaj === 'glos' && `\n<i>Usłyszałem: „${esc(w.tekst.slice(0, 400))}”</i>`,
+    w.rodzaj === 'glos' && `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 400))}”</i>`,
   ].filter(Boolean).join('\n');
   const msg = await send(ctx.chat_id, tekst, { html: true, replyTo: w.messageId, buttons: przyciski(p.id) });
   await q('update proposals set tg_message_id = $2 where id = $1', [p.id, msg.message_id]);

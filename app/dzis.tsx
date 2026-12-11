@@ -80,6 +80,8 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
   const montazeDzis = montaze.filter(z => dzien(z.montaz_at!) <= dzisiaj);
   const montazeDalej = montaze.filter(z => dzien(z.montaz_at!) > dzisiaj && dzien(z.montaz_at!) <= tydz);
   const doUmowienia = zl.filter(z => z.stage === 'gotowe_do_montazu' && !z.montaz_at);
+  // materiał: oferta przyjęta, trzeba zamówić u dostawcy
+  const doZamowienia = zl.filter(z => z.stage === 'zaakceptowana').sort((a, b) => +new Date(a.stage_changed_at) - +new Date(b.stage_changed_at));
   // produkcja
   const produkcja = zl.filter(z => ['material_zamowiony', 'produkcja'].includes(z.stage)).sort((a, b) => a.stage === b.stage ? +new Date(a.stage_changed_at) - +new Date(b.stage_changed_at) : a.stage === 'produkcja' ? -1 : 1);
 
@@ -120,6 +122,12 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
     </Sekcja>
   </>;
 
+  const sMaterial = wszystko && <Sekcja tytul="Do zamówienia materiału" n={doZamowienia.length} akcent="a-warn">
+    {doZamowienia.map(z => <Wiersz key={z.id} z={z} pozycje><div className="row mt6">
+      {etap(z, 'material_zamowiony', '✓ Materiał zamówiony', 'pri')}
+      <span className="meta">przyjęta {new Date(z.stage_changed_at).toLocaleDateString('pl-PL', { timeZone: TZ, day: 'numeric', month: 'numeric' })}</span></div></Wiersz>)}
+  </Sekcja>;
+
   const sProdukcja = (rola === 'zaklad' || wszystko) && <Sekcja tytul="Produkcja" n={produkcja.length} pusto={rola === 'zaklad' ? 'Nic nie czeka na produkcję.' : undefined}>
     {produkcja.map(z => <Wiersz key={z.id} z={z} pozycje={rola === 'zaklad'}><div className="row mt6">
       <span className={'pill stsel st-' + z.stage}>{ETAP_PL[z.stage]}</span>
@@ -130,6 +138,6 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
   return <div className="dz">
     <div className="row between dz-top"><h2 className="mt0">Dziś</h2>
       <span className="meta">{new Date().toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
-    {rola === 'zaklad' ? sProdukcja : rola === 'monter' ? sMontaze : rola === 'wlasciciel' ? <>{sPomiary}{zadania}{sMontaze}{sProdukcja}</> : <>{zadania}{sPomiary}{sMontaze}{sProdukcja}</>}
+    {rola === 'zaklad' ? sProdukcja : rola === 'monter' ? sMontaze : rola === 'wlasciciel' ? <>{sPomiary}{zadania}{sMaterial}{sMontaze}{sProdukcja}</> : <>{zadania}{sPomiary}{sMaterial}{sMontaze}{sProdukcja}</>}
   </div>;
 }

@@ -326,6 +326,9 @@ export async function regulyRolety(orgId: string) {
   const montazBez = await q(`select o.id, o.nr, c.name, c.phone from orders o left join clients c on c.id = o.client_id
                           where o.org_id = $1 and o.stage = 'gotowe_do_montazu' and o.montaz_at is null and o.stage_changed_at < now() - interval '2 days'`, [orgId]);
   for (const o of montazBez) out.push({ key: `umow-montaz:${o.id}`, title: `Umów montaż: ${o.name ?? 'zlecenie nr ' + o.nr}`, note: o.phone ? `Tel. ${o.phone}` : 'Gotowe do montażu, brak terminu.' });
+  const material = await q(`select o.id, o.nr, c.name from orders o left join clients c on c.id = o.client_id
+                          where o.org_id = $1 and o.stage = 'zaakceptowana' and o.stage_changed_at < now() - interval '2 days'`, [orgId]);
+  for (const o of material) out.push({ key: `zamow-material:${o.id}`, title: `Zamów materiał: ${o.name ?? 'zlecenie nr ' + o.nr}`, note: 'Oferta przyjęta ponad 2 dni temu, materiał niezamówiony.' });
   for (const o of pomiar) out.push({ key: `pomiar-bez-wyceny:${o.id}`, title: `Wycena po pomiarze: ${o.name ?? 'zlecenie nr ' + o.nr}`, note: 'Pomiar zrobiony ponad 2 dni temu, brak oferty.' });
   return out;
 }

@@ -4,6 +4,10 @@ import * as svc from '@/lib/service.ts';
 import { zdecyduj, zatwierdzSzkic, odrzucSzkic } from '@/lib/asystent.ts';
 import * as rol from '@/lib/rolety.ts';
 import * as cen from '@/lib/cennik.ts';
+import { PRZYPADKI, sprawdzJeden } from '@/lib/sprawdzian.ts';
+import * as demo from '@/lib/demo.ts';
+
+export const maxDuration = 90;   // sprawdzian bota: jedno wywołanie AI ze zdjęciem
 
 // Akcje z panelu. Tylko JSON (formularz z obcej strony nie przejdzie), tylko zalogowany, tylko jego firma.
 // Nowa funkcja = nowy case + funkcja w lib/service.ts.
@@ -36,6 +40,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'zespol-rola': owner(); await svc.setMemberRole(org, who, u.id, b.id, b.role); break;
       case 'zespol-link': owner(); return json({ ok: true, ...(await svc.newMemberLink(org, who, b.id)) });
       case 'zespol-usun': owner(); await svc.removeMember(org, who, u.id, b.id); break;
+      case 'bot-test-lista': owner(); return json(PRZYPADKI.map(({ id, tytul, opis, rodzaj, tekst, zdjecie }) => ({ id, tytul, opis, rodzaj, tekst, zdjecie: !!zdjecie })));
+      case 'bot-test': owner(); return json(await sprawdzJeden(org, String(b.id)));
+      case 'demo-stan': owner(); return json(await demo.stanDemo(org, u.id));
+      case 'demo-utworz': owner(); return json(await demo.utworzDemo(org, who));
+      case 'demo-haslo': owner(); return json(await demo.noweHasloDemo(org, who));
+      case 'demo-reset': owner(); await demo.resetDemo(org, who); break;
+      case 'demo-telegram': owner(); await demo.telegramDemo(org, u.id, who, !!b.naDemo); break;
       // oferty
       case 'oferta-nowa': return json({ ok: true, id: await rol.nowaOferta(org, who, u.id, b) });
       case 'oferta-zapisz': return json({ ok: true, wyliczenie: await rol.zapiszOferte(org, who, b) });

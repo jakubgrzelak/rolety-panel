@@ -1,0 +1,212 @@
+// Sprawdzian bota: gotowe scenariusze puszczone przez PRAWDZIWE AI (ten sam prompt i schemat co na Telegramie).
+// Nic nie zapisuje w bazie: kontekst rozmowy jest zmyślony, liczymy tylko wycenę w pamięci. Uruchamia właściciel z Ustawień.
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { obraz, type Tresc } from './ai.ts';
+import { tekstDlaAI, zapytajAI, type KontekstAI } from './asystent.ts';
+import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
+import { terazDlaAI } from './czas.ts';
+import { policzOferte, znajdzProdukt, type Katalog, type Pozycja } from './wycena.ts';
+import type { Oferta } from './rolety.ts';
+
+// Stała chwila rozmowy: poniedziałek 14.12.2026, 10:00 – „w czwartek”, „jutro” mają jedną poprawną odpowiedź.
+const TERAZ = new Date('2026-12-14T09:00:00Z');
+
+type Odp = Awaited<ReturnType<typeof zapytajAI>>['dane'];
+type Spr = (d: Odp, k: Katalog) => string[];   // lista problemów; pusta = zaliczone
+
+const poz = (o: Partial<Pozycja>): Pozycja => ({ pomieszczenie: null, produkt: null, tkanina: null, szer_cm: null, wys_cm: null, ilosc: 1, dodatki: [], uwagi: null, cena_reczna: null, ...o });
+const oferta = (o: Partial<Oferta>): Oferta => ({ klient: {}, pozycje: [], montaz: null, rabat_pct: 0, vat_pct: 8, uwagi: '', rozmowa: [], nr: null, ...o } as Oferta);
+const KOWALSKI = { imie_nazwisko: 'Jan Kowalski', telefon: '600 100 200', adres: 'ul. Lipowa 5, Kraków' };
+const SALON = poz({ pomieszczenie: 'salon', produkt: 'DNK', tkanina: 'DN-BA', szer_cm: 120, wys_cm: 150, ilosc: 2 });
+const KUCHNIA = poz({ pomieszczenie: 'kuchnia', produkt: 'PLI', tkanina: 'PL-BI', szer_cm: 80, wys_cm: 120, ilosc: 2 });
+
+const pusty = (): KontekstAI => ({ od: 'Sławek', klienci: [], szkic: null, pend: null, ostatnia: null, otwarte: [], zlecenia: [], ostatnieSprawy: [] });
+
+// ---------- pomocnicze sprawdzenia (opisy po polsku: to czyta szef) ----------
+const norm = (s: unknown) => String(s ?? '').toLowerCase();
+const kat = (k: Katalog, code: string | null) => norm(znajdzProdukt(k, code)?.category);
+const tkan = (k: Katalog, code: string | null) => norm(k.tkaniny.find(t => t.code === code)?.name ?? code);
+const w = (p: Pozycja | undefined) => p ? `${p.szer_cm}×${p.wys_cm}` : 'brak';
+const pokoj = (d: Odp, nazwa: string) => d.oferta.pozycje.find(p => norm(p.pomieszczenie).includes(nazwa));
+function jest(warunek: unknown, opis: string, out: string[]) { if (!warunek) out.push(opis); }
+const akcja = (d: Odp, a: string, out: string[]) => jest(d.akcja === a, `akcja „${d.akcja}” zamiast „${a}”`, out);
+const ile = (d: Odp, n: number, out: string[]) => jest(d.oferta.pozycje.length === n, `pozycji ${d.oferta.pozycje.length} zamiast ${n}`, out);
+const wym = (p: Pozycja | undefined, s: number, h: number, opis: string, out: string[], tol = 0.6) =>
+  jest(p && Math.abs((p.szer_cm ?? 0) - s) <= tol && Math.abs((p.wys_cm ?? 0) - h) <= tol, `${opis}: wymiary ${w(p)} zamiast ${s}×${h}`, out);
+const bezBrakow = (d: Odp, k: Katalog, out: string[]) => {
+  const wyl = policzOferte(k, { pozycje: d.oferta.pozycje, montaz: d.oferta.montaz, rabat_pct: d.oferta.rabat_pct ?? 0, vat_pct: 8, klient: d.oferta.klient });
+  const braki = wyl.braki.filter(b => !/montaż/i.test(b));
+  jest(!braki.length, `wycena ma braki: ${braki.join('; ')}`, out);
+};
+const pyta = (d: Odp, k: Katalog) => !!d.pytanie || policzOferte(k, { pozycje: d.oferta.pozycje, montaz: true, rabat_pct: 0, vat_pct: 8, klient: {} }).braki.length > 0;
+const dzienGodz = (iso: string | null) => {
+  if (!iso) return '';
+  const p = Object.fromEntries(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+  return `${p.day}.${p.month} ${p.hour}:${p.minute}`;
+};
+
+export interface Przypadek { id: string; tytul: string; opis: string; rodzaj: 'glos' | 'tekst' | 'zdjecie'; tekst: string; zdjecie?: string; kontekst?: Partial<KontekstAI>; sprawdz: Spr }
+
+export const PRZYPADKI: Przypadek[] = [
+  {
+    id: 'glos-2-pokoje', tytul: 'Głosówka z pomiaru: dwa pomieszczenia', rodzaj: 'glos',
+    opis: 'Klient, adres, telefon, dwa pomieszczenia, montaż – liczby słowami jak z transkrypcji.',
+    tekst: 'Jan Kowalski, Lipowa pięć w Krakowie, telefon sześćset sto dwieście. Salon dwa okna sto dwadzieścia na sto pięćdziesiąt, dzień noc w kasecie, bambus. Kuchnia osiemdziesiąt na sto dwadzieścia, plisa biała. Z montażem.',
+    sprawdz: (d, k) => {
+      const o: string[] = []; akcja(d, 'oferta', o); ile(d, 2, o);
+      const s = pokoj(d, 'salon'), ku = pokoj(d, 'kuch');
+      wym(s, 120, 150, 'salon', o); jest(s?.ilosc === 2, `salon: ${s?.ilosc} szt. zamiast 2`, o);
+      jest(kat(k, s?.produkt ?? null).includes('dzień-noc'), 'salon: to nie roleta dzień-noc', o); jest(tkan(k, s?.tkanina ?? null).includes('bambus'), 'salon: tkanina nie bambus', o);
+      wym(ku, 80, 120, 'kuchnia', o); jest(kat(k, ku?.produkt ?? null).includes('plisa'), 'kuchnia: to nie plisa', o);
+      jest(d.oferta.montaz === true, 'montaż nie zaznaczony', o);
+      jest(norm(d.oferta.klient.imie_nazwisko).includes('kowalski'), 'brak nazwiska klienta', o);
+      jest(String(d.oferta.klient.telefon ?? '').replace(/\D/g, '').endsWith('600100200'), `telefon „${d.oferta.klient.telefon}”`, o);
+      bezBrakow(d, k, o); return o;
+    },
+  },
+  {
+    id: 'zdjecie-kartki', tytul: 'Zdjęcie odręcznej kartki z pomiaru', rodzaj: 'zdjecie', zdjecie: 'kartka-pelna.jpg',
+    opis: 'Kartka pisana ręcznie: 3 pomieszczenia, przekreślony wymiar, silnik, montaż.',
+    tekst: 'z pomiaru',
+    sprawdz: (d, k) => {
+      const o: string[] = []; akcja(d, 'oferta', o); ile(d, 3, o);
+      wym(pokoj(d, 'salon'), 120, 150, 'salon', o); jest(pokoj(d, 'salon')?.ilosc === 2, 'salon: nie 2 szt.', o);
+      wym(pokoj(d, 'kuch'), 80, 120, 'kuchnia', o);
+      const sy = pokoj(d, 'sypial'); wym(sy, 100, 140, 'sypialnia (przekreślone 145)', o);
+      jest(sy?.dodatki.some(x => /silnik|napęd|elektr/i.test(x)), 'sypialnia: brak silnika', o);
+      jest(tkan(k, sy?.tkanina ?? null).includes('blackout'), 'sypialnia: tkanina nie blackout', o);
+      jest(d.oferta.montaz === true, 'montaż nie zaznaczony', o);
+      jest(norm(d.oferta.klient.imie_nazwisko).includes('kowalski'), 'brak nazwiska', o);
+      bezBrakow(d, k, o); return o;
+    },
+  },
+  {
+    id: 'mm', tytul: 'Wymiary w milimetrach', rodzaj: 'tekst',
+    opis: '„1250 na 1600” – bot ma przeliczyć na cm.',
+    tekst: 'Nowak, salon 1250 na 1600 mm, dzień-noc w kasecie bambus, bez montażu',
+    sprawdz: (d, k) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 1, o); wym(d.oferta.pozycje[0], 125, 160, 'salon', o); jest(d.oferta.montaz === false, 'montaż powinien być „nie”', o); bezBrakow(d, k, o); return o; },
+  },
+  {
+    id: 'metry', tytul: 'Wymiary w metrach z przecinkiem', rodzaj: 'glos',
+    opis: '„jeden i dwie dziesiąte na półtora metra”.',
+    tekst: 'Pokój dziecka, plisa perłowa, metr dwadzieścia na półtora metra, jedna sztuka.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 1, o); wym(d.oferta.pozycje[0], 120, 150, 'pokój', o); return o; },
+  },
+  {
+    id: 'ulamek', tytul: 'Pół centymetra', rodzaj: 'glos',
+    opis: '„sto czterdzieści i pół na dwieście dziesięć”.',
+    tekst: 'Sypialnia, roleta w kasecie blackout grafit, sto czterdzieści i pół na dwieście dziesięć.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); wym(d.oferta.pozycje[0], 140.5, 210, 'sypialnia', o, 0.6); return o; },
+  },
+  {
+    id: 'literowki', tytul: 'Błędy w transkrypcji', rodzaj: 'glos',
+    opis: '„dzień i noc”, „osiem dziesiąt”, „plisę białom” – ma zrozumieć mimo błędów.',
+    tekst: 'Salon dwa okna sto dwadzieścia na sto pięćdziesiąt dzień i noc w kasecie bambusowa. Kuchnia osiem dziesiąt na sto dwadzieścia plisę białom.',
+    sprawdz: (d, k) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 2, o); wym(pokoj(d, 'kuch'), 80, 120, 'kuchnia', o); jest(kat(k, pokoj(d, 'salon')?.produkt ?? null).includes('dzień-noc'), 'salon: nie dzień-noc', o); return o; },
+  },
+  {
+    id: 'brak-tkaniny', tytul: 'Brak tkaniny → dopytanie', rodzaj: 'tekst',
+    opis: 'Bez koloru tkaniny bot nie może zgadywać – ma zapytać.',
+    tekst: 'Wiśniewska, salon roleta w kasecie 100 na 140',
+    sprawdz: (d, k) => { const o: string[] = []; akcja(d, 'oferta', o); jest(!d.oferta.pozycje[0]?.tkanina || pyta(d, k), 'zgadł tkaninę zamiast zapytać', o); jest(pyta(d, k), 'nie dopytał o tkaninę', o); return o; },
+  },
+  {
+    id: 'nieznany', tytul: 'Produkt spoza cennika', rodzaj: 'tekst',
+    opis: 'Markizy nie ma w cenniku – nie może jej podmienić na inny produkt.',
+    tekst: 'Anna Nowak, markiza tarasowa 4 na 2,5 metra',
+    sprawdz: (d, k) => {
+      const o: string[] = []; const p = d.oferta.pozycje[0];
+      jest(!p?.produkt || !znajdzProdukt(k, p.produkt) || kat(k, p.produkt).includes('markiz'), `podmienił markizę na „${p?.produkt}”`, o);
+      jest(pyta(d, k) || d.akcja === 'pytanie', 'nie zgłosił, że produktu nie ma', o); return o;
+    },
+  },
+  {
+    id: 'dopisz', tytul: 'Dosłanie pozycji do otwartej wyceny', rodzaj: 'glos',
+    opis: 'Trwa wycena (salon). Druga głosówka dopisuje łazienkę – salon ma zostać.',
+    tekst: 'Jeszcze łazienka, sześćdziesiąt na dziewięćdziesiąt, plisa zaciemniająca.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON], rozmowa: [{ kto: 'szef', rodzaj: 'glos', tekst: 'Kowalski, salon dwa okna 120 na 150 dzień-noc bambus', at: '' }] }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 2, o); jest(!d.oferta.nowa, 'zaczął nową ofertę', o); wym(pokoj(d, 'salon'), 120, 150, 'salon', o); jest(pokoj(d, 'salon')?.ilosc === 2, 'salon zmienił ilość', o); wym(pokoj(d, 'łaz'), 60, 90, 'łazienka', o); return o; },
+  },
+  {
+    id: 'rabat', tytul: 'Rabat', rodzaj: 'tekst',
+    opis: '„daj mu 10% rabatu” – pozycje bez zmian.',
+    tekst: 'daj mu 10% rabatu',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON, KUCHNIA], montaz: true }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); jest(d.oferta.rabat_pct === 10, `rabat ${d.oferta.rabat_pct} zamiast 10`, o); ile(d, 2, o); jest(d.oferta.montaz === true, 'zgubił montaż', o); return o; },
+  },
+  {
+    id: 'bez-montazu', tytul: 'Bez montażu', rodzaj: 'glos',
+    opis: '„klient zamontuje sam”.',
+    tekst: 'Klient zamontuje sobie sam.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON] }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); jest(d.oferta.montaz === false, 'montaż nie ustawiony na „nie”', o); ile(d, 1, o); return o; },
+  },
+  {
+    id: 'korekta', tytul: 'Poprawka po zatwierdzeniu', rodzaj: 'glos',
+    opis: 'Oferta już zatwierdzona. „Pomyliłem się, w kuchni są 3 okna” – ma poprawić tę ofertę.',
+    tekst: 'Pomyliłem się, w kuchni są trzy okna, nie dwa.',
+    kontekst: { ostatnia: oferta({ nr: 8, klient: KOWALSKI, pozycje: [SALON, KUCHNIA], montaz: true }), otwarte: [{ nr: 8, status: 'gotowa', klient: 'Jan Kowalski', zl: 11, etap: 'wycena' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); jest(d.korekta, 'nie oznaczył jako poprawki zatwierdzonej oferty', o); ile(d, 2, o); jest(pokoj(d, 'kuch')?.ilosc === 3, `kuchnia ${pokoj(d, 'kuch')?.ilosc} szt. zamiast 3`, o); jest(pokoj(d, 'salon')?.ilosc === 2, 'zmienił salon', o); return o; },
+  },
+  {
+    id: 'przyjal', tytul: 'Klient przyjął ofertę', rodzaj: 'glos',
+    opis: '„Kowalski bierze” – zmiana statusu oferty nr 8.',
+    tekst: 'Dzwonił Kowalski, bierze wszystko, może zamawiać.',
+    kontekst: { otwarte: [{ nr: 7, status: 'wyslana', klient: 'Anna Nowak', zl: 10, etap: 'wycena' }, { nr: 8, status: 'wyslana', klient: 'Jan Kowalski', zl: 11, etap: 'wycena' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'status', o); jest(d.dane.nr_oferty === 8 || d.dane.nr_zlecenia === 11, `zła oferta/zlecenie (${d.dane.nr_oferty}/${d.dane.nr_zlecenia})`, o); jest(['przyjeta', 'zaakceptowana'].includes(String(d.dane.nowy_status)), `status „${d.dane.nowy_status}”`, o); return o; },
+  },
+  {
+    id: 'material', tytul: '„Materiał jest” bez nazwiska', rodzaj: 'glos',
+    opis: 'Rozmowa była o Kowalskim. „Materiał już jest na stanie” → materiał zamówiony w jego zleceniu.',
+    tekst: 'Materiał już jest na stanie.',
+    kontekst: {
+      ostatnieSprawy: [{ kiedy: '09:40', co: 'Oferta nr 8 dla Jan Kowalski, zlecenie nr 11, status przyjeta' }],
+      otwarte: [{ nr: 7, status: 'wyslana', klient: 'Anna Nowak', zl: 10, etap: 'wycena' }, { nr: 8, status: 'przyjeta', klient: 'Jan Kowalski', zl: 11, etap: 'zaakceptowana' }],
+      zlecenia: [{ nr: 10, stage: 'wycena', name: 'Anna Nowak', title: 'Rolety', pomiar: null, montaz: null }, { nr: 11, stage: 'zaakceptowana', name: 'Jan Kowalski', title: 'Rolety salon, kuchnia', pomiar: null, montaz: null }],
+    },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'status', o); jest(d.dane.nr_zlecenia === 11 || d.dane.nr_oferty === 8, `złe zlecenie (${d.dane.nr_zlecenia})`, o); jest(d.dane.nowy_status === 'material_zamowiony', `etap „${d.dane.nowy_status}” zamiast „materiał zamówiony”`, o); return o; },
+  },
+  {
+    id: 'zapytanie', tytul: 'Nowe zapytanie z terminem pomiaru', rodzaj: 'glos',
+    opis: 'Telefon od nowej klientki, pomiar „w czwartek o dziesiątej” (dziś poniedziałek 14.12).',
+    tekst: 'Dzwoniła pani Zielińska, Długa siedem, telefon sześćset jeden dwieście dwadzieścia dwa trzysta trzydzieści trzy. Chce rolety do salonu. Pomiar w czwartek o dziesiątej.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zapytanie', o); jest(dzienGodz(d.dane.termin_iso) === '17.12 10:00', `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 17.12 10:00`, o); jest(norm(d.dane.klient.imie_nazwisko).includes('zielińsk'), 'brak nazwiska', o); return o; },
+  },
+  {
+    id: 'montaz-termin', tytul: 'Umówienie montażu', rodzaj: 'glos',
+    opis: '„Montaż u Kowalskiego w piątek na ósmą” → termin montażu w zleceniu 11.',
+    tekst: 'Montaż u Kowalskiego umówiony na piątek na ósmą.',
+    kontekst: { zlecenia: [{ nr: 11, stage: 'gotowe_do_montazu', name: 'Jan Kowalski', title: 'Rolety', pomiar: null, montaz: null }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'termin', o); jest(d.dane.rodzaj_terminu === 'montaz', 'nie montaż', o); jest(d.dane.nr_zlecenia === 11, 'złe zlecenie', o); jest(dzienGodz(d.dane.termin_iso) === '18.12 08:00', `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 18.12 08:00`, o); return o; },
+  },
+  {
+    id: 'zadanie', tytul: 'Zwykłe zadanie', rodzaj: 'glos',
+    opis: '„Jutro rano zadzwonić do hurtowni” – to nie oferta.',
+    tekst: 'Jutro rano muszę zadzwonić do hurtowni w sprawie prowadnic.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); jest(dzienGodz(d.dane.termin_iso).startsWith('15.12'), `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 15.12`, o); return o; },
+  },
+];
+
+export interface WynikSprawdzianu { id: string; tytul: string; ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[] }
+
+/** Jeden scenariusz (osobne wywołanie z przeglądarki: nie wpadamy w limit czasu funkcji). */
+export async function sprawdzJeden(orgId: string, id: string, katalog?: Katalog): Promise<WynikSprawdzianu> {
+  const c = PRZYPADKI.find(p => p.id === id);
+  if (!c) throw new Error('Nie ma takiego scenariusza');
+  const k = katalog ?? await wczytajKatalog(orgId);
+  const t0 = Date.now();
+  const tresc: Tresc[] = [];
+  if (c.zdjecie) tresc.push(obraz(await readFile(path.join(process.cwd(), 'assets', 'sprawdzian', c.zdjecie)), 'image/jpeg'));
+  tresc.push({ type: 'text', text: tekstDlaAI({ ...pusty(), ...c.kontekst }, { tekst: c.tekst, rodzaj: c.rodzaj }, terazDlaAI(TERAZ)) });
+  try {
+    const { dane } = await zapytajAI(katalogDlaAI(k), tresc);
+    const problemy = c.sprawdz(dane, k);
+    return {
+      id: c.id, tytul: c.tytul, ok: !problemy.length, problemy, podsumowanie: dane.podsumowanie, pytanie: dane.pytanie, sekundy: Math.round((Date.now() - t0) / 100) / 10,
+      pozycje: dane.oferta.pozycje.map(p => `${p.pomieszczenie ?? '?'}: ${p.produkt ?? '?'} ${p.tkanina ?? ''} ${w(p)} ×${p.ilosc ?? '?'}${p.dodatki.length ? ' + ' + p.dodatki.join(', ') : ''}`),
+    };
+  } catch (e) {
+    return { id: c.id, tytul: c.tytul, ok: false, problemy: [`błąd: ${e instanceof Error ? e.message : String(e)}`], podsumowanie: '', pytanie: null, sekundy: Math.round((Date.now() - t0) / 100) / 10, pozycje: [] };
+  }
+}

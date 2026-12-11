@@ -8,20 +8,25 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 
 /** Katalog aktywnych cenników firmy + usługi firmy (montaż). Ceny ręczne wygrywają z cenami z cennika. */
 export async function wczytajKatalog(orgId: string, db: Db = pool): Promise<Katalog> {
-  const [prod, fab, cells, ext] = await Promise.all([
-    db.query(`select p.*, l.supplier || ' – ' || l.name as cennik, l.narzut_pct, l.rabat_pct,
+  // po kolei: na jednym połączeniu (transakcja, pula 1 na Vercelu) i tak nie pójdą równolegle
+  const zapytania: [string, unknown[]][] = [
+    [`select p.*, l.supplier || ' – ' || l.name as cennik, l.narzut_pct, l.rabat_pct,
                      coalesce((select array_agg(distinct c.grupa order by c.grupa) from price_cells c where c.product_id = p.id), '{}') as grupy
               from products p join price_lists l on l.id = p.price_list_id
-              where p.org_id = $1 and l.active order by l.created_at, p.sort, p.name`, [orgId]),
-    db.query(`select f.code, f.name, f.grupa, f.products, f.price_list_id from fabrics f join price_lists l on l.id = f.price_list_id
-              where f.org_id = $1 and l.active order by f.grupa, f.name`, [orgId]),
-    db.query(`select c.product_id, c.grupa, c.szer_do, c.wys_do, coalesce(c.cena_reczna, c.cena) as cena, c.cena_reczna is not null as reczna
+              where p.org_id = $1 and l.active order by l.created_at, p.sort, p.name`, [orgId]],
+    [`select f.code, f.name, f.grupa, f.products, f.price_list_id from fabrics f join price_lists l on l.id = f.price_list_id
+              where f.org_id = $1 and l.active order by f.grupa, f.name`, [orgId]],
+    [`select c.product_id, c.grupa, c.szer_do, c.wys_do, coalesce(c.cena_reczna, c.cena) as cena, c.cena_reczna is not null as reczna
               from price_cells c join products p on p.id = c.product_id join price_lists l on l.id = p.price_list_id
-              where c.org_id = $1 and l.active`, [orgId]),
-    db.query(`select e.code, e.name, e.rodzaj, coalesce(e.wartosc_reczna, e.wartosc) as wartosc, e.product_id, e.price_list_id, e.usluga
+              where c.org_id = $1 and l.active`, [orgId]],
+    [`select e.code, e.name, e.rodzaj, coalesce(e.wartosc_reczna, e.wartosc) as wartosc, e.product_id, e.price_list_id, e.usluga
               from extras e left join price_lists l on l.id = e.price_list_id
-              where e.org_id = $1 and (e.price_list_id is null or l.active) order by e.sort, e.name`, [orgId]),
-  ]);
+              where e.org_id = $1 and (e.price_list_id is null or l.active) order by e.sort, e.name`, [orgId]],
+  ];
+  const wyniki: { rows: any[] }[] = [];
+  for (const [sql, p] of zapytania) wyniki.push(await db.query(sql, p));
+  const [prod, fab, cells, ext] = wyniki;
+
   return {
     produkty: prod.rows.map(p => ({ ...p, min_m2: num(p.min_m2), narzut_pct: Number(p.narzut_pct), rabat_pct: Number(p.rabat_pct) })) as Produkt[],
     tkaniny: fab.rows,
