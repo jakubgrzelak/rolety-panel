@@ -18,9 +18,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     const owner = () => { if (u.role !== 'wlasciciel') throw new svc.UserError('Tylko właściciel może to zmienić.'); };
     // zakład: produkcja → gotowe do montażu; monter: termin montażu i „zamontowane”. Nic więcej.
     if (svc.ograniczona(u.role)) {
-      const ok = u.role === 'zaklad'
+      const ok = action === 'zlecenie-karta' || (u.role === 'zaklad'
         ? action === 'zlecenie-etap' && ['produkcja', 'gotowe_do_montazu'].includes(b.stage)
-        : (action === 'zlecenie-etap' && b.stage === 'zamontowane') || (action === 'zlecenie-termin' && b.rodzaj === 'montaz');
+        : (action === 'zlecenie-etap' && b.stage === 'zamontowane') || (action === 'zlecenie-termin' && b.rodzaj === 'montaz'));
       if (!ok) return json({ blad: 'Brak uprawnień do tej zmiany.' }, 403);
     }
     switch (action) {
@@ -45,6 +45,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       // zlecenia i klienci
       case 'zlecenie-nowe': return json({ ok: true, ...(await rol.dodajZlecenie(org, who, b)) });
       case 'zlecenie-etap': await rol.ustawEtap(org, who, String(b.id), String(b.stage)); break;
+      case 'zlecenie-karta': {
+        const k = await rol.kartaZlecenia(org, String(b.id));
+        // zakład i monter nie widzą kwot w historii
+        if (svc.ograniczona(u.role)) k.historia = k.historia.filter((h: any) => !/ofert/i.test(h.action)).map((h: any) => ({ ...h, details: null }));
+        return json(k);
+      }
       case 'zlecenie-termin': await rol.ustawTermin(org, who, String(b.id), String(b.rodzaj), b.at || null, b.user_id || null); break;
       case 'zlecenie-zapisz': await rol.zapiszZlecenie(org, who, b); break;
       case 'klient-zapisz': return json({ ok: true, id: await rol.zapiszKlienta(org, who, b) });

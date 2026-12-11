@@ -130,6 +130,21 @@ export async function ustawTermin(orgId: string, actor: string, id: string, rodz
   return o.nr as number;
 }
 
+/** Karta zlecenia: historia zmian i zdjęcia (adresy ważne godzinę). */
+export async function kartaZlecenia(orgId: string, id: string) {
+  const [z] = await q(`select id from orders where id = $1 and org_id = $2`, [id, orgId]);
+  if (!z) throw new UserError('Nie ma takiego zlecenia.');
+  const ofertyIds = (await q<{ id: string }>(`select id from offers where order_id = $1 and org_id = $2`, [id, orgId])).map(o => o.id);
+  const [historia, pliki] = await Promise.all([
+    q(`select at, actor, action, details from audit_log where org_id = $1 and (details->>'id' = $2 or details->>'id' = any($3::text[]))
+       order by at desc limit 40`, [orgId, id, ofertyIds]),
+    q<{ id: string }>(`select id from files where org_id = $1 and linked_type = 'zlecenie' and linked_id = $2 order by created_at`, [orgId, id]),
+  ]);
+  const { signedUrls } = await import('./storage.ts');
+  const urls = await signedUrls(orgId, pliki.map(p => p.id));
+  return { historia, zdjecia: pliki.map(p => urls[p.id]).filter(Boolean) };
+}
+
 /** zCenami=false dla zakładu i montera: bez kwot ofert, za to z listą pozycji do produkcji/montażu. */
 export async function listZlecenia(orgId: string, zCenami = true) {
   const rows = await q(`select o.id, o.nr, o.title, o.address, o.stage, o.stage_changed_at, o.note, o.created_at, o.updated_at,

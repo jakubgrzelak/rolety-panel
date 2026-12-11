@@ -196,7 +196,7 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
   const ile = (s: string) => d.zlecenia.filter(z => z.stage === s).length;
   const imie = (id: string | null) => d.ludzie.find(l => l.id === id)?.name;
   // z „Dziś” (#zlecenia/<id>): pokaż i podświetl to zlecenie
-  useEffect(() => { if (sel) { setEtap('w_toku'); setTimeout(() => document.getElementById('z-' + sel)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); } }, [sel]);
+  useEffect(() => { if (sel) { if (!lista.some(z => z.id === sel)) setEtap('w_toku'); setTimeout(() => document.getElementById('z-' + sel)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); } }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
   const dozwolone = (z: typeof d.zlecenia[number]) => rola === 'zaklad' ? [z.stage, 'produkcja', 'gotowe_do_montazu'] : rola === 'monter' ? [z.stage, 'zamontowane'] : ETAPY.map(([k]) => k);
   const termin = (z: typeof d.zlecenia[number], rodzaj: 'pomiar' | 'montaz') => {
     const at = rodzaj === 'pomiar' ? z.pomiar_at : z.montaz_at, kto = imie(rodzaj === 'pomiar' ? z.pomiar_user : z.montaz_user);
@@ -206,7 +206,9 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
     return <span className="trm">{rodzaj === 'pomiar' ? '📏 Pomiar' : '🔧 Montaż'}: {at ? <b>{kiedy(at)}</b> : <span className="bad">brak terminu</span>}{kto && at ? ` · ${kto}` : ''}
       {wolno && <button className="lnk sm" onClick={() => setEdyt(rodzaj + z.id)}>{at ? 'zmień' : 'umów'}</button>}</span>;
   };
-  return <div className="main">
+  const wybrane = d.zlecenia.find(z => z.id === sel) ?? null;
+  const otworz = (e: React.MouseEvent, id: string) => { if ((e.target as HTMLElement).closest('button,select,a,input,textarea,label')) return; go('zlecenia', id === sel ? undefined : id); };
+  return <div className={'app' + (wybrane ? '' : ' nosel')}><div className="main">
     <div className="filters">
       <button className="chip" aria-pressed={etap === 'w_toku'} onClick={() => setEtap('w_toku')}>Wszystkie w toku<span className="ccount">{d.zlecenia.filter(z => !['zamontowane', 'anulowane'].includes(z.stage)).length}</span></button>
       {ile('anulowane') > 0 && <button className="chip" aria-pressed={etap === 'anulowane'} onClick={() => setEtap('anulowane')}>Anulowane<span className="ccount">{ile('anulowane')}</span></button>}
@@ -230,7 +232,7 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
     </div>}
     {!ogr && <div className="etapy-pasek">{ETAPY.slice(0, 8).map(([k, l]) => <button key={k} className={'ep st-' + k} aria-pressed={etap === k} onClick={() => setEtap(etap === k ? 'w_toku' : k)}><b>{ile(k)}</b><span>{l}</span></button>)}</div>}
     {!lista.length ? <div className="card"><div className="empty"><b>Brak zleceń</b>{ogr ? 'Nic tu teraz nie ma.' : 'Zlecenie zaczyna się od zapytania albo powstaje samo po zatwierdzeniu oferty.'}</div></div> :
-      <div className="cards">{lista.map(z => <article key={z.id} id={'z-' + z.id} aria-current={z.id === sel} className={'card pad zcard st-' + z.stage + (flash.has(z.id) ? ' flash' : '')}>
+      <div className="cards">{lista.map(z => <article key={z.id} id={'z-' + z.id} aria-current={z.id === sel} onClick={e => otworz(e, z.id)} className={'card pad zcard klik st-' + z.stage + (flash.has(z.id) ? ' flash' : '')}>
         <div className="zhead">
           <div className="grow"><span className="meta">nr {z.nr}</span> <b className="zt">{z.title || '—'}</b></div>
           <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" disabled={dozwolone(z).length < 2} onChange={e => act('et' + z.id, 'zlecenie-etap', { id: z.id, stage: e.target.value }, { ok: `Etap: ${ETAP_PL[e.target.value]}` })}>
@@ -246,7 +248,73 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
         {ogr && z.pozycje.length > 0 && <ul className="poz">{z.pozycje.map((p, i) => <li key={i}><b>{p.ilosc}×</b> {p.nazwa}{p.opis.includes(',') ? ' – ' + p.opis.replace(/^[^,]+, ?/, '') : ''}{p.dodatki.length ? `, ${p.dodatki.join(', ').toLowerCase()}` : ''}</li>)}</ul>}
         {z.oferty?.length ? <div className="row mt8">{z.oferty.map(o => <button key={o.id} className="chip sm" onClick={() => go('oferty', o.id)}>Oferta {o.nr ?? 'szkic'} · {STATUS_OFERTY[o.status]} · {zl(o.brutto, false)}</button>)}</div> : null}
       </article>)}</div>}
+    </div>
+    {wybrane && <>
+      <div className="backdrop hide-l" onClick={() => go('zlecenia')} />
+      <aside className="side"><button className="close" aria-label="Zamknij" onClick={() => go('zlecenia')}>×</button>
+        <KartaZlecenia z={wybrane} d={d} termin={termin} dozwolone={dozwolone(wybrane)} /></aside>
+    </>}
   </div>;
+}
+
+const AKCJA_HIST: Record<string, (x: any) => string> = {
+  'Zmieniono etap zlecenia': x => `Etap: ${ETAP_PL[x?.stage] ?? x?.stage}`,
+  'Termin pomiaru': x => x?.at ? `Pomiar umówiony: ${kiedy(x.at)}` : 'Termin pomiaru usunięty',
+  'Termin montażu': x => x?.at ? `Montaż umówiony: ${kiedy(x.at)}` : 'Termin montażu usunięty',
+  'Nowe zlecenie': () => 'Zlecenie utworzone',
+  'Zatwierdzono ofertę': x => `Oferta nr ${x?.nr} zatwierdzona${x?.brutto ? ` (${zl(x.brutto, false)})` : ''}`,
+  'Status oferty': x => `Oferta${x?.nr ? ' nr ' + x.nr : ''}: ${STATUS_OFERTY[x?.status] ?? x?.status}`,
+};
+
+function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number]; d: Data; termin: (z: Data['zlecenia'][number], r: 'pomiar' | 'montaz') => React.ReactNode; dozwolone: string[] }) {
+  const { act, go } = useP();
+  const ogr = d.user.role === 'zaklad' || d.user.role === 'monter';
+  const [karta, setKarta] = useState<{ historia: { at: string; actor: string; action: string; details: any }[]; zdjecia: string[] } | null>(null);
+  const [edit, setEdit] = useState<null | { title: string; address: string; note: string }>(null);
+  useEffect(() => { setEdit(null); api('zlecenie-karta', { id: z.id }).then(setKarta).catch(() => setKarta({ historia: [], zdjecia: [] })); }, [z.id, z.stage, z.pomiar_at, z.montaz_at, z.updated_at]);
+  return <>
+    <span className={'pill stsel st-' + z.stage}>{ETAP_PL[z.stage]}</span>
+    <h2>Zlecenie nr {z.nr}</h2>
+    {edit ? <div className="mt8">
+      <input className="in" value={edit.title} onChange={e => setEdit({ ...edit, title: e.target.value })} placeholder="Czego dotyczy" />
+      <input className="in mt6" value={edit.address} onChange={e => setEdit({ ...edit, address: e.target.value })} placeholder="Adres" />
+      <textarea className="in mt6" rows={3} value={edit.note} onChange={e => setEdit({ ...edit, note: e.target.value })} placeholder="Notatka (np. 3 piętro bez windy, parapet)" />
+      <div className="row mt8"><Btn k="zl-zap" cls="pri" onClick={async () => { if (await act('zl-zap', 'zlecenie-zapisz', { id: z.id, ...edit }, { ok: 'Zapisane' })) setEdit(null); }}>Zapisz</Btn>
+        <button className="btn" onClick={() => setEdit(null)}>Anuluj</button></div>
+    </div> : <>
+      <p className="big mt6">{z.title || '—'}</p>
+      {z.note && <p className="pre meta">{z.note}</p>}
+      {!ogr && <button className="lnk sm" onClick={() => setEdit({ title: z.title, address: z.address, note: z.note })}>Edytuj opis, adres i notatkę</button>}
+    </>}
+
+    <div className="sec"><h3>Klient</h3>
+      <div className="kv">{z.client_name && (z.client_id && !ogr ? <button className="lnk" onClick={() => go('klienci', z.client_id!)}><b>{z.client_name}</b></button> : <b>{z.client_name}</b>)}
+        {z.client_phone && <a href={`tel:${z.client_phone}`}>📞 {z.client_phone}</a>}
+        {z.address && <a href={`https://maps.google.com/?q=${encodeURIComponent(z.address)}`} target="_blank" rel="noreferrer">📍 {z.address}</a>}</div>
+    </div>
+
+    <div className="sec"><h3>Etap i terminy</h3>
+      <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" disabled={dozwolone.length < 2} onChange={e => act('et' + z.id, 'zlecenie-etap', { id: z.id, stage: e.target.value }, { ok: `Etap: ${ETAP_PL[e.target.value]}` })}>
+        {ETAPY.filter(([k]) => dozwolone.includes(k)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+      <div className="kv mt8" style={{ flexDirection: 'column', gap: 6 }}>{termin(z, 'pomiar')}{termin(z, 'montaz')}</div>
+    </div>
+
+    {z.pozycje.length > 0 && <div className="sec"><h3>Do zrobienia</h3>
+      <ul className="poz">{z.pozycje.map((p, i) => <li key={i}><b>{p.ilosc}×</b> {p.nazwa}{p.opis.includes(',') ? ' – ' + p.opis.replace(/^[^,]+, ?/, '') : ''}{p.dodatki.length ? `, ${p.dodatki.join(', ').toLowerCase()}` : ''}</li>)}</ul></div>}
+
+    {!ogr && <div className="sec"><h3>Oferty</h3>
+      {z.oferty?.length ? <div className="row">{z.oferty.map(o => <button key={o.id} className="chip sm" onClick={() => go('oferty', o.id)}>Oferta {o.nr ?? 'szkic'} · {STATUS_OFERTY[o.status]} · {zl(o.brutto, false)}</button>)}</div>
+        : <Btn k={'of' + z.id} cls="sm" onClick={async () => { const r = await act('of' + z.id, 'oferta-nowa', { client_id: z.client_id, order_id: z.id }); if (r?.id) go('oferty', r.id); }}>+ Zrób ofertę</Btn>}
+    </div>}
+
+    {karta?.zdjecia.length ? <div className="sec"><h3>Zdjęcia z pomiaru</h3>
+      <div className="thumbs">{karta.zdjecia.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="zdjęcie z pomiaru" loading="lazy" /></a>)}</div></div> : null}
+
+    <div className="sec"><h3>Historia</h3>
+      {!karta ? <span className="sk" style={{ height: 60 }} /> : !karta.historia.length ? <p className="meta">Brak wpisów.</p> :
+        <ul className="hist">{karta.historia.map((h, i) => <li key={i}><span className="meta">{kiedy(h.at)}</span> {(AKCJA_HIST[h.action] ?? (() => h.action))(h.details)}<small> · {h.actor.replace(/^telegram:/, '📱 ')}</small></li>)}</ul>}
+    </div>
+  </>;
 }
 
 // ======================= KLIENCI =======================
