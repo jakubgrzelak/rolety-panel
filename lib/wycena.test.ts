@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog } from './wycena.ts';
+
+const K: Katalog = {
+  produkty: [
+    { id: 'p1', code: 'DNK', name: 'Dzień-noc w kasecie', category: 'dzień-noc', tryb: 'siatka', min_m2: null, min_w: 30, max_w: 160, min_h: 40, max_h: 220, price_list_id: 'L', cennik: 'Test', narzut_pct: 10, rabat_pct: 30, grupy: ['1', '2'] },
+    { id: 'p2', code: 'MOS', name: 'Moskitiera', category: 'moskitiera', tryb: 'm2', min_m2: 1, min_w: null, max_w: null, min_h: null, max_h: null, price_list_id: 'L', cennik: 'Test', narzut_pct: 0, rabat_pct: 0, grupy: [''] },
+  ],
+  tkaniny: [{ code: 'DN-BI', name: 'Biały', grupa: '1', products: ['DNK'], price_list_id: 'L' }, { code: 'DN-BA', name: 'Bambus', grupa: '2', products: ['DNK'], price_list_id: 'L' }],
+  komorki: [
+    ...[60, 100].flatMap(s => [100, 150].flatMap(h => ['1', '2'].map(g => ({ product_id: 'p1', grupa: g, szer_do: s, wys_do: h, cena: s + h + (g === '2' ? 100 : 0), reczna: false })))),
+    { product_id: 'p2', grupa: '', szer_do: 0, wys_do: 0, cena: 150, reczna: false },
+  ],
+  dodatki: [
+    { code: 'silnik', name: 'Silnik', rodzaj: 'za_szt', wartosc: 400, product_id: 'p1', price_list_id: 'L', usluga: false },
+    { code: 'kolor', name: 'Kolor', rodzaj: 'procent', wartosc: 10, product_id: null, price_list_id: 'L', usluga: false },
+    { code: 'montaz', name: 'Montaż', rodzaj: 'za_szt', wartosc: 60, product_id: null, price_list_id: null, usluga: true },
+  ],
+};
+const poz = (o: object) => ({ pomieszczenie: null, produkt: 'DNK', tkanina: 'DN-BI', szer_cm: 80, wys_cm: 120, ilosc: 1, dodatki: [], uwagi: null, ...o });
+
+test('siatka: najbliższy próg w górę', () => {
+  assert.equal(cenaZSiatki(K, K.produkty[0], '1', 80, 120)?.cena, 100 + 150);
+  assert.equal(cenaZSiatki(K, K.produkty[0], '2', 60, 100)?.cena, 60 + 100 + 100);
+  assert.equal(cenaZSiatki(K, K.produkty[0], '1', 101, 100), null);
+});
+
+test('m2 z minimalną powierzchnią', () => {
+  assert.equal(cenaZSiatki(K, K.produkty[1], '', 50, 50)?.cena, 150);
+  assert.equal(cenaZSiatki(K, K.produkty[1], '', 100, 200)?.cena, 300);
+});
+
+test('narzut, dodatki, ilość', () => {
+  const w = policzPozycje(K, poz({ ilosc: 2, dodatki: ['silnik', 'kolor'] }), 1);
+  // baza 250 → +10% = 275; silnik 400 → 440; kolor 10% z 250 = 25 → 27.5
+  assert.equal(w.cena_bazowa, 275);
+  assert.equal(w.cena_jedn, 275 + 440 + 27.5);
+  assert.equal(w.razem, (275 + 440 + 27.5) * 2);
+  assert.equal(w.koszt, Math.round((250 + 400 + 25) * 0.7 * 2 * 100) / 100);
+});
+
+test('braki: produkt, wymiary, tkanina, klient, montaż', () => {
+  const w = policzOferte(K, { pozycje: [poz({ tkanina: null, wys_cm: null })], montaz: null, rabat_pct: 0, vat_pct: 8, klient: {} });
+  assert.equal(w.kompletna, false);
+  assert.match(w.braki[0], /Dla kogo/);
+  assert.ok(w.braki.some(b => /wysokość/.test(b)));
+  assert.ok(w.braki.some(b => /tkanina/.test(b)));
+  assert.ok(w.braki.some(b => /montażem/.test(b)));
+  const nieznany = policzPozycje(K, poz({ produkt: 'XYZ' }), 2);
+  assert.match(nieznany.braki[0], /nie mam w cenniku/);
+});
+
+test('poza zakresem = do uzupełnienia, cena ręczna wygrywa', () => {
+  const o = policzOferte(K, { pozycje: [poz({ szer_cm: 200 })], montaz: false, rabat_pct: 0, vat_pct: 8, klient: { imie_nazwisko: 'Jan' } });
+  assert.equal(o.kompletna, true);
+  assert.equal(o.do_uzupelnienia, 1);
+  assert.equal(o.pozycje[0].razem, null);
+  const r = policzOferte(K, { pozycje: [poz({ szer_cm: 200, cena_reczna: 999 })], montaz: false, rabat_pct: 0, vat_pct: 8, klient: { imie_nazwisko: 'Jan' } });
+  assert.equal(r.pozycje[0].razem, 999);
+  assert.equal(r.do_uzupelnienia, 0);
+});
+
+test('suma z montażem, rabatem i VAT', () => {
+  const o = policzOferte(K, { pozycje: [poz({ ilosc: 2 }), poz({ produkt: 'MOS', tkanina: null, szer_cm: 100, wys_cm: 100 })], montaz: true, rabat_pct: 5, vat_pct: 8, klient: { telefon: '600100200' } });
+  const przed = 275 * 2 + 150 + 60 * 3;
+  assert.equal(o.netto_przed_rabatem, przed);
+  assert.equal(o.rabat, Math.round(przed * 0.05 * 100) / 100);
+  assert.equal(o.brutto, Math.round((o.netto + o.vat) * 100) / 100);
+  assert.equal(o.montaz?.ilosc, 3);
+});
+
+test('telefon do szukania', () => {
+  assert.equal(telNorm('+48 600-100-200'), '600100200');
+});

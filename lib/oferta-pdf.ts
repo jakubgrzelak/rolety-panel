@@ -1,0 +1,171 @@
+// Oferta w PDF (A4) i w tekście do Telegrama. Czcionka DejaVu Sans (wolna licencja) z polskimi znakami, osadzana w podzbiorze.
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
+import { esc } from './telegram.ts';
+import { kwota, type Wyliczenie } from './wycena.ts';
+import type { Oferta } from './rolety.ts';
+import type { Settings } from './service.ts';
+import { STREFA } from './czas.ts';
+
+const dataPl = (d: Date) => d.toLocaleDateString('pl-PL', { timeZone: STREFA, day: '2-digit', month: '2-digit', year: 'numeric' });
+const waznaDo = (o: Pick<Oferta, 'approved_at'>, s: Settings) => new Date(+new Date(o.approved_at ?? Date.now()) + s.oferta_wazna_dni * 864e5);
+export const numerOferty = (o: Pick<Oferta, 'nr' | 'approved_at'>) => o.nr ? `${o.nr}/${new Date(o.approved_at ?? Date.now()).toLocaleDateString('sv-SE', { timeZone: STREFA }).slice(0, 4)}` : 'szkic';
+
+const linieTelegram = (w: Wyliczenie) => w.pozycje.map((p, i) => {
+  const dod = p.dodatki.length ? `\n   + ${p.dodatki.map(d => esc(d.name)).join(', ')}` : '';
+  const cena = p.cena_jedn == null ? '<i>cena do uzupełnienia</i>' : `${p.ilosc} szt × ${kwota(p.cena_jedn)} = <b>${kwota(p.razem)}</b>`;
+  return `${i + 1}. <b>${esc(p.nazwa)}</b>\n   ${esc(p.opis.replace(/^[^,]+, ?/, '')) || '—'}${dod}\n   ${cena}`;
+});
+
+/** Podsumowanie szkicu dla szefa (przed zatwierdzeniem): pozycje, ceny, sumy, uwagi. HTML Telegrama. */
+export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' | 'vat_pct' | 'uwagi' | 'photo_ids'>, w: Wyliczenie) {
+  const k = o.klient;
+  return [
+    `🧾 <b>Wycena</b>${k.imie_nazwisko ? ` – ${esc(k.imie_nazwisko)}` : ''}`,
+    [k.telefon, k.adres].filter(Boolean).map(esc).join(', ') || null,
+    '',
+    ...linieTelegram(w),
+    w.montaz && `🔧 Montaż: ${w.montaz.ilosc} szt × ${kwota(w.montaz.cena)} = ${kwota(w.montaz.razem)}`,
+    o.montaz === false && '🔧 Bez montażu',
+    '',
+    o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat)}` : null,
+    `Netto: ${kwota(w.netto)} · VAT ${o.vat_pct}%: ${kwota(w.vat)}`,
+    `💰 <b>Razem brutto: ${kwota(w.brutto)}</b>`,
+    w.marza != null ? `<i>Marża (tylko dla Ciebie): ${kwota(w.marza)}</i>` : null,
+    w.do_uzupelnienia ? `⚠️ Bez ceny: ${w.do_uzupelnienia} poz. (uzupełnisz w panelu)` : null,
+    ...w.pozycje.flatMap(p => p.uwagi.map(u => `⚠️ ${esc(p.nazwa)}: ${esc(u)}`)),
+    o.uwagi ? `📝 ${esc(o.uwagi)}` : null,
+    o.photo_ids.length ? `📷 zdjęcia: ${o.photo_ids.length}` : null,
+  ].filter(x => x !== null && x !== false).join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/** Gotowa oferta do przekazania klientowi (zwykły tekst, bez cen zakupu i marży). */
+export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
+  const lines = [
+    `Dzień dobry${o.klient.imie_nazwisko ? `, ${o.klient.imie_nazwisko.split(' ')[0]}` : ''}!`,
+    '',
+    `Przesyłam ofertę nr ${numerOferty(o)}${s.firm_name ? ` od ${s.firm_name}` : ''}:`,
+    '',
+    ...w.pozycje.map((p, i) => `${i + 1}. ${p.nazwa}${p.opis.includes(',') ? ` – ${p.opis.replace(/^[^,]+, ?/, '')}` : ''}${p.dodatki.length ? `, ${p.dodatki.map(d => d.name.toLowerCase()).join(', ')}` : ''}: ${p.ilosc} szt.${p.razem != null ? ` – ${kwota(p.razem * (1 + o.vat_pct / 100))} brutto` : ''}`),
+    w.montaz ? `Montaż: ${kwota(w.montaz.razem * (1 + o.vat_pct / 100))} brutto` : null,
+    o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat * (1 + o.vat_pct / 100))}` : null,
+    '',
+    `Razem do zapłaty: ${kwota(w.brutto)} brutto (VAT ${o.vat_pct}%).`,
+    `Oferta ważna do ${dataPl(waznaDo(o, s))}.`,
+    '',
+    'W razie pytań proszę dzwonić. Pozdrawiam!',
+    s.firm_name || null, s.phone || null,
+  ];
+  return lines.filter(x => x !== null).join('\n');
+}
+
+// ---------- PDF ----------
+const NAVY = rgb(0x17 / 255, 0x28 / 255, 0x4a / 255), TEAL = rgb(0x0f / 255, 0x7c / 255, 0x8a / 255), SOFT = rgb(0.36, 0.40, 0.46), LINE = rgb(0.89, 0.9, 0.92), BG = rgb(0.96, 0.97, 0.98);
+let fonty: Promise<[Uint8Array, Uint8Array]> | null = null;
+const wczytajFonty = () => (fonty ??= Promise.all(['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf'].map(f => readFile(path.join(process.cwd(), 'assets', 'fonts', f)).then(b => new Uint8Array(b)))) as Promise<[Uint8Array, Uint8Array]>);
+
+function zawin(t: string, f: PDFFont, size: number, max: number) {
+  const out: string[] = [];
+  for (const akapit of t.split('\n')) {
+    let line = '';
+    for (const word of akapit.split(/\s+/)) {
+      const test = line ? `${line} ${word}` : word;
+      if (f.widthOfTextAtSize(test, size) > max && line) { out.push(line); line = word; } else line = test;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const [r, b] = await wczytajFonty();
+  const F = await doc.embedFont(r, { subset: true }), FB = await doc.embedFont(b, { subset: true });
+  doc.setTitle(`Oferta ${numerOferty(o)}`); doc.setCreator(s.firm_name || 'Panel firmy'); doc.setLanguage('pl-PL');
+  const W = 595.28, H = 841.89, M = 44;
+  let page: PDFPage = doc.addPage([W, H]);
+  let y = H;
+  const txt = (t: string, x: number, yy: number, o2: { f?: PDFFont; size?: number; color?: ReturnType<typeof rgb>; right?: boolean } = {}) => {
+    const f = o2.f ?? F, size = o2.size ?? 10;
+    page.drawText(t, { x: o2.right ? x - f.widthOfTextAtSize(t, size) : x, y: yy, size, font: f, color: o2.color ?? rgb(0.09, 0.13, 0.18) });
+  };
+
+  // nagłówek
+  page.drawRectangle({ x: 0, y: H - 92, width: W, height: 92, color: NAVY });
+  txt(s.firm_name || 'Oferta', M, H - 44, { f: FB, size: 20, color: rgb(1, 1, 1) });
+  txt([s.address, s.phone].filter(Boolean).join('  ·  '), M, H - 64, { size: 9.5, color: rgb(0.85, 0.89, 0.95) });
+  txt(`OFERTA nr ${numerOferty(o)}`, W - M, H - 44, { f: FB, size: 14, color: rgb(1, 1, 1), right: true });
+  txt(`z dnia ${dataPl(new Date(o.approved_at ?? Date.now()))}  ·  ważna do ${dataPl(waznaDo(o, s))}`, W - M, H - 64, { size: 9.5, color: rgb(0.85, 0.89, 0.95), right: true });
+  y = H - 124;
+
+  // klient
+  txt('DLA', M, y, { f: FB, size: 8.5, color: SOFT });
+  y -= 15;
+  txt(o.klient.imie_nazwisko || '—', M, y, { f: FB, size: 12.5 });
+  y -= 14;
+  for (const l of [o.klient.adres, o.klient.telefon].filter(Boolean) as string[]) { txt(l, M, y, { size: 10, color: SOFT }); y -= 13; }
+  y -= 14;
+
+  // tabela
+  const cols = [{ x: M, w: 22, t: 'Lp.' }, { x: M + 22, w: 268, t: 'Produkt' }, { x: M + 290, w: 40, t: 'Ilość', r: true }, { x: M + 330, w: 88, t: 'Cena netto', r: true }, { x: M + 418, w: 89, t: 'Wartość netto', r: true }];
+  const header = () => {
+    page.drawRectangle({ x: M - 6, y: y - 6, width: W - 2 * M + 12, height: 20, color: BG });
+    for (const c of cols) txt(c.t.toUpperCase(), c.r ? c.x + c.w : c.x, y, { f: FB, size: 8, color: SOFT, right: c.r });
+    y -= 22;
+  };
+  header();
+  const wiersz = (lp: string, tytul: string, opis: string[], ilosc: string, cena: string, wartosc: string) => {
+    const lines = [...zawin(tytul, FB, 10.5, cols[1].w - 8).map(t => ({ t, f: FB, s: 10.5 })), ...opis.flatMap(o2 => zawin(o2, F, 9, cols[1].w - 8)).map(t => ({ t, f: F, s: 9 }))];
+    const h = lines.length * 12.5 + 8;
+    if (y - h < 150) { page = doc.addPage([W, H]); y = H - M; header(); }
+    txt(lp, cols[0].x, y, { size: 10, color: SOFT });
+    let yy = y;
+    for (const l of lines) { txt(l.t, cols[1].x, yy, { f: l.f, size: l.s, color: l.f === F ? SOFT : undefined }); yy -= 12.5; }
+    txt(ilosc, cols[2].x + cols[2].w, y, { size: 10, right: true });
+    txt(cena, cols[3].x + cols[3].w, y, { size: 10, right: true });
+    txt(wartosc, cols[4].x + cols[4].w, y, { f: FB, size: 10, right: true });
+    y -= h;
+    page.drawLine({ start: { x: M - 6, y: y + 6 }, end: { x: W - M + 6, y: y + 6 }, thickness: 0.6, color: LINE });
+    y -= 6;
+  };
+  w.pozycje.forEach((p, i) => {
+    const opis = [p.opis.replace(/^[^,]+, ?/, ''), ...p.dodatki.map(d => `+ ${d.name}`)].filter(Boolean);
+    wiersz(String(i + 1), p.nazwa, opis, `${p.ilosc} szt.`, p.cena_jedn == null ? 'do ustalenia' : kwota(p.cena_jedn), p.razem == null ? '—' : kwota(p.razem));
+  });
+  if (w.montaz) wiersz(String(w.pozycje.length + 1), 'Montaż', [], `${w.montaz.ilosc} szt.`, kwota(w.montaz.cena), kwota(w.montaz.razem));
+
+  // sumy
+  y -= 6;
+  const suma = (l: string, v: string, mocno = false) => {
+    txt(l, W - M - 200, y, { size: mocno ? 12 : 10, f: mocno ? FB : F, color: mocno ? undefined : SOFT });
+    txt(v, W - M, y, { size: mocno ? 12 : 10, f: mocno ? FB : F, right: true });
+    y -= mocno ? 20 : 15;
+  };
+  if (o.rabat_pct) { suma('Wartość netto', kwota(w.netto_przed_rabatem)); suma(`Rabat ${o.rabat_pct}%`, '−' + kwota(w.rabat)); }
+  suma('Razem netto', kwota(w.netto));
+  suma(`VAT ${o.vat_pct}%`, kwota(w.vat));
+  y -= 10;
+  page.drawRectangle({ x: W - M - 210, y: y - 8, width: 216, height: 26, color: TEAL });
+  txt('DO ZAPŁATY', W - M - 200, y, { f: FB, size: 10.5, color: rgb(1, 1, 1) });
+  txt(kwota(w.brutto), W - M, y, { f: FB, size: 12.5, color: rgb(1, 1, 1), right: true });
+  y -= 40;
+
+  const uwagi = [w.do_uzupelnienia ? 'Pozycje „do ustalenia” zostaną wycenione po potwierdzeniu szczegółów.' : '', o.uwagi, s.oferta_stopka].filter(Boolean).join('\n');
+  if (uwagi) {
+    txt('UWAGI', M, y, { f: FB, size: 8.5, color: SOFT });
+    y -= 14;
+    for (const l of zawin(uwagi, F, 9.5, W - 2 * M)) { if (y < 60) { page = doc.addPage([W, H]); y = H - M; } txt(l, M, y, { size: 9.5 }); y -= 13; }
+  }
+  // stopka na każdej stronie
+  const pages = doc.getPages();
+  pages.forEach((p, i) => {
+    page = p;
+    page.drawLine({ start: { x: M, y: 40 }, end: { x: W - M, y: 40 }, thickness: 0.6, color: LINE });
+    txt(`${s.firm_name || ''}  ·  Oferta ${numerOferty(o)}`, M, 26, { size: 8, color: SOFT });
+    txt(`strona ${i + 1} z ${pages.length}`, W - M, 26, { size: 8, color: SOFT, right: true });
+  });
+  return doc.save();
+}

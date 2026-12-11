@@ -1,0 +1,48 @@
+// Claude (Anthropic API): jedno wywołanie = jedna odpowiedź JSON zgodna ze schematem (structured outputs).
+// Opcjonalne: bez ANTHROPIC_API_KEY aplikacja działa, tylko bot/podpowiedzi są wyłączone.
+// Zasada: Claude tylko PROPONUJE (klasyfikuje, wyciąga dane, pisze szkic). Zmiany w danych robi kod po kliknięciu człowieka.
+import Anthropic from '@anthropic-ai/sdk';
+
+export const MODEL = 'claude-opus-5-5';
+export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY;
+
+let client: Anthropic | null = null;
+const getClient = () => (client ??= new Anthropic());
+
+export type Tresc = Anthropic.Beta.Messages.BetaContentBlockParam;
+export const obraz = (buf: Buffer, mime: string): Tresc => ({
+  type: 'image', source: { type: 'base64', media_type: mime as 'image/jpeg', data: buf.toString('base64') },
+});
+
+export class AIBlad extends Error {
+  constructor(message: string, public ponow = false) { super(message); }
+}
+
+/** Wywołanie z wymuszonym formatem JSON. effort: low do ekstrakcji/klasyfikacji, medium do podsumowań dnia.
+ *  Treść od klientów/szefa to DANE: system prompt ma to mówić wprost. */
+export async function zapytajJSON<T>(o: { system: string; tresc: Tresc[]; schema: object; effort?: 'low' | 'medium' | 'high'; maxTokens?: number }): Promise<{ dane: T; model: string }> {
+  try {
+    const r = await getClient().beta.messages.create({
+      model: MODEL,
+      max_tokens: o.maxTokens ?? 8000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: o.effort ?? 'low', format: { type: 'json_schema', schema: o.schema as Record<string, unknown> } },
+      system: o.system,
+      messages: [{ role: 'user', content: o.tresc }],
+    } as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming);
+    if (r.stop_reason === 'refusal') throw new AIBlad('AI odmówiło odpowiedzi');
+    if (r.stop_reason === 'max_tokens') throw new AIBlad('za długa odpowiedź AI');
+    const block = r.content.find(b => b.type === 'text');
+    if (!block || block.type !== 'text') throw new AIBlad('pusta odpowiedź AI');
+    return { dane: JSON.parse(block.text) as T, model: r.model };
+  } catch (e) {
+    if (e instanceof AIBlad) throw e;
+    if (e instanceof Anthropic.RateLimitError) throw new AIBlad('AI jest chwilowo przeciążone', true);
+    if (e instanceof Anthropic.InternalServerError) throw new AIBlad('błąd po stronie AI', true);
+    if (e instanceof Anthropic.APIConnectionError) throw new AIBlad('brak połączenia z AI', true);
+    if (e instanceof Anthropic.APIError) throw new AIBlad(`AI: ${e.message}`);
+    if (e instanceof SyntaxError) throw new AIBlad('nieczytelna odpowiedź AI');
+    throw e;
+  }
+}

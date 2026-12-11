@@ -1,0 +1,55 @@
+import { handle, json } from '@/lib/api.ts';
+import { currentUser } from '@/lib/auth.ts';
+import * as svc from '@/lib/service.ts';
+import { zdecyduj, zatwierdzSzkic, odrzucSzkic } from '@/lib/asystent.ts';
+import * as rol from '@/lib/rolety.ts';
+import * as cen from '@/lib/cennik.ts';
+
+// Akcje z panelu. Tylko JSON (formularz z obcej strony nie przejdzie), tylko zalogowany, tylko jego firma.
+// Nowa funkcja = nowy case + funkcja w lib/service.ts.
+export async function POST(req: Request, ctx: { params: Promise<{ action: string }> }) {
+  return handle(async () => {
+    const u = await currentUser();
+    if (!u) return json({ blad: 'Zaloguj się.' }, 401);
+    if (!(req.headers.get('content-type') ?? '').includes('application/json')) return json({ blad: 'Zły format.' }, 415);
+    const b = await req.json();
+    const { action } = await ctx.params;
+    const org = u.org_id, who = u.email;
+    const owner = () => { if (u.role !== 'wlasciciel') throw new svc.UserError('Tylko właściciel może to zmienić.'); };
+    switch (action) {
+      case 'zadanie': return json({ ok: true, id: await svc.saveTask(org, who, b) });
+      case 'zadanie-odhacz': await svc.setTaskDone(org, who, String(b.id), !!b.done); break;
+      case 'zadanie-usun': await svc.deleteTask(org, who, String(b.id)); break;
+      case 'propozycja': return json({ ok: true, ...(await zdecyduj(org, who, u.id, String(b.id), !!b.zatwierdz)) });
+      case 'alert-widziane': return json({ ok: true, ...(await svc.seeAlerts(org, who, b.id)) });
+      case 'telegram-kod': return json(await svc.createTelegramCode(org, u.id, who));
+      case 'telegram-odlacz': owner(); await svc.unlinkTelegram(org, who, String(b.chat_id)); break;
+      case 'ustawienia': owner(); await svc.saveSettings(org, who, b); break;
+      case 'zespol-dodaj': owner(); return json({ ok: true, ...(await svc.addMember(org, who, b)) });
+      case 'zespol-rola': owner(); await svc.setMemberRole(org, who, u.id, b.id, b.role); break;
+      case 'zespol-link': owner(); return json({ ok: true, ...(await svc.newMemberLink(org, who, b.id)) });
+      case 'zespol-usun': owner(); await svc.removeMember(org, who, u.id, b.id); break;
+      // oferty
+      case 'oferta-nowa': return json({ ok: true, id: await rol.nowaOferta(org, who, u.id, b) });
+      case 'oferta-zapisz': return json({ ok: true, wyliczenie: await rol.zapiszOferte(org, who, b) });
+      case 'oferta-zatwierdz': return json({ ok: true, ...(await zatwierdzSzkic(org, who, String(b.id))) });
+      case 'oferta-odrzuc': await odrzucSzkic(org, who, String(b.id)); break;
+      case 'oferta-status': await rol.ustawStatusOferty(org, who, String(b.id), String(b.status)); break;
+      // zlecenia i klienci
+      case 'zlecenie-nowe': return json({ ok: true, ...(await rol.dodajZlecenie(org, who, b)) });
+      case 'zlecenie-etap': await rol.ustawEtap(org, who, String(b.id), String(b.stage)); break;
+      case 'zlecenie-zapisz': await rol.zapiszZlecenie(org, who, b); break;
+      case 'klient-zapisz': return json({ ok: true, id: await rol.zapiszKlienta(org, who, b) });
+      case 'klient-karta': return json(await rol.kartaKlienta(org, String(b.id)));
+      case 'klient-szukaj': return json(await rol.szukajKlientow(org, String(b.q ?? '')));
+      // cennik
+      case 'cennik-siatka': return json(await cen.siatkaProduktu(org, String(b.product_id)));
+      case 'cennik-cena': await cen.ustawCeneReczna(org, who, String(b.id), b.cena); break;
+      case 'cennik-ustaw': owner(); await cen.ustawCennik(org, who, String(b.id), b); break;
+      case 'cennik-dodatek': owner(); await cen.ustawDodatek(org, who, String(b.id), b.wartosc); break;
+      case 'cennik-przyklad': owner(); return json({ ok: true, id: await cen.wgrajPrzykladowyCennik(org, who) });
+      default: return json({ blad: 'Nieznana akcja.' }, 404);
+    }
+    return json({ ok: true });
+  });
+}

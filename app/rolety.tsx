@@ -1,0 +1,366 @@
+'use client';
+// Zakładki firmy roletowej: Oferty (szkice z Telegrama i z panelu), Zlecenia (etapy), Klienci (historia po telefonie / nazwisku), Cennik.
+import { useEffect, useMemo, useState } from 'react';
+import { Btn, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
+
+// ======================= OFERTY =======================
+export function Oferty({ d, flash }: { d: Data; flash: Set<string> }) {
+  const { act, go, sel } = useP();
+  const [f, setF] = useState<'otwarte' | 'szkice' | 'wszystkie'>('otwarte');
+  const lista = d.oferty.filter(o => f === 'wszystkie' || (f === 'szkice' ? o.status === 'szkic' : ['szkic', 'gotowa', 'wyslana'].includes(o.status)));
+  const wybrana = d.oferty.find(o => o.id === sel) ?? null;
+  const ile = (s: string[]) => d.oferty.filter(o => s.includes(o.status)).length;
+  return (
+    <div className={'app' + (wybrana ? ' wide' : ' nosel')}>
+      <div className="main">
+        <div className="filters chips">
+          <button className="chip" aria-pressed={f === 'otwarte'} onClick={() => setF('otwarte')}>W toku<span className="ccount">{ile(['szkic', 'gotowa', 'wyslana'])}</span></button>
+          <button className="chip" aria-pressed={f === 'szkice'} onClick={() => setF('szkice')}>Szkice<span className="ccount">{ile(['szkic'])}</span></button>
+          <button className="chip" aria-pressed={f === 'wszystkie'} onClick={() => setF('wszystkie')}>Wszystkie (30 dni)</button>
+          <span className="sp" />
+          <Btn k="nowa-oferta" cls="pri" onClick={async () => { const r = await act('nowa-oferta', 'oferta-nowa', {}, { ok: 'Nowy szkic oferty' }); if (r?.id) go('oferty', r.id); }}>+ Nowa oferta</Btn>
+        </div>
+        {!d.cennik.products.length && <div className="note info">Nie ma jeszcze cennika, więc ceny się nie policzą. Wejdź w zakładkę <button className="lnk" onClick={() => go('cennik')}>Cennik</button> i wgraj przykładowy.</div>}
+        {!lista.length ? <div className="card"><div className="empty"><b>Brak ofert</b>Nagraj w Telegramie głosówkę z pomiaru (klient, produkty, wymiary) albo dodaj ofertę tutaj.</div></div> :
+          <div className="cards">{lista.map(o => <KartaOferty key={o.id} o={o} flash={flash.has(o.id)} on={o.id === sel} onClick={() => go('oferty', o.id === sel ? undefined : o.id)} />)}</div>}
+      </div>
+      {wybrana && <>
+        <div className="backdrop hide-l" onClick={() => go('oferty')} />
+        <aside className="side"><button className="close" aria-label="Zamknij" onClick={() => go('oferty')}>×</button><EdytorOferty key={wybrana.id} o={wybrana} d={d} /></aside>
+      </>}
+    </div>
+  );
+}
+
+function KartaOferty({ o, flash, on, onClick }: { o: Oferta; flash: boolean; on: boolean; onClick: () => void }) {
+  const w = o.wyliczenie;
+  const szt = o.pozycje.reduce((s, p) => s + (p.ilosc ?? 1), 0);
+  return (
+    <button className={'vcard ocard o-' + o.status + (flash ? ' flash' : '')} aria-current={on} onClick={onClick}>
+      <div className="who">
+        <div className="row nowrap"><b>{o.klient.imie_nazwisko || o.klient.telefon || 'Bez klienta'}</b>
+          <span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}{o.nr ? ` ${nrOferty(o)}` : ''}</span>
+          {o.z_telegrama && o.status === 'szkic' && <span className="pill tg">Telegram</span>}</div>
+        <small>{o.pozycje.length ? `${o.pozycje.length} poz., ${szt} szt. · ${[...new Set(o.pozycje.map(p => p.produkt).filter(Boolean))].join(', ')}` : 'jeszcze bez pozycji'}{o.klient.adres ? ` · ${o.klient.adres}` : ''}</small>
+        {o.status === 'szkic' && o.pytanie && <small className="warn">❓ {o.pytanie}</small>}
+        {o.status === 'szkic' && !o.pytanie && w?.kompletna && <small className="okc">✓ gotowa do zatwierdzenia</small>}
+      </div>
+      <div className="end"><b className="num">{w?.brutto ? zl(w.brutto, false) : '—'}</b><small>{temu(o.updated_at)}{o.autor ? ` · ${o.autor}` : ''}</small></div>
+    </button>
+  );
+}
+
+const PUSTA: Pozycja = { pomieszczenie: null, produkt: null, tkanina: null, szer_cm: null, wys_cm: null, ilosc: 1, dodatki: [], uwagi: null, cena_reczna: null };
+
+function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
+  const { act, ask, go } = useP();
+  const edyt = ['szkic', 'gotowa'].includes(o.status);
+  const [f, setF] = useState({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, vat_pct: o.vat_pct, uwagi: o.uwagi });
+  const [dirty, setDirty] = useState(false);
+  const [w, setW] = useState<Wyliczenie>(o.wyliczenie);
+  // odświeżanie na żywo: gdy ktoś (np. bot) zmieni ofertę, a my nic nie edytujemy, bierzemy nową wersję
+  useEffect(() => { if (!dirty) { setF({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, vat_pct: o.vat_pct, uwagi: o.uwagi }); setW(o.wyliczenie); } }, [o.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (p: Partial<typeof f>) => { setF({ ...f, ...p }); setDirty(true); };
+  const setPoz = (i: number, p: Partial<Pozycja>) => set({ pozycje: f.pozycje.map((x, j) => j === i ? { ...x, ...p } : x) });
+  const zapisz = async () => { const r = await act('zapisz' + o.id, 'oferta-zapisz', { id: o.id, ...f }, { ok: 'Zapisane i przeliczone' }); if (r) { setW(r.wyliczenie); setDirty(false); } return r; };
+  const k = d.cennik;
+  const produkty = k.products;
+  return <>
+    <div className="row nowrap"><span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span>{o.z_telegrama && <span className="pill tg">z Telegrama</span>}</div>
+    <h2 className="mt8">{o.nr ? `Oferta ${nrOferty(o)}` : 'Szkic oferty'}</h2>
+    <p className="meta">{o.autor ? `${o.autor} · ` : ''}zmieniona {temu(o.updated_at)}{o.zlecenie_nr ? ` · zlecenie nr ${o.zlecenie_nr}` : ''}</p>
+
+    {o.status === 'szkic' && o.pytanie && <div className="note mt8">❓ Bot czeka na odpowiedź: <b>{o.pytanie}</b></div>}
+
+    <div className="sec"><h3>Klient</h3>
+      <WyborKlienta k={f.klient} disabled={!edyt} onChange={kl => set({ klient: kl })} />
+    </div>
+
+    <div className="sec"><h3>Pozycje</h3>
+      {f.pozycje.map((p, i) => {
+        const prod = produkty.find(x => x.code.toLowerCase() === (p.produkt ?? '').toLowerCase());
+        const tk = prod ? k.fabrics.filter(t => t.price_list_id === prod.price_list_id && (!t.products.length || t.products.includes(prod.code))) : [];
+        const dod = prod ? k.extras.filter(e => !e.usluga && (e.product_id === prod.id || (!e.product_id && e.price_list_id === prod.price_list_id))) : [];
+        const r = w?.pozycje?.[i];
+        return <div key={i} className="poz">
+          <div className="row between"><b>{i + 1}.</b>
+            <input className="in sm grow" placeholder="Pomieszczenie (np. salon)" value={p.pomieszczenie ?? ''} disabled={!edyt} onChange={e => setPoz(i, { pomieszczenie: e.target.value || null })} />
+            {edyt && <button className="btn xs" onClick={() => set({ pozycje: f.pozycje.filter((_, j) => j !== i) })} aria-label="Usuń pozycję">Usuń</button>}</div>
+          <select className={'in mt6' + (!prod ? ' err' : '')} value={prod?.code ?? (p.produkt ?? '')} disabled={!edyt} onChange={e => setPoz(i, { produkt: e.target.value || null, tkanina: null, dodatki: [] })}>
+            {!prod && <option value={p.produkt ?? ''}>{p.produkt ? `„${p.produkt}” (nie ma w cenniku)` : 'Wybierz produkt…'}</option>}
+            {produkty.map(x => <option key={x.id} value={x.code}>{x.name} ({x.code})</option>)}
+          </select>
+          {tk.length > 0 && <select className={'in mt6' + (!tk.some(t => t.code === p.tkanina) ? ' err' : '')} value={p.tkanina ?? ''} disabled={!edyt} onChange={e => setPoz(i, { tkanina: e.target.value || null })}>
+            <option value="">Tkanina / kolor…</option>
+            {tk.map(t => <option key={t.code} value={t.code}>{t.name} · gr. {t.grupa}</option>)}
+          </select>}
+          <div className="dims mt6">
+            <label>szer. cm<input className="in" inputMode="decimal" value={p.szer_cm ?? ''} disabled={!edyt} onChange={e => setPoz(i, { szer_cm: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} /></label>
+            <span className="x">×</span>
+            <label>wys. cm<input className="in" inputMode="decimal" value={p.wys_cm ?? ''} disabled={!edyt} onChange={e => setPoz(i, { wys_cm: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} /></label>
+            <label>szt.<input className="in" inputMode="numeric" value={p.ilosc ?? ''} disabled={!edyt} onChange={e => setPoz(i, { ilosc: e.target.value === '' ? null : Number(e.target.value) })} /></label>
+            <label title="Wpisz, żeby nadpisać cenę z cennika (netto za sztukę)">cena ręczna<input className="in" inputMode="decimal" placeholder="z cennika" value={p.cena_reczna ?? ''} disabled={!edyt} onChange={e => setPoz(i, { cena_reczna: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} /></label>
+          </div>
+          {dod.length > 0 && <div className="chips mt6">{dod.map(x => <button key={x.code} className="chip sm" disabled={!edyt} aria-pressed={p.dodatki.includes(x.code)}
+            onClick={() => setPoz(i, { dodatki: p.dodatki.includes(x.code) ? p.dodatki.filter(c => c !== x.code) : [...p.dodatki, x.code] })}>{x.name}</button>)}</div>}
+          {p.uwagi && <small className="meta">📝 {p.uwagi}</small>}
+          {r && !dirty && <div className="pcena">
+            {r.razem != null ? <><span>{r.ilosc} × {zl(r.cena_jedn)}</span><b>{zl(r.razem)}</b></> : <span className="warn">{r.braki[0] ?? 'cena do uzupełnienia'}</span>}
+            <small>{r.zrodlo}{r.dodatki.length ? ` · dodatki: ${r.dodatki.map(x => `${x.name} ${zl(x.kwota)}`).join(', ')}` : ''}</small>
+            {r.uwagi.map(u => <small key={u} className="warn">⚠️ {u}</small>)}
+          </div>}
+        </div>;
+      })}
+      {edyt && <button className="btn sm mt8" onClick={() => set({ pozycje: [...f.pozycje, { ...PUSTA }] })}>+ Dodaj pozycję</button>}
+    </div>
+
+    <div className="sec"><h3>Warunki</h3>
+      <div className="seg mini">{([[true, 'Z montażem'], [false, 'Bez montażu'], [null, 'Nie wiadomo']] as [boolean | null, string][]).map(([v, l]) =>
+        <button key={String(v)} disabled={!edyt} aria-pressed={f.montaz === v} onClick={() => set({ montaz: v })}>{l}</button>)}</div>
+      <div className="g2">
+        <div><label className="f">Rabat %</label><input className="in" inputMode="decimal" value={f.rabat_pct} disabled={!edyt} onChange={e => set({ rabat_pct: Number(e.target.value.replace(',', '.')) || 0 })} /></div>
+        <div><label className="f">VAT</label><select className="in" value={f.vat_pct} disabled={!edyt} onChange={e => set({ vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option><option value={0}>0%</option></select></div>
+      </div>
+      <label className="f">Uwagi na ofercie</label>
+      <textarea className="in" style={{ minHeight: 60 }} value={f.uwagi} disabled={!edyt} onChange={e => set({ uwagi: e.target.value })} placeholder="np. termin realizacji 3 tygodnie" />
+    </div>
+
+    <div className={'sumbox' + (dirty ? ' stale' : '')}>
+      {dirty ? <p className="meta">Zmiany niezapisane. Kliknij „Zapisz i przelicz”.</p> : <>
+        {w?.montaz && <div className="row between"><span>Montaż ({w.montaz.ilosc} szt.)</span><span>{zl(w.montaz.razem)}</span></div>}
+        {o.rabat_pct > 0 && <div className="row between"><span>Rabat {o.rabat_pct}%</span><span>−{zl(w?.rabat)}</span></div>}
+        <div className="row between"><span>Netto</span><span>{zl(w?.netto)}</span></div>
+        <div className="row between"><span>VAT {o.vat_pct}%</span><span>{zl(w?.vat)}</span></div>
+        <div className="row between tot"><b>Razem brutto</b><b>{zl(w?.brutto)}</b></div>
+        {w?.marza != null && <div className="row between meta"><span>Marża (tylko w panelu)</span><span>{zl(w.marza)}</span></div>}
+        {w?.do_uzupelnienia > 0 && <p className="warn mt6">⚠️ Bez ceny: {w.do_uzupelnienia} poz. Wpisz cenę ręcznie albo popraw wymiar.</p>}
+        {w?.braki?.length > 0 && <ul className="braki">{w.braki.map(b => <li key={b}>{b}</li>)}</ul>}
+      </>}
+    </div>
+
+    <div className="row mt12 stickybar">
+      {edyt && <Btn k={'zapisz' + o.id} cls={dirty ? 'pri' : ''} disabled={!dirty} onClick={zapisz}>Zapisz i przelicz</Btn>}
+      {o.status === 'szkic' && <Btn k={'zatw' + o.id} cls="pri" disabled={dirty || !w?.kompletna && w?.braki?.some(b => !/montażem/.test(b))}
+        onClick={() => act('zatw' + o.id, 'oferta-zatwierdz', { id: o.id }, { ok: 'Oferta zatwierdzona: klient i zlecenie dodane' })}>✓ Zatwierdź</Btn>}
+      <a className="btn" href={`/api/oferta/${o.id}/pdf`} target="_blank" rel="noreferrer">PDF</a>
+      {o.status === 'szkic' && <button className="btn bad" onClick={() => ask({ title: 'Odrzucić ten szkic oferty?', text: 'Zniknie z listy w toku. W Telegramie znikną przyciski.', yes: 'Odrzuć', bad: true, onYes: () => act('odrz' + o.id, 'oferta-odrzuc', { id: o.id }, { ok: 'Odrzucone' }).then(() => go('oferty')) })}>Odrzuć</button>}
+      {o.status === 'gotowa' && <Btn k={'wys' + o.id} onClick={() => act('wys' + o.id, 'oferta-status', { id: o.id, status: 'wyslana' }, { ok: 'Oznaczona jako wysłana' })}>Wysłana klientowi</Btn>}
+      {['gotowa', 'wyslana'].includes(o.status) && <>
+        <Btn k={'prz' + o.id} cls="ok" onClick={() => act('prz' + o.id, 'oferta-status', { id: o.id, status: 'przyjeta' }, { ok: 'Przyjęta: zlecenie przesunięte dalej' })}>Klient przyjął</Btn>
+        <Btn k={'odr' + o.id} cls="bad" onClick={() => act('odr' + o.id, 'oferta-status', { id: o.id, status: 'odrzucona' }, { ok: 'Oznaczona jako odrzucona' })}>Odrzucił</Btn>
+      </>}
+    </div>
+
+    {o.photo_ids.length > 0 && <div className="sec"><h3>Zdjęcia z pomiaru</h3><div className="thumbs">{o.photo_ids.map(id => d.zdjecia[id]
+      ? <a key={id} href={d.zdjecia[id]} target="_blank" rel="noreferrer"><img src={d.zdjecia[id]} alt="zdjęcie z pomiaru" loading="lazy" /></a> : <span key={id} className="sk thumb" />)}</div></div>}
+
+    {o.rozmowa.length > 0 && <div className="sec"><h3>Rozmowa z botem</h3>
+      <div className="chatlog">{o.rozmowa.map((r, i) => <div key={i} className={'msg ' + (r.kto === 'bot' ? 'bot' : 'me')}>
+        <span>{r.rodzaj === 'glos' ? '🎙 ' : r.rodzaj === 'zdjecie' ? '📷 ' : ''}{r.tekst}</span><small>{temu(r.at)}</small></div>)}</div>
+    </div>}
+  </>;
+}
+
+/** Klient w ofercie: pola + podpowiedzi z bazy (po telefonie albo nazwisku). */
+function WyborKlienta({ k, onChange, disabled }: { k: Klient; onChange: (k: Klient) => void; disabled?: boolean }) {
+  const [hints, setHints] = useState<{ id: string; name: string; phone: string; address: string }[]>([]);
+  const [focus, setFocus] = useState(false);
+  const fraza = (k.telefon && k.telefon.replace(/\D/g, '').length >= 5 ? k.telefon : k.imie_nazwisko) ?? '';
+  useEffect(() => {
+    if (!focus || fraza.trim().length < 3) { setHints([]); return; }
+    const t = setTimeout(() => api('klient-szukaj', { q: fraza }).then(setHints).catch(() => {}), 250);
+    return () => clearTimeout(t);
+  }, [fraza, focus]);
+  return <div className="cpick" onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}>
+    <div className="g2">
+      <input className="in" placeholder="Imię i nazwisko" value={k.imie_nazwisko ?? ''} disabled={disabled} onChange={e => onChange({ ...k, imie_nazwisko: e.target.value })} />
+      <input className="in" placeholder="Telefon" inputMode="tel" value={k.telefon ?? ''} disabled={disabled} onChange={e => onChange({ ...k, telefon: e.target.value })} />
+    </div>
+    <input className="in mt6" placeholder="Adres montażu" value={k.adres ?? ''} disabled={disabled} onChange={e => onChange({ ...k, adres: e.target.value })} />
+    {focus && hints.length > 0 && <ul className="cpick-list">{hints.map(h => <li key={h.id} onMouseDown={() => { onChange({ imie_nazwisko: h.name, telefon: h.phone, adres: h.address || k.adres }); setHints([]); }}>
+      <b>{h.name}</b> <span className="meta">{[h.phone, h.address].filter(Boolean).join(' · ')}</span></li>)}
+      <li className="cpick-new meta">Klient z bazy: kliknij, żeby podstawić</li></ul>}
+  </div>;
+}
+
+// ======================= ZLECENIA =======================
+export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
+  const { act, go } = useP();
+  const [etap, setEtap] = useState<string>('w_toku');
+  const [nowe, setNowe] = useState<null | { name: string; phone: string; title: string; address: string; stage: string }>(null);
+  const lista = d.zlecenia.filter(z => etap === 'w_toku' ? !['zamontowane', 'anulowane'].includes(z.stage) : z.stage === etap);
+  const ile = (s: string) => d.zlecenia.filter(z => z.stage === s).length;
+  return <div className="main">
+    <div className="filters">
+      <button className="chip" aria-pressed={etap === 'w_toku'} onClick={() => setEtap('w_toku')}>Wszystkie w toku<span className="ccount">{d.zlecenia.filter(z => !['zamontowane', 'anulowane'].includes(z.stage)).length}</span></button>
+      {ile('anulowane') > 0 && <button className="chip" aria-pressed={etap === 'anulowane'} onClick={() => setEtap('anulowane')}>Anulowane<span className="ccount">{ile('anulowane')}</span></button>}
+      <span className="sp" />
+      <button className="btn pri" onClick={() => setNowe({ name: '', phone: '', title: '', address: '', stage: 'zapytanie' })}>+ Nowe zlecenie</button>
+    </div>
+    {nowe && <div className="card pad mb10">
+      <h3 className="mt0">Nowe zlecenie</h3>
+      <div className="g2"><input className="in" placeholder="Klient: imię i nazwisko" value={nowe.name} onChange={e => setNowe({ ...nowe, name: e.target.value })} />
+        <input className="in" placeholder="Telefon" value={nowe.phone} onChange={e => setNowe({ ...nowe, phone: e.target.value })} /></div>
+      <input className="in mt6" placeholder="Czego dotyczy (np. rolety dzień-noc, 5 okien)" value={nowe.title} onChange={e => setNowe({ ...nowe, title: e.target.value })} />
+      <div className="g2 mt6"><input className="in" placeholder="Adres" value={nowe.address} onChange={e => setNowe({ ...nowe, address: e.target.value })} />
+        <select className="in" value={nowe.stage} onChange={e => setNowe({ ...nowe, stage: e.target.value })}>{ETAPY.slice(0, 3).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+      <div className="row mt8"><Btn k="zl-nowe" cls="pri" onClick={async () => { if (await act('zl-nowe', 'zlecenie-nowe', { title: nowe.title, address: nowe.address, stage: nowe.stage, klient: { imie_nazwisko: nowe.name, telefon: nowe.phone, adres: nowe.address } }, { ok: 'Dodane' })) setNowe(null); }}>Dodaj</Btn>
+        <button className="btn" onClick={() => setNowe(null)}>Anuluj</button></div>
+    </div>}
+    <div className="etapy-pasek">{ETAPY.slice(0, 8).map(([k, l]) => <button key={k} className={'ep st-' + k} aria-pressed={etap === k} onClick={() => setEtap(etap === k ? 'w_toku' : k)}><b>{ile(k)}</b><span>{l}</span></button>)}</div>
+    {!lista.length ? <div className="card"><div className="empty"><b>Brak zleceń</b>Zlecenie powstaje samo po zatwierdzeniu oferty albo dodasz je tutaj.</div></div> :
+      <div className="cards">{lista.map(z => <article key={z.id} className={'card pad zcard st-' + z.stage + (flash.has(z.id) ? ' flash' : '')}>
+        <div className="zhead">
+          <div className="grow"><span className="meta">nr {z.nr}</span> <b className="zt">{z.title || '—'}</b></div>
+          <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" onChange={e => act('et' + z.id, 'zlecenie-etap', { id: z.id, stage: e.target.value }, { ok: `Etap: ${ETAP_PL[e.target.value]}` })}>
+            {ETAPY.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        </div>
+        <div className="kv">
+          {z.client_name && <span>👤 {z.client_id ? <button className="lnk" onClick={() => go('klienci', z.client_id!)}><b>{z.client_name}</b></button> : <b>{z.client_name}</b>}{z.client_phone ? ` · ${z.client_phone}` : ''}</span>}
+          {z.address && <span>📍 {z.address}</span>}
+          {z.zdjecia > 0 && <span>📷 {z.zdjecia}</span>}
+          <span>etap od {temu(z.stage_changed_at)}</span>
+        </div>
+        {z.oferty?.length ? <div className="row mt8">{z.oferty.map(o => <button key={o.id} className="chip sm" onClick={() => go('oferty', o.id)}>Oferta {o.nr ?? 'szkic'} · {STATUS_OFERTY[o.status]} · {zl(o.brutto, false)}</button>)}</div> : null}
+      </article>)}</div>}
+  </div>;
+}
+
+// ======================= KLIENCI =======================
+export function Klienci({ d }: { d: Data }) {
+  const { act, go, sel } = useP();
+  const [szukaj, setSzukaj] = useState('');
+  const [seg, setSeg] = useState<'wszyscy' | 'stali' | 'nowi' | 'dawno'>('wszyscy');
+  const [karta, setKarta] = useState<any>(null);
+  const [edit, setEdit] = useState<any>(null);
+  const teraz = Date.now();
+  const typ = (k: Data['klienci'][number]) => k.zlecenia >= 2 ? 'stali' : (teraz - +new Date(k.created_at) < 30 * 864e5 ? 'nowi' : k.ostatnie && teraz - +new Date(k.ostatnie) > 365 * 864e5 ? 'dawno' : '');
+  const tel = szukaj.replace(/\D/g, '');
+  const lista = d.klienci.filter(k => (seg === 'wszyscy' || typ(k) === seg) &&
+    (!szukaj.trim() || (tel.length >= 3 && k.phone.replace(/\D/g, '').includes(tel)) || `${k.name} ${k.address}`.toLowerCase().includes(szukaj.toLowerCase())));
+  useEffect(() => { if (sel) api('klient-karta', { id: sel }).then(setKarta).catch(() => setKarta(null)); else setKarta(null); }, [sel, d.klienci.find(k => k.id === sel)?.zlecenia]); // eslint-disable-line react-hooks/exhaustive-deps
+  const nowy = () => setEdit({ name: '', phone: '', email: '', address: '', note: '' });
+  return <div className={'app' + (sel ? '' : ' nosel')}>
+    <div className="main">
+      <div className="filters">
+        <input className="search grow" placeholder="Szukaj: telefon, imię i nazwisko, adres" value={szukaj} onChange={e => setSzukaj(e.target.value)} />
+        <button className="btn pri" onClick={nowy}>+ Nowy klient</button>
+      </div>
+      <div className="filters chips">{([['wszyscy', 'Wszyscy'], ['stali', 'Stali'], ['nowi', 'Nowi (30 dni)'], ['dawno', 'Dawno nie było']] as const).map(([k, l]) =>
+        <button key={k} className="chip" aria-pressed={seg === k} onClick={() => setSeg(k)}>{l}<span className="ccount">{k === 'wszyscy' ? d.klienci.length : d.klienci.filter(x => typ(x) === k).length}</span></button>)}</div>
+      {edit && !edit.id && <FormKlienta v={edit} set={setEdit} onSave={async () => { const r = await act('kl-zap', 'klient-zapisz', edit, { ok: 'Zapisane' }); if (r) { setEdit(null); go('klienci', r.id); } }} />}
+      {!lista.length ? <div className="card"><div className="empty"><b>{szukaj ? 'Nikogo nie znalazłem' : 'Brak klientów'}</b>Klienci dodają się sami przy zatwierdzaniu ofert.</div></div> :
+        <div className="cards">{lista.map(k => <button key={k.id} className="vcard ccard" aria-current={k.id === sel} onClick={() => go('klienci', k.id === sel ? undefined : k.id)}>
+          <div className="who"><b>{k.name}</b><small>{[k.phone, k.address].filter(Boolean).join(' · ') || '—'}</small>
+            <div className="tags">{typ(k) === 'stali' && <span className="ctag m">stały</span>}{typ(k) === 'nowi' && <span className="ctag">nowy</span>}{typ(k) === 'dawno' && <span className="ctag w">dawno nie był</span>}</div></div>
+          <div className="end"><b>{k.zlecenia}</b><small>{k.zlecenia === 1 ? 'zlecenie' : 'zleceń'}</small>{k.obrot > 0 && <small>{zl(k.obrot, false)}</small>}</div>
+        </button>)}</div>}
+    </div>
+    {sel && <>
+      <div className="backdrop hide-l" onClick={() => go('klienci')} />
+      <aside className="side"><button className="close" aria-label="Zamknij" onClick={() => go('klienci')}>×</button>
+        {!karta ? <span className="sk" style={{ height: 160 }} /> : edit?.id === karta.id
+          ? <FormKlienta v={edit} set={setEdit} onSave={async () => { if (await act('kl-zap', 'klient-zapisz', edit, { ok: 'Zapisane' })) { setEdit(null); setKarta(await api('klient-karta', { id: karta.id })); } }} />
+          : <>
+            <h2>{karta.name}</h2>
+            <div className="kv mt6">{karta.phone && <a href={`tel:${karta.phone}`}>📞 <b>{karta.phone}</b></a>}{karta.email && <span>✉️ {karta.email}</span>}{karta.address && <span>📍 {karta.address}</span>}</div>
+            {karta.note && <p className="pre">{karta.note}</p>}
+            <div className="row mt8"><button className="btn sm" onClick={() => setEdit({ id: karta.id, name: karta.name, phone: karta.phone, email: karta.email, address: karta.address, note: karta.note })}>Edytuj</button>
+              <Btn k="kl-of" cls="sm pri" onClick={async () => { const r = await act('kl-of', 'oferta-nowa', { client_id: karta.id }, { ok: 'Nowy szkic oferty' }); if (r?.id) go('oferty', r.id); }}>+ Oferta dla klienta</Btn></div>
+            <div className="sec"><h3>Zlecenia</h3>{!karta.zlecenia.length ? <p className="meta">Brak</p> : <ul className="hist">{karta.zlecenia.map((z: any) =>
+              <li key={z.id}><b>nr {z.nr}</b> {z.title}<span className="meta">{dataPl(z.created_at)}</span><span className={'pill st-' + z.stage}>{ETAP_PL[z.stage]}</span></li>)}</ul>}</div>
+            <div className="sec"><h3>Oferty</h3>{!karta.oferty.length ? <p className="meta">Brak</p> : <ul className="hist">{karta.oferty.map((o: any) =>
+              <li key={o.id}><button className="lnk" onClick={() => go('oferty', o.id)}>Oferta {o.nr ?? 'szkic'}</button><span className="meta">{dataPl(o.created_at)} · {zl(o.brutto, false)}</span><span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span></li>)}</ul>}</div>
+            <p className="meta mt12">W bazie od {dataPl(karta.created_at)} ({karta.created_by})</p>
+          </>}
+      </aside>
+    </>}
+  </div>;
+}
+
+function FormKlienta({ v, set, onSave }: { v: any; set: (v: any) => void; onSave: () => void }) {
+  return <div className="card pad mb10">
+    <h3 className="mt0">{v.id ? 'Edycja klienta' : 'Nowy klient'}</h3>
+    <div className="g2"><div><label className="f">Imię i nazwisko / firma</label><input className="in" value={v.name} onChange={e => set({ ...v, name: e.target.value })} /></div>
+      <div><label className="f">Telefon</label><input className="in" inputMode="tel" value={v.phone} onChange={e => set({ ...v, phone: e.target.value })} /></div></div>
+    <div className="g2"><div><label className="f">E-mail</label><input className="in" value={v.email} onChange={e => set({ ...v, email: e.target.value })} /></div>
+      <div><label className="f">Adres</label><input className="in" value={v.address} onChange={e => set({ ...v, address: e.target.value })} /></div></div>
+    <label className="f">Notatka</label><textarea className="in" style={{ minHeight: 60 }} value={v.note} onChange={e => set({ ...v, note: e.target.value })} />
+    <div className="row mt8"><Btn k="kl-zap" cls="pri" onClick={onSave}>Zapisz</Btn><button className="btn" onClick={() => set(null)}>Anuluj</button></div>
+  </div>;
+}
+
+// ======================= CENNIK =======================
+export function CennikTab({ d }: { d: Data }) {
+  const { act } = useP();
+  const k = d.cennik;
+  const [prodId, setProdId] = useState<string | null>(k.products[0]?.id ?? null);
+  if (!k.lists.length) return <div className="main"><div className="card pad">
+    <div className="empty"><b>Nie ma jeszcze cennika</b>Na start wgraj przykładowy cennik (wymyślony dostawca: rolety, dzień-noc, plisy, żaluzje, moskitiery). Wycena i bot od razu zaczną liczyć ceny.
+      <div className="row mt12" style={{ justifyContent: 'center' }}>{d.owner ? <Btn k="przyklad" cls="pri" onClick={() => act('przyklad', 'cennik-przyklad', {}, { ok: 'Przykładowy cennik wgrany' })}>Wgraj przykładowy cennik</Btn> : <span className="meta">Cennik wgrywa właściciel.</span>}</div>
+      <p className="meta mt12">Wgrywanie cenników dostawców z PDF (AI rozczytuje tabele) dojdzie w kolejnym etapie.</p></div>
+  </div></div>;
+  const prod = k.products.find(p => p.id === prodId) ?? null;
+  return <div className="main">
+    {k.lists.map(l => <div key={l.id} className="card pad mb10">
+      <div className="row between"><div><b className="big">{l.supplier}</b> <span className="meta">· {l.name}</span>{l.source === 'przyklad' && <span className="pill tg">przykład</span>}{!l.active && <span className="pill os-anulowana">nieaktywny</span>}</div>
+        <span className="meta">{l.produkty} produktów{l.valid_from ? ` · od ${dataPl(l.valid_from)}` : ''}</span></div>
+      <div className="row mt8">
+        <Procent label="Narzut na cenę katalogową" v={l.narzut_pct} disabled={!d.owner} onSave={v => act('nz' + l.id, 'cennik-ustaw', { id: l.id, narzut_pct: v }, { ok: 'Narzut zapisany' })} help="Cena dla klienta = katalogowa + narzut" />
+        <Procent label="Nasz rabat u dostawcy" v={l.rabat_pct} disabled={!d.owner} onSave={v => act('rb' + l.id, 'cennik-ustaw', { id: l.id, rabat_pct: v }, { ok: 'Rabat zapisany' })} help="Tylko do liczenia marży" />
+      </div>
+    </div>)}
+    <div className="grid2c">
+      <div className="card pad">
+        <h3 className="mt0">Produkty</h3>
+        <ul className="plist">{k.products.map(p => <li key={p.id}><button className="prow" aria-current={p.id === prodId} onClick={() => setProdId(p.id)}>
+          <b>{p.name}</b><small>{p.code} · {p.category} · {p.tryb === 'm2' ? 'cena za m²' : 'tabela szer. × wys.'}{p.reczne ? ` · ✏️ ${p.reczne} ręcznie` : ''}</small></button></li>)}</ul>
+        <h3 className="sec">Usługi firmy</h3>
+        {k.extras.filter(e => e.usluga).map(e => <Kwota key={e.id} label={e.name} v={e.wartosc_reczna ?? e.wartosc} disabled={!d.owner} onSave={v => act('ex' + e.id, 'cennik-dodatek', { id: e.id, wartosc: v }, { ok: 'Zapisane' })} />)}
+      </div>
+      <div className="card pad">{prod ? <Siatka key={prod.id} p={prod} k={k} owner={d.owner} /> : <p className="meta">Wybierz produkt.</p>}</div>
+    </div>
+  </div>;
+}
+
+function Procent({ label, v, onSave, disabled, help }: { label: string; v: number; onSave: (v: string) => void; disabled?: boolean; help?: string }) {
+  const [x, setX] = useState(String(v));
+  useEffect(() => setX(String(v)), [v]);
+  return <label className="pct" title={help}><span>{label}</span><span className="row nowrap"><input className="in short" value={x} disabled={disabled} inputMode="decimal" onChange={e => setX(e.target.value)} onBlur={() => x !== String(v) && onSave(x)} onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />%</span></label>;
+}
+function Kwota({ label, v, onSave, disabled, jed = 'zł' }: { label: string; v: number | null; onSave: (v: string) => void; disabled?: boolean; jed?: string }) {
+  const [x, setX] = useState(v == null ? '' : String(v));
+  useEffect(() => setX(v == null ? '' : String(v)), [v]);
+  return <label className="pct"><span>{label}</span><span className="row nowrap"><input className="in short" value={x} disabled={disabled} inputMode="decimal" onChange={e => setX(e.target.value)} onBlur={() => x !== (v == null ? '' : String(v)) && onSave(x)} onKeyDown={e => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />{jed}</span></label>;
+}
+
+function Siatka({ p, k, owner }: { p: Cennik['products'][number]; k: Cennik; owner: boolean }) {
+  const { act } = useP();
+  const [cells, setCells] = useState<{ id: string; grupa: string; szer_do: number; wys_do: number; cena: number | null; cena_reczna: number | null; pewnosc: string | null }[] | null>(null);
+  const [grupa, setGrupa] = useState<string | null>(null);
+  const [ed, setEd] = useState<{ id: string; v: string } | null>(null);
+  const load = () => api('cennik-siatka', { product_id: p.id }).then(c => { setCells(c); setGrupa(g => g ?? c[0]?.grupa ?? ''); });
+  useEffect(() => { load(); }, [p.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const grupy = useMemo(() => [...new Set((cells ?? []).map(c => c.grupa))], [cells]);
+  const tk = k.fabrics.filter(f => f.price_list_id === p.price_list_id && (!f.products.length || f.products.includes(p.code)));
+  const dod = k.extras.filter(e => !e.usluga && (e.product_id === p.id || (!e.product_id && e.price_list_id === p.price_list_id)));
+  const zapisz = async (id: string, v: string | null) => { setEd(null); if (await act('c' + id, 'cennik-cena', { id, cena: v }, { ok: v == null ? 'Przywrócono cenę z cennika' : 'Cena poprawiona ręcznie' })) load(); };
+  if (!cells) return <span className="sk" style={{ height: 200 }} />;
+  const cg = cells.filter(c => c.grupa === grupa);
+  const sz = [...new Set(cg.map(c => c.szer_do))].sort((a, b) => a - b), wy = [...new Set(cg.map(c => c.wys_do))].sort((a, b) => a - b);
+  const Cell = ({ c }: { c?: typeof cells[number] }) => !c ? <td>—</td> : ed?.id === c.id
+    ? <td><input className="in cellin" autoFocus value={ed.v} onChange={e => setEd({ id: c.id, v: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') zapisz(c.id, ed.v || null); if (e.key === 'Escape') setEd(null); }} onBlur={() => zapisz(c.id, ed.v || null)} /></td>
+    : <td className={'r cell' + (c.cena_reczna != null ? ' man' : '') + (c.pewnosc ? ' unsure' : '')} title={c.cena_reczna != null ? `Ręcznie (w cenniku: ${zl(c.cena)}). Kliknij, wyczyść i Enter, żeby wrócić.` : 'Kliknij, żeby poprawić ręcznie'}
+      onClick={() => setEd({ id: c.id, v: c.cena_reczna != null ? String(c.cena_reczna) : '' })}>{zl(c.cena_reczna ?? c.cena, false).replace(' zł', '')}</td>;
+  return <>
+    <div className="row between"><h3 className="mt0">{p.name}</h3><span className="meta">{p.code}{p.min_w ? ` · ${p.min_w}–${p.max_w} × ${p.min_h}–${p.max_h} cm` : ''}</span></div>
+    {grupy.length > 1 || grupy[0] ? <div className="filters chips mt8">{grupy.map(g => <button key={g} className="chip" aria-pressed={g === grupa} onClick={() => setGrupa(g)}>Grupa {g}</button>)}</div> : null}
+    {p.tryb === 'm2' ? <table className="mt8"><tbody>{cg.map(c => <tr key={c.id}><td>Cena za m² (min. {p.min_m2 ?? 0} m²)</td><Cell c={c} /></tr>)}</tbody></table> :
+      <div className="scroll mt8"><table className="grid"><thead><tr><th>wys. \ szer.</th>{sz.map(s => <th key={s} className="r">do {s}</th>)}</tr></thead>
+        <tbody>{wy.map(h => <tr key={h}><th>do {h}</th>{sz.map(s => <Cell key={s} c={cg.find(c => c.szer_do === s && c.wys_do === h)} />)}</tr>)}</tbody></table></div>}
+    <p className="meta mt8">Ceny katalogowe netto w zł. Kliknij komórkę, żeby poprawić cenę ręcznie (zostanie przy kolejnych wersjach cennika). <span className="man-l">Pogrubione</span> = poprawione ręcznie.</p>
+    {tk.length > 0 && <><h3 className="sec">Tkaniny</h3><div className="chips">{tk.filter(t => !grupa || t.grupa === grupa).map(t => <span key={t.code} className="ctag">{t.name} <b>{t.code}</b></span>)}</div></>}
+    {dod.length > 0 && <><h3 className="sec">Dodatki</h3>{dod.map(e => <Kwota key={e.id} label={e.name} jed={e.rodzaj === 'procent' ? '%' : e.rodzaj === 'za_m2' ? 'zł/m²' : e.rodzaj === 'za_mb' ? 'zł/mb' : 'zł/szt.'} v={e.wartosc_reczna ?? e.wartosc} disabled={!owner}
+      onSave={v => act('ex' + e.id, 'cennik-dodatek', { id: e.id, wartosc: v }, { ok: 'Zapisane' })} />)}</>}
+  </>;
+}

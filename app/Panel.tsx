@@ -1,0 +1,329 @@
+'use client';
+// Szkielet panelu: nagłówek z liczbami, zakładki, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
+// Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Btn, P, TZ, api, dzis, godz, kiedy, temu, useP, zl, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
+import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
+
+/** Dymek z pytaniem zamiast window.confirm(). „word” = trzeba wpisać słowo (np. USUŃ) przy nieodwracalnych. */
+function AskBox({ a, close }: { a: Ask; close: () => void }) {
+  const [w, setW] = useState('');
+  return <>
+    <div className="chg-back" onClick={close} />
+    <div className="chg bottom" role="dialog" aria-modal="true">
+      <div className="chg-head"><span className="chg-ic">?</span><span>{a.title}</span></div>
+      {a.text && <p className="meta mt8">{a.text}</p>}
+      {a.word && <input className="in mt8" value={w} onChange={e => setW(e.target.value)} placeholder={`Wpisz ${a.word}`} autoFocus />}
+      <div className="row chg-act">
+        <button className={'btn ' + (a.bad ? 'bad' : 'pri')} disabled={!!a.word && w !== a.word} onClick={() => { close(); a.onYes(); }}>{a.yes}</button>
+        <button className="btn" onClick={close}>Anuluj</button>
+      </div>
+    </div>
+  </>;
+}
+
+function Skeleton() {
+  return <div>
+    <header className="top"><div className="bar"><div className="wm"><span className="sk" style={{ width: 160, height: 22 }} /></div></div>
+      <div className="kpis">{[...Array(6)].map((_, i) => <div key={i} className="kpi"><b className="sk" style={{ width: 34, height: 26 }} /><span className="sk" style={{ width: 90, height: 12 }} /></div>)}</div></header>
+    <nav className="tabs">{[...Array(4)].map((_, i) => <span key={i} className="tab"><span className="sk" style={{ width: 70, height: 14 }} /></span>)}</nav>
+    <main className="main"><div className="card pad"><span className="sk" style={{ height: 120 }} /></div></main>
+  </div>;
+}
+
+// ---------- panel ----------
+export default function Panel() {
+  const [data, setData] = useState<Data | null>(null);
+  const [tab, setTab] = useState<Tab>('oferty');
+  const [sel, setSel] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ t: string; bad?: boolean } | null>(null);
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+  const [ask, setAsk] = useState<Ask | null>(null);
+  const [flash, setFlash] = useState<Set<string>>(new Set());
+  const [fresh, setFresh] = useState({ at: 0, fails: 0 });
+  const prints = useRef<Map<string, string> | null>(null);
+  const epoch = useRef(0);        // zmienia się przy każdej akcji: starsze odpowiedzi odpytywania są wyrzucane
+  const inflight = useRef(0);
+
+  // zakładka i wybrany element w adresie (#oferty/<id>): odświeżenie strony i „wstecz” działają
+  useEffect(() => {
+    const read = () => { const [t, id] = location.hash.slice(1).split('/'); if (t) { setTab(t as Tab); setSel(id || null); } };
+    read(); addEventListener('hashchange', read);
+    return () => removeEventListener('hashchange', read);
+  }, []);
+  const go = useCallback((t: Tab, id?: string) => { setTab(t); setSel(id ?? null); history.replaceState(null, '', `#${t}${id ? '/' + id : ''}`); }, []);
+
+  // podświetlenie tego, co zmieniło się od ostatniego odświeżenia (np. nowa wiadomość z Telegrama w szkicu oferty)
+  const apply = useCallback((d: Data) => {
+    const fp = new Map<string, string>([
+      ...d.tasks.map(t => [t.id, `${t.title}|${t.done_at}`] as const), ...d.proposals.map(p => [p.id, p.status] as const),
+      ...d.oferty.map(o => [o.id, o.updated_at] as const), ...d.zlecenia.map(z => [z.id, z.updated_at] as const),
+    ]);
+    if (prints.current) {
+      const ch = new Set<string>();
+      for (const [id, f] of fp) if (prints.current.get(id) !== f) ch.add(id);
+      if (ch.size) { setFlash(ch); setTimeout(() => setFlash(new Set()), 2400); }
+    }
+    prints.current = fp;
+    setData(d);
+  }, []);
+
+  const load = useCallback(async () => {
+    const e = epoch.current;
+    try {
+      const r = await fetch('/api/panel', { cache: 'no-store' });
+      if (r.status === 401) { location.href = '/login'; return; }
+      if (!r.ok) throw new Error();
+      const d = await r.json();
+      if (e === epoch.current && inflight.current === 0) apply(d);
+      setFresh({ at: Date.now(), fails: 0 });
+    } catch { setFresh(f => ({ ...f, fails: f.fails + 1 })); }
+  }, [apply]);
+
+  // na żywo co 5 s, w tle co 30 s
+  useEffect(() => {
+    load();
+    let bg = 0;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') load(); else if (++bg % 6 === 0) load(); }, 5000);
+    const v = () => { if (document.visibilityState === 'visible') load(); };
+    document.addEventListener('visibilitychange', v);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', v); };
+  }, [load]);
+
+  useEffect(() => { if (toast) { const t = setTimeout(() => setToast(null), 3200); return () => clearTimeout(t); } }, [toast]);
+
+  const act: Act = useCallback(async (key, action, payload, o) => {
+    epoch.current++; inflight.current++;
+    setBusy(b => new Set(b).add(key));
+    try {
+      const r = await api(action, payload);
+      if (o?.ok) setToast({ t: o.ok });
+      return r;
+    } catch (e) {
+      setToast({ t: (e as Error).message, bad: true });
+      return null;
+    } finally {
+      inflight.current--;
+      setBusy(b => { const n = new Set(b); n.delete(key); return n; });
+      epoch.current++;
+      await load();
+    }
+  }, [load]);
+
+  if (!data) return <Skeleton />;
+  const czeka = data.proposals.filter(p => p.status === 'czeka');
+  const dzisiaj = data.tasks.filter(t => !t.done_at && t.day <= dzis());
+  const alerty = data.alerts.filter(a => !a.seen_at);
+  const szkice = data.oferty.filter(o => o.status === 'szkic');
+  const bezOdp = data.oferty.filter(o => ['gotowa', 'wyslana'].includes(o.status));
+  const wToku = data.zlecenia.filter(z => !['zamontowane', 'anulowane'].includes(z.stage));
+  const doMontazu = data.zlecenia.filter(z => z.stage === 'gotowe_do_montazu');
+  const live = fresh.fails < 2;
+  const tabs = ([
+    ['oferty', 'Oferty', szkice.length, 'w'], ['zlecenia', 'Zlecenia', 0, ''], ['klienci', 'Klienci', 0, ''], ['dzis', 'Dziś', dzisiaj.length, ''],
+    ['cennik', 'Cennik', 0, ''], ...(czeka.length || tab === 'propozycje' ? [['propozycje', 'Do zatwierdzenia', czeka.length, 'w']] : []),
+    ...(data.owner ? [['zespol', 'Zespół', 0, '']] : []), ['ustawienia', 'Ustawienia', 0, ''],
+  ] as [Tab, string, number, string][]);
+
+  return (
+    <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel }}>
+      <header className="top">
+        <div className="bar">
+          <div className="wm">{data.settings.firm_name || data.user.org}<small>rolety · panel firmy</small></div>
+          {data.settings.test_mode && <span className="tag">TRYB TESTOWY</span>}
+          <div className="conn">
+            <span className="ci live"><span className={'dot sm' + (live ? ' pulse' : ' off')} />{live ? 'na żywo' : 'brak połączenia'}</span>
+            {alerty.length > 0 && <button className="hb" title={alerty[0].title} onClick={() => act('alerty', 'alert-widziane', {})}>🔔 {alerty.length}</button>}
+            <span className="ci">{data.user.name || data.user.email}</span>
+            <button className="hb" onClick={async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; }}>Wyloguj</button>
+          </div>
+        </div>
+        <div className="kpis">
+          <button className="kpi w" onClick={() => go('oferty')}><b className="num" key={'s' + szkice.length}>{szkice.length}</b><span>wycen w toku</span></button>
+          <button className="kpi hl" onClick={() => go('oferty')}><b className="num" key={'b' + bezOdp.length}>{bezOdp.length}</b><span>ofert bez odpowiedzi</span></button>
+          <div className="kpi"><b className="num">{zl(bezOdp.reduce((s, o) => s + (o.wyliczenie?.brutto ?? 0), 0), false)}</b><span>w ofertach czekających</span></div>
+          <button className="kpi" onClick={() => go('zlecenia')}><b className="num" key={'z' + wToku.length}>{wToku.length}</b><span>zleceń w toku</span></button>
+          <button className="kpi m" onClick={() => go('zlecenia')}><b className="num" key={'m' + doMontazu.length}>{doMontazu.length}</b><span>gotowe do montażu</span></button>
+          <button className="kpi" onClick={() => go('dzis')}><b className="num" key={'d' + dzisiaj.length}>{dzisiaj.length}</b><span>zadań na dziś</span></button>
+        </div>
+      </header>
+      <nav className="tabs" role="tablist">
+        {tabs.map(([k, l, n, c]) => <button key={k} className="tab" role="tab" aria-selected={tab === k} onClick={() => go(k)}>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
+      </nav>
+      {tab === 'oferty' && <Oferty d={data} flash={flash} />}
+      {tab === 'zlecenia' && <Zlecenia d={data} flash={flash} />}
+      {tab === 'klienci' && <Klienci d={data} />}
+      {tab === 'cennik' && <CennikTab d={data} />}
+      {!['oferty', 'zlecenia', 'klienci', 'cennik'].includes(tab) && <main className="main">
+        {tab === 'dzis' && <Dzis data={data} flash={flash} />}
+        {tab === 'propozycje' && <Propozycje data={data} flash={flash} />}
+        {tab === 'zespol' && data.owner && <Zespol data={data} />}
+        {tab === 'ustawienia' && <Ustawienia data={data} />}
+      </main>}
+      {ask && <AskBox a={ask} close={() => setAsk(null)} />}
+      <div className={'toast' + (toast ? ' on' : '') + (toast?.bad ? ' bad' : '')} role="status">{toast?.t}</div>
+    </P.Provider>
+  );
+}
+
+// ---------- Dziś: zadania ----------
+function Dzis({ data, flash }: { data: Data; flash: Set<string> }) {
+  const { act, ask } = useP();
+  const [title, setTitle] = useState('');
+  const add = async () => { if (await act('dodaj', 'zadanie', { title, day: dzis() }, { ok: 'Dodane' })) setTitle(''); };
+  return (
+    <div className="card pad">
+      <div className="row between"><h3 className="mt0">Do zrobienia</h3><span className="meta">{new Date().toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+      <form className="row mt8" onSubmit={e => { e.preventDefault(); if (title.trim()) add(); }}>
+        <input className="in" style={{ flex: 1 }} value={title} onChange={e => setTitle(e.target.value)} placeholder="Nowe zadanie, np. zamówić prowadnice" />
+        <Btn k="dodaj" cls="pri" disabled={!title.trim()} onClick={add}>Dodaj</Btn>
+      </form>
+      {!data.tasks.length ? <div className="empty"><b>Na dziś nic</b>Zadania dodasz tutaj albo głosówką w Telegramie.</div> : <>
+        {[['', data.tasks.filter(t => t.day <= dzis())], ['Najbliższe dni', data.tasks.filter(t => t.day > dzis())]].map(([naglowek, lista]) => (lista as Task[]).length > 0 && <div key={naglowek as string}>
+        {naglowek && <h3 className="sec">{naglowek as string}</h3>}
+        <ul className="tl-list mt12">
+          {(lista as Task[]).map(t => (
+            <li key={t.id} className={'zrow' + (t.done_at ? ' done' : '') + (flash.has(t.id) ? ' flash' : '')}>
+              <input type="checkbox" checked={!!t.done_at} onChange={e => act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked })} aria-label="zrobione" />
+              <div className="grow">
+                <b>{t.day > dzis() && <span className="meta">{new Date(t.day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' })} · </span>}{t.starts_at && <span className="meta">{godz(t.starts_at)} · </span>}{t.title}</b>
+                {' '}
+                {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
+                {t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
+                {t.note && <small className="pre">{t.note}</small>}
+              </div>
+              <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>
+            </li>
+          ))}
+        </ul></div>)}
+      </>}
+    </div>
+  );
+}
+
+// ---------- Do zatwierdzenia: propozycje z Telegrama ----------
+const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka' };
+const ZRODLO: Record<string, string> = { glos: '🎙 głosówka', tekst: '💬 tekst', zdjecie: '📷 zdjęcie', panel: 'panel' };
+const STATUS: Record<string, [string, string]> = { czeka: ['czeka', 's-oczekuje'], zatwierdzona: ['zatwierdzona', 's-potwierdzona'], odrzucona: ['odrzucona', 's-odwolana'], blad: ['błąd', 's-brak_odpowiedzi'] };
+
+function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
+  const { act } = useP();
+  const [all, setAll] = useState(false);
+  const list = data.proposals.filter(p => all || p.status === 'czeka');
+  return <>
+    <div className="filters">
+      <button className="chip" aria-pressed={!all} onClick={() => setAll(false)}>Czekają</button>
+      <button className="chip" aria-pressed={all} onClick={() => setAll(true)}>Ostatnie 14 dni</button>
+    </div>
+    {!list.length ? <div className="card"><div className="empty"><b>Nic nie czeka</b>Propozycje pojawią się tu, gdy szef wyśle głosówkę, tekst albo zdjęcie do bota.</div></div> :
+      <div className="cards">
+        {list.map(p => {
+          const d = p.data ?? {};
+          const [st, sc] = STATUS[p.status];
+          return (
+            <article key={p.id} className={'card pad prop a-' + p.action + (flash.has(p.id) ? ' flash' : '')}>
+              <div className="row between">
+                <span><span className="pill s-oczekuje">{AKCJA[p.action] ?? p.action}</span> <span className={'pill ' + sc}>{st}</span></span>
+                <span className="meta">{[ZRODLO[p.input_kind], p.author, temu(p.created_at)].filter(Boolean).join(' · ')}</span>
+              </div>
+              <p className="big mt8">{d.tytul ?? p.summary}</p>
+              <div className="meta">
+                {d.termin_iso && <div>🕒 {kiedy(d.termin_iso)}{d.termin_dokladny ? '' : ' (orientacyjnie)'}</div>}
+                {(d.klient?.imie_nazwisko || d.klient?.adres || d.klient?.telefon) && <div>👤 {[d.klient.imie_nazwisko, d.klient.telefon, d.klient.adres].filter(Boolean).join(', ')}</div>}
+                {d.kwota_zl != null && <div>💰 {new Intl.NumberFormat('pl-PL').format(d.kwota_zl)} zł</div>}
+                {d.pozycje?.length > 0 && <ul className="mt6">{d.pozycje.map((x: any, i: number) => <li key={i}>{x.ilosc ? x.ilosc + '× ' : ''}{x.nazwa}{x.wymiary ? ` (${x.wymiary})` : ''}{x.uwagi ? ` – ${x.uwagi}` : ''}</li>)}</ul>}
+                {d.opis && <p className="pre mt6">{d.opis}</p>}
+              </div>
+              {p.photo_ids.length > 0 && <div className="thumbs mt8">{p.photo_ids.map(id => data.zdjecia[id]
+                ? <a key={id} href={data.zdjecia[id]} target="_blank" rel="noreferrer"><img src={data.zdjecia[id]} alt="zdjęcie z Telegrama" loading="lazy" /></a>
+                : <span key={id} className="sk thumb" />)}</div>}
+              {p.input_text && <details className="mt8"><summary className="meta">Oryginalna wiadomość</summary><p className="bubble pre">{p.input_text}</p></details>}
+              {p.status === 'czeka' ? <div className="row mt12">
+                <Btn k={'ok' + p.id} cls="pri" onClick={() => act('ok' + p.id, 'propozycja', { id: p.id, zatwierdz: true }, { ok: 'Zatwierdzone' })}>✓ Zatwierdź</Btn>
+                <Btn k={'no' + p.id} onClick={() => act('no' + p.id, 'propozycja', { id: p.id, zatwierdz: false }, { ok: 'Odrzucone' })}>Odrzuć</Btn>
+              </div> : <p className="meta mt8">{p.decided_by} · {p.decided_at && temu(p.decided_at)}{p.error && <span className="bad"> · {p.error}</span>}</p>}
+            </article>
+          );
+        })}
+      </div>}
+  </>;
+}
+
+// ---------- Zespół (tylko właściciel) ----------
+function Zespol({ data }: { data: Data }) {
+  const { act, ask } = useP();
+  const [f, setF] = useState({ name: '', email: '', role: 'pracownik' });
+  const [link, setLink] = useState<{ who: string; url: string } | null>(null);
+  const show = (who: string, token?: string) => token && setLink({ who, url: `${location.origin}/haslo?t=${token}` });
+  return <div className="card pad">
+    <h3 className="mt0">Zespół</h3>
+    {link && <div className="note info">Link do ustawienia hasła dla {link.who} (jednorazowy, 7 dni). Wyślij go tej osobie:<pre className="wrap">{link.url}</pre>
+      <button className="btn sm" onClick={() => navigator.clipboard.writeText(link.url)}>Kopiuj</button></div>}
+    <table className="mt8"><thead><tr><th>Osoba</th><th>Rola</th><th>Ostatnio</th><th /></tr></thead><tbody>
+      {data.team.map(m => <tr key={m.id}>
+        <td><b>{m.name || '—'}</b><small>{m.email}</small></td>
+        <td><select className="in" value={m.role} disabled={m.id === data.user.id} onChange={e => act('r' + m.id, 'zespol-rola', { id: m.id, role: e.target.value }, { ok: 'Zmienione' })}>
+          <option value="wlasciciel">właściciel</option><option value="pracownik">pracownik</option></select></td>
+        <td className="meta">{m.last_login ? temu(m.last_login) : m.link_valid_to ? 'czeka na hasło' : 'nigdy'}</td>
+        <td className="row">{m.id !== data.user.id && <>
+          <Btn k={'l' + m.id} cls="xs" onClick={async () => show(m.name || m.email, (await act('l' + m.id, 'zespol-link', { id: m.id }))?.token)}>Nowy link</Btn>
+          <button className="btn xs bad" onClick={() => ask({ title: `Odebrać dostęp: ${m.name || m.email}?`, yes: 'Usuń dostęp', bad: true, onYes: () => act('d' + m.id, 'zespol-usun', { id: m.id }, { ok: 'Usunięto' }) })}>Usuń</button>
+        </>}</td>
+      </tr>)}
+    </tbody></table>
+    <h3 className="sec">Dodaj osobę</h3>
+    <div className="row">
+      <input className="in" style={{ maxWidth: 180 }} placeholder="Imię" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} />
+      <input className="in" style={{ maxWidth: 240 }} placeholder="E-mail" type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} />
+      <select className="in" style={{ maxWidth: 150 }} value={f.role} onChange={e => setF({ ...f, role: e.target.value })}><option value="pracownik">pracownik</option><option value="wlasciciel">właściciel</option></select>
+      <Btn k="add" cls="pri" onClick={async () => { const r = await act('add', 'zespol-dodaj', f, { ok: 'Dodano' }); if (r) { show(f.name, r.token); setF({ name: '', email: '', role: 'pracownik' }); } }}>Dodaj</Btn>
+    </div>
+  </div>;
+}
+
+// ---------- Ustawienia: Telegram, tryb testowy, AI ----------
+function Ustawienia({ data }: { data: Data }) {
+  const { act, ask } = useP();
+  const [kod, setKod] = useState<{ code: string; wazny_do: string } | null>(null);
+  const s = data.settings;
+  return <div className="cards">
+    <div className="card pad">
+      <h3 className="mt0">Telegram</h3>
+      <p className="meta">Połącz swój Telegram z kontem: wtedy głosówki, tekst i zdjęcia wysłane do bota zamienią się w propozycje do zatwierdzenia.</p>
+      {kod ? <div className="note info">Wyślij botowi ten kod (ważny do {godz(kod.wazny_do)}): <b className="big">{kod.code}</b></div>
+        : <Btn k="kod" cls="pri" onClick={async () => setKod(await act('kod', 'telegram-kod', {}))}>Połącz Telegram</Btn>}
+      {data.chats.length > 0 && <ul className="mt12">{data.chats.map(c => <li key={c.chat_id} className="row between">
+        <span>{c.tg_name || '—'} → {c.name || c.email} <span className="meta">od {kiedy(c.created_at)}</span></span>
+        {data.owner && <button className="btn xs" onClick={() => ask({ title: 'Odłączyć ten Telegram?', yes: 'Odłącz', bad: true, onYes: () => act('x' + c.chat_id, 'telegram-odlacz', { chat_id: c.chat_id }, { ok: 'Odłączono' }) })}>Odłącz</button>}
+      </li>)}</ul>}
+    </div>
+    {data.owner && <FirmaOferta data={data} />}
+    {data.owner && <div className="card pad">
+      <h3 className="mt0">Firma</h3>
+      <label className="chk"><input type="checkbox" checked={s.test_mode} onChange={e => act('tm', 'ustawienia', { test_mode: e.target.checked }, { ok: 'Zapisane' })} /> Tryb testowy (nic nie wychodzi do klientów)</label>
+      <label className="chk mt8"><input type="checkbox" checked={s.ai_enabled} onChange={e => act('ai', 'ustawienia', { ai_enabled: e.target.checked }, { ok: 'Zapisane' })} /> AI włączone (bot i podpowiedzi)</label>
+    </div>}
+  </div>;
+}
+
+// ---------- dane firmy na ofercie ----------
+function FirmaOferta({ data }: { data: Data }) {
+  const { act } = useP();
+  const s = data.settings;
+  const [f, setF] = useState({ firm_name: s.firm_name, address: s.address, phone: s.phone, vat_pct: s.vat_pct, oferta_wazna_dni: s.oferta_wazna_dni, oferta_stopka: s.oferta_stopka });
+  const zm = JSON.stringify(f) !== JSON.stringify({ firm_name: s.firm_name, address: s.address, phone: s.phone, vat_pct: s.vat_pct, oferta_wazna_dni: s.oferta_wazna_dni, oferta_stopka: s.oferta_stopka });
+  return <div className="card pad">
+    <h3 className="mt0">Dane na ofercie</h3>
+    <p className="meta">To widzi klient w nagłówku PDF i w tekście oferty.</p>
+    <label className="f">Nazwa firmy</label><input className="in" value={f.firm_name} onChange={e => setF({ ...f, firm_name: e.target.value })} />
+    <div className="g2">
+      <div><label className="f">Adres</label><input className="in" value={f.address} onChange={e => setF({ ...f, address: e.target.value })} /></div>
+      <div><label className="f">Telefon</label><input className="in" value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} /></div>
+      <div><label className="f">Domyślny VAT</label><select className="in" value={f.vat_pct} onChange={e => setF({ ...f, vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option></select></div>
+      <div><label className="f">Oferta ważna (dni)</label><input className="in" inputMode="numeric" value={f.oferta_wazna_dni} onChange={e => setF({ ...f, oferta_wazna_dni: Number(e.target.value) || 0 })} /></div>
+    </div>
+    <label className="f">Stopka oferty (warunki, zaliczka, termin)</label>
+    <textarea className="in" style={{ minHeight: 70 }} value={f.oferta_stopka} onChange={e => setF({ ...f, oferta_stopka: e.target.value })} placeholder="np. Zaliczka 50% przy zamówieniu. Termin realizacji do 3 tygodni od pomiaru." />
+    <div className="row mt8"><Btn k="firma" cls="pri" disabled={!zm} onClick={() => act('firma', 'ustawienia', f, { ok: 'Zapisane' })}>Zapisz</Btn></div>
+  </div>;
+}

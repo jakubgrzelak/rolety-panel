@@ -1,0 +1,76 @@
+'use client';
+// Wspólne elementy panelu: typy danych z /api/panel, kontekst akcji, przyciski z loaderem, formaty dat i kwot.
+import { createContext, useContext } from 'react';
+
+// ---------- typy ----------
+export interface Task { id: string; title: string; note: string; day: string; starts_at: string | null; done_at: string | null; done_by: string | null; source: string; auto_key: string | null; assignee_name: string | null }
+export interface Proposal { id: string; input_kind: string; input_text: string; photo_ids: string[]; action: string; data: any; summary: string; status: 'czeka' | 'zatwierdzona' | 'odrzucona' | 'blad'; error: string | null; decided_by: string | null; decided_at: string | null; created_at: string; author: string | null }
+export interface Alert { id: string; kind: string; title: string; created_at: string; seen_at: string | null }
+export interface Member { id: string; email: string; name: string; role: string; last_login: string | null; link_valid_to: string | null }
+export interface Chat { chat_id: string; tg_name: string; name: string; email: string; created_at: string }
+export interface Pozycja { pomieszczenie: string | null; produkt: string | null; tkanina: string | null; szer_cm: number | null; wys_cm: number | null; ilosc: number | null; dodatki: string[]; uwagi: string | null; cena_reczna?: number | null }
+export interface WynikPoz { nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
+export interface Wyliczenie { pozycje: WynikPoz[]; montaz: { ilosc: number; cena: number | null; razem: number } | null; netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number; koszt: number | null; marza: number | null; do_uzupelnienia: number; braki: string[]; kompletna: boolean }
+export interface Klient { imie_nazwisko: string | null; telefon: string | null; adres: string | null }
+export interface Oferta {
+  id: string; nr: number | null; status: 'szkic' | 'gotowa' | 'wyslana' | 'przyjeta' | 'odrzucona' | 'anulowana'; order_id: string | null; client_id: string | null;
+  klient: Klient; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number; uwagi: string; wyliczenie: Wyliczenie;
+  pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string }[]; photo_ids: string[]; z_telegrama: boolean;
+  created_at: string; updated_at: string; approved_at: string | null; approved_by: string | null; status_at: string; autor: string | null; zlecenie_nr: number | null;
+}
+export interface Zlecenie { id: string; nr: number; title: string; address: string; stage: string; stage_changed_at: string; note: string; created_at: string; updated_at: string; client_id: string | null; client_name: string | null; client_phone: string | null; oferty: { id: string; nr: number | null; status: string; brutto: number | null }[] | null; zdjecia: number }
+export interface KlientRow { id: string; name: string; phone: string; email: string; address: string; note: string; created_at: string; zlecenia: number; ostatnie: string | null; obrot: number }
+export interface Cennik {
+  lists: { id: string; supplier: string; name: string; valid_from: string | null; narzut_pct: number; rabat_pct: number; active: boolean; source: string; produkty: number }[];
+  products: { id: string; price_list_id: string; code: string; name: string; category: string; tryb: 'siatka' | 'm2'; min_m2: number | null; min_w: number | null; max_w: number | null; min_h: number | null; max_h: number | null; reczne: number; niepewne: number }[];
+  fabrics: { price_list_id: string; code: string; name: string; grupa: string; products: string[] }[];
+  extras: { id: string; price_list_id: string | null; product_id: string | null; code: string; name: string; rodzaj: string; wartosc: number | null; wartosc_reczna: number | null; usluga: boolean }[];
+}
+export interface Data {
+  settings: { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string };
+  tasks: Task[]; proposals: Proposal[]; alerts: Alert[]; owner: boolean;
+  oferty: Oferta[]; zlecenia: Zlecenie[]; klienci: KlientRow[]; cennik: Cennik;
+  user: { id: string; email: string; name: string; role: string; org: string };
+  team: Member[]; chats: Chat[]; zdjecia: Record<string, string>;
+}
+export type Tab = 'dzis' | 'oferty' | 'zlecenia' | 'klienci' | 'cennik' | 'propozycje' | 'zespol' | 'ustawienia';
+export type Act = (key: string, action: string, payload: unknown, o?: { ok?: string; quiet?: boolean }) => Promise<any>;
+
+// ---------- czas i kwoty (Europe/Warsaw niezależnie od strefy przeglądarki) ----------
+export const TZ = 'Europe/Warsaw';
+export const dzis = () => new Date().toLocaleDateString('sv-SE', { timeZone: TZ });
+export const godz = (iso: string) => new Date(iso).toLocaleTimeString('pl-PL', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
+export const kiedy = (iso: string) => new Date(iso).toLocaleString('pl-PL', { timeZone: TZ, weekday: 'short', day: 'numeric', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+export const data = (iso: string) => new Date(iso).toLocaleDateString('pl-PL', { timeZone: TZ, day: 'numeric', month: '2-digit', year: 'numeric' });
+export function temu(iso: string) {
+  const m = Math.round((Date.now() - +new Date(iso)) / 60e3);
+  return m < 1 ? 'przed chwilą' : m < 60 ? `${m} min temu` : m < 1440 ? `${Math.round(m / 60)} godz. temu` : m < 2880 ? 'wczoraj' : m < 43200 ? `${Math.round(m / 1440)} dni temu` : data(iso);
+}
+export const zl = (n: number | null | undefined, frac = true) => n == null ? '—' : new Intl.NumberFormat('pl-PL', { minimumFractionDigits: frac ? 2 : 0, maximumFractionDigits: frac ? 2 : 0, useGrouping: 'always' } as Intl.NumberFormatOptions).format(n) + ' zł';
+export const nrOferty = (o: Pick<Oferta, 'nr' | 'approved_at'>) => o.nr ? `${o.nr}/${(o.approved_at ?? '').slice(0, 4)}` : 'szkic';
+
+export async function api(action: string, payload: unknown) {
+  const r = await fetch('/api/panel/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload ?? {}) });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401) { location.href = '/login'; throw new Error('Zaloguj się.'); }
+  if (!r.ok) throw new Error(d.blad ?? 'Nie udało się.');
+  return d;
+}
+
+// ---------- kontekst i drobne komponenty ----------
+export interface Ask { title: string; text?: string; yes: string; bad?: boolean; word?: string; onYes: () => void }
+export const P = createContext<{ busy: Set<string>; act: Act; ask: (a: Ask) => void; toast: (t: string, bad?: boolean) => void; go: (t: Tab, id?: string) => void; sel: string | null }>(null!);
+export const useP = () => useContext(P);
+export const Spin = () => <span className="spin" aria-hidden />;
+export function Btn({ k, cls = '', children, disabled, onClick, title }: { k?: string; cls?: string; children: React.ReactNode; disabled?: boolean; onClick: () => void; title?: string }) {
+  const { busy } = useP();
+  const b = !!k && busy.has(k);
+  return <button type="button" className={'btn ' + cls + (b ? ' busy' : '')} disabled={disabled || b} aria-busy={b} onClick={onClick} title={title}>{b && <Spin />}{children}</button>;
+}
+
+export const ETAPY: [string, string][] = [
+  ['zapytanie', 'zapytanie'], ['pomiar', 'pomiar'], ['wycena', 'wycena'], ['zaakceptowana', 'zaakceptowana'], ['material_zamowiony', 'materiał zamówiony'],
+  ['produkcja', 'produkcja'], ['gotowe_do_montazu', 'gotowe do montażu'], ['zamontowane', 'zamontowane'], ['anulowane', 'anulowane'],
+];
+export const ETAP_PL = Object.fromEntries(ETAPY);
+export const STATUS_OFERTY: Record<string, string> = { szkic: 'szkic', gotowa: 'gotowa', wyslana: 'wysłana', przyjeta: 'przyjęta', odrzucona: 'odrzucona', anulowana: 'anulowana' };

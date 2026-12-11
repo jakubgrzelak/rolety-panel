@@ -1,0 +1,260 @@
+// Dziedzina firmy roletowej: klienci, zlecenia, oferty. Wzorzec jak w service.ts: orgId zawsze, transakcja, audit(), UserError.
+import { pool, q, tx, type Tx } from './db.ts';
+import { audit, UserError } from './service.ts';
+import { wczytajKatalog } from './cennik.ts';
+import { policzOferte, telNorm, type Pozycja, type Wyliczenie } from './wycena.ts';
+
+type Db = Tx | typeof pool;
+
+export const ETAPY = ['zapytanie', 'pomiar', 'wycena', 'zaakceptowana', 'material_zamowiony', 'produkcja', 'gotowe_do_montazu', 'zamontowane', 'anulowane'] as const;
+export type Etap = typeof ETAPY[number];
+export const ETAP_PL: Record<Etap, string> = {
+  zapytanie: 'zapytanie', pomiar: 'pomiar', wycena: 'wycena', zaakceptowana: 'zaakceptowana', material_zamowiony: 'materiał zamówiony',
+  produkcja: 'produkcja', gotowe_do_montazu: 'gotowe do montażu', zamontowane: 'zamontowane', anulowane: 'anulowane',
+};
+const STATUSY_OFERTY = ['szkic', 'gotowa', 'wyslana', 'przyjeta', 'odrzucona', 'anulowana'] as const;
+
+// ---------- klienci ----------
+export interface KlientDane { imie_nazwisko?: string | null; telefon?: string | null; adres?: string | null }
+
+export async function listKlienci(orgId: string) {
+  return q(`select c.id, c.name, c.phone, c.email, c.address, c.note, c.created_at,
+                   (select count(*)::int from orders o where o.client_id = c.id) as zlecenia,
+                   (select max(o.created_at) from orders o where o.client_id = c.id) as ostatnie,
+                   (select coalesce(sum((f.wyliczenie->>'brutto')::numeric), 0)::float from offers f where f.client_id = c.id and f.status = 'przyjeta') as obrot
+            from clients c where c.org_id = $1 order by c.updated_at desc limit 500`, [orgId]);
+}
+
+/** Szukanie po telefonie (same cyfry) albo po imieniu i nazwisku / adresie. */
+export async function szukajKlientow(orgId: string, fraza: string, db: Db = pool) {
+  const f = fraza.trim();
+  if (f.length < 2) return [];
+  const tel = telNorm(f);
+  const { rows } = await db.query(`select id, name, phone, address from clients where org_id = $1
+                                   and ((length($2) >= 5 and phone_norm like '%' || $2 || '%') or name ilike '%' || $3 || '%' or address ilike '%' || $3 || '%')
+                                   order by updated_at desc limit 10`, [orgId, tel, f.replace(/[%_]/g, '')]);
+  return rows as { id: string; name: string; phone: string; address: string }[];
+}
+
+/** Klient do oferty: najpierw ten sam telefon, potem dokładnie to samo imię i nazwisko; inaczej nowy. */
+export async function znajdzLubDodajKlienta(c: Tx, orgId: string, actor: string, k: KlientDane) {
+  const name = String(k.imie_nazwisko ?? '').trim(), phone = String(k.telefon ?? '').trim(), address = String(k.adres ?? '').trim();
+  const tel = telNorm(phone);
+  let { rows: [ist] } = tel ? await c.query('select id from clients where org_id = $1 and phone_norm = $2 order by created_at limit 1', [orgId, tel]) : { rows: [] as any[] };
+  if (!ist && name) ({ rows: [ist] } = await c.query('select id from clients where org_id = $1 and lower(name) = lower($2) order by created_at limit 1', [orgId, name]));
+  if (ist) {
+    await c.query(`update clients set phone = case when phone = '' then $3 else phone end, phone_norm = case when phone_norm = '' then $4 else phone_norm end,
+                   address = case when address = '' then $5 else address end, updated_at = now() where id = $1 and org_id = $2`, [ist.id, orgId, phone, tel, address]);
+    return { id: ist.id as string, nowy: false };
+  }
+  const { rows: [n] } = await c.query(`insert into clients (org_id, name, phone, phone_norm, address, created_by) values ($1,$2,$3,$4,$5,$6) returning id`,
+    [orgId, name || phone, phone, tel, address, actor]);
+  await audit(c, orgId, actor, 'Dodano klienta', { id: n.id, name: name || phone });
+  return { id: n.id as string, nowy: true };
+}
+
+export async function zapiszKlienta(orgId: string, actor: string, d: { id?: string; name?: string; phone?: string; email?: string; address?: string; note?: string }) {
+  const name = String(d.name ?? '').trim().slice(0, 120);
+  if (!name) throw new UserError('Wpisz imię i nazwisko albo nazwę klienta.');
+  const v = [name, String(d.phone ?? '').trim(), telNorm(d.phone), String(d.email ?? '').trim(), String(d.address ?? '').trim(), String(d.note ?? '')];
+  if (d.id) {
+    const { rowCount } = await pool.query(`update clients set name=$3, phone=$4, phone_norm=$5, email=$6, address=$7, note=$8, updated_at=now() where id=$1 and org_id=$2`, [d.id, orgId, ...v]);
+    if (!rowCount) throw new UserError('Nie ma takiego klienta.');
+    await audit(pool, orgId, actor, 'Zmieniono klienta', { id: d.id, name });
+    return d.id;
+  }
+  const [n] = await q(`insert into clients (org_id, name, phone, phone_norm, email, address, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`, [orgId, ...v, actor]);
+  await audit(pool, orgId, actor, 'Dodano klienta', { id: n.id, name });
+  return n.id as string;
+}
+
+export async function kartaKlienta(orgId: string, id: string) {
+  const [k] = await q(`select id, name, phone, email, address, note, created_at, created_by from clients where id = $1 and org_id = $2`, [id, orgId]);
+  if (!k) throw new UserError('Nie ma takiego klienta.');
+  const [zlecenia, oferty] = await Promise.all([
+    q(`select id, nr, title, stage, stage_changed_at, created_at from orders where org_id = $1 and client_id = $2 order by created_at desc`, [orgId, id]),
+    q(`select id, nr, status, created_at, (wyliczenie->>'brutto')::float as brutto from offers where org_id = $1 and client_id = $2 order by created_at desc`, [orgId, id]),
+  ]);
+  return { ...k, zlecenia, oferty };
+}
+
+// ---------- zlecenia ----------
+async function nowyNumer(c: Tx, orgId: string, table: 'orders' | 'offers') {
+  await c.query('select pg_advisory_xact_lock(hashtext($1))', [`${table}:${orgId}`]);
+  const { rows: [r] } = await c.query(`select coalesce(max(nr), 0) + 1 as nr from ${table} where org_id = $1`, [orgId]);
+  return r.nr as number;
+}
+
+export async function noweZlecenie(c: Tx, orgId: string, actor: string, d: { client_id: string | null; title: string; address: string; stage?: Etap; note?: string }) {
+  const nr = await nowyNumer(c, orgId, 'orders');
+  const { rows: [o] } = await c.query(`insert into orders (org_id, nr, client_id, title, address, stage, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
+    [orgId, nr, d.client_id, d.title.slice(0, 200), d.address, d.stage ?? 'zapytanie', d.note ?? '', actor]);
+  await audit(c, orgId, actor, 'Nowe zlecenie', { id: o.id, nr, title: d.title });
+  return { id: o.id as string, nr };
+}
+
+export async function dodajZlecenie(orgId: string, actor: string, d: { client_id?: string; klient?: KlientDane; title?: string; address?: string; stage?: string; note?: string }) {
+  const title = String(d.title ?? '').trim();
+  if (!title) throw new UserError('Wpisz, czego dotyczy zlecenie.');
+  return tx(async c => {
+    const clientId = d.client_id || (d.klient?.imie_nazwisko || d.klient?.telefon ? (await znajdzLubDodajKlienta(c, orgId, actor, d.klient!)).id : null);
+    return noweZlecenie(c, orgId, actor, { client_id: clientId, title, address: String(d.address ?? d.klient?.adres ?? ''), stage: ETAPY.includes(d.stage as Etap) ? d.stage as Etap : 'zapytanie', note: d.note });
+  });
+}
+
+export async function listZlecenia(orgId: string) {
+  return q(`select o.id, o.nr, o.title, o.address, o.stage, o.stage_changed_at, o.note, o.created_at, o.updated_at,
+                   c.id as client_id, c.name as client_name, c.phone as client_phone,
+                   (select json_agg(json_build_object('id', f.id, 'nr', f.nr, 'status', f.status, 'brutto', (f.wyliczenie->>'brutto')::float) order by f.created_at)
+                    from offers f where f.order_id = o.id and f.status <> 'anulowana') as oferty,
+                   (select count(*)::int from files fl where fl.org_id = o.org_id and fl.linked_type = 'zlecenie' and fl.linked_id = o.id) as zdjecia
+            from orders o left join clients c on c.id = o.client_id
+            where o.org_id = $1 and (o.stage not in ('zamontowane', 'anulowane') or o.stage_changed_at > now() - interval '60 days')
+            order by o.updated_at desc limit 300`, [orgId]);
+}
+
+export async function ustawEtap(orgId: string, actor: string, id: string, stage: string, db: Db = pool) {
+  if (!ETAPY.includes(stage as Etap)) throw new UserError('Zły etap.');
+  const { rows: [o] } = await db.query(`update orders set stage = $3, stage_changed_at = now(), updated_at = now() where id = $1 and org_id = $2 and stage <> $3 returning nr`, [id, orgId, stage]);
+  if (o) await audit(db, orgId, actor, 'Zmieniono etap zlecenia', { id, nr: o.nr, stage });
+}
+
+export async function zapiszZlecenie(orgId: string, actor: string, d: { id: string; title?: string; address?: string; note?: string }) {
+  const { rowCount } = await pool.query(`update orders set title = coalesce($3, title), address = coalesce($4, address), note = coalesce($5, note), updated_at = now()
+                                         where id = $1 and org_id = $2`, [d.id, orgId, d.title ?? null, d.address ?? null, d.note ?? null]);
+  if (!rowCount) throw new UserError('Nie ma takiego zlecenia.');
+  await audit(pool, orgId, actor, 'Zmieniono zlecenie', d);
+}
+
+// ---------- oferty ----------
+export interface Oferta {
+  id: string; org_id: string; nr: number | null; status: typeof STATUSY_OFERTY[number]; order_id: string | null; client_id: string | null;
+  klient: KlientDane; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number; uwagi: string;
+  wyliczenie: Wyliczenie; pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string }[];
+  photo_ids: string[]; chat_id: string | null; tg_message_id: string | null; created_at: string; updated_at: string; approved_at: string | null; status_at: string;
+}
+const OF = (o: any): Oferta => ({ ...o, rabat_pct: Number(o.rabat_pct), vat_pct: Number(o.vat_pct) });
+
+export async function pobierzOferte(orgId: string, id: string, db: Db = pool, lock = false) {
+  const { rows: [o] } = await db.query(`select * from offers where id = $1 and org_id = $2${lock ? ' for update' : ''}`, [id, orgId]);
+  return o ? OF(o) : null;
+}
+
+/** Przeliczenie z aktualnym cennikiem i zapis wyniku. */
+export async function przelicz(db: Db, orgId: string, o: Pick<Oferta, 'id' | 'pozycje' | 'montaz' | 'rabat_pct' | 'vat_pct' | 'klient'>) {
+  const w = policzOferte(await wczytajKatalog(orgId, db), o);
+  await db.query('update offers set wyliczenie = $3, updated_at = now() where id = $1 and org_id = $2', [o.id, orgId, JSON.stringify(w)]);
+  return w;
+}
+
+const czyscPozycje = (p: any[]): Pozycja[] => (Array.isArray(p) ? p : []).slice(0, 60).map(x => {
+  const n = (v: unknown) => (v === '' || v == null || !isFinite(Number(v)) ? null : Number(v));
+  return {
+    pomieszczenie: x?.pomieszczenie ? String(x.pomieszczenie).slice(0, 60) : null, produkt: x?.produkt ? String(x.produkt).slice(0, 40) : null,
+    tkanina: x?.tkanina ? String(x.tkanina).slice(0, 60) : null, szer_cm: n(x?.szer_cm), wys_cm: n(x?.wys_cm), ilosc: n(x?.ilosc),
+    dodatki: Array.isArray(x?.dodatki) ? x.dodatki.map(String).slice(0, 10) : [], uwagi: x?.uwagi ? String(x.uwagi).slice(0, 300) : null, cena_reczna: n(x?.cena_reczna),
+  };
+});
+
+/** Nowa oferta z panelu (szkic). */
+export async function nowaOferta(orgId: string, actor: string, userId: string | null, d: { client_id?: string; order_id?: string } = {}) {
+  const [s] = await q(`select vat_pct from settings where org_id = $1`, [orgId]);
+  let klient: KlientDane = {};
+  if (d.client_id) {
+    const [c] = await q(`select name, phone, address from clients where id = $1 and org_id = $2`, [d.client_id, orgId]);
+    if (c) klient = { imie_nazwisko: c.name, telefon: c.phone, adres: c.address };
+  }
+  const [o] = await q(`insert into offers (org_id, client_id, order_id, klient, vat_pct, user_id, created_by) values ($1,$2,$3,$4,$5,$6,$7) returning *`,
+    [orgId, d.client_id || null, d.order_id || null, JSON.stringify(klient), s?.vat_pct ?? 8, userId, actor]);
+  await przelicz(pool, orgId, OF(o));
+  await audit(pool, orgId, actor, 'Nowa oferta (szkic)', { id: o.id });
+  return o.id as string;
+}
+
+/** Zmiany w ofercie z panelu: klient, pozycje, montaż, rabat, VAT, uwagi. Tylko szkic i gotowa (przed wysłaniem). */
+export async function zapiszOferte(orgId: string, actor: string, d: { id: string; klient?: KlientDane; pozycje?: unknown[]; montaz?: boolean | null; rabat_pct?: unknown; vat_pct?: unknown; uwagi?: string }) {
+  return tx(async c => {
+    const o = await pobierzOferte(orgId, d.id, c, true);
+    if (!o) throw new UserError('Nie ma takiej oferty.');
+    if (!['szkic', 'gotowa'].includes(o.status)) throw new UserError('Tej oferty nie można już zmieniać (jest wysłana albo zamknięta).');
+    const pct = (v: unknown, def: number, max: number) => { if (v === undefined) return def; const n = Number(String(v).replace(',', '.')); if (!isFinite(n) || n < 0 || n > max) throw new UserError('Zły procent.'); return n; };
+    const n: Oferta = {
+      ...o,
+      klient: d.klient ? { imie_nazwisko: d.klient.imie_nazwisko?.trim() || null, telefon: d.klient.telefon?.trim() || null, adres: d.klient.adres?.trim() || null } : o.klient,
+      pozycje: d.pozycje ? czyscPozycje(d.pozycje) : o.pozycje,
+      montaz: d.montaz === undefined ? o.montaz : d.montaz,
+      rabat_pct: pct(d.rabat_pct, o.rabat_pct, 50), vat_pct: pct(d.vat_pct, o.vat_pct, 23),
+      uwagi: d.uwagi === undefined ? o.uwagi : String(d.uwagi).slice(0, 2000),
+    };
+    await c.query(`update offers set klient = $3, pozycje = $4, montaz = $5, rabat_pct = $6, vat_pct = $7, uwagi = $8 where id = $1 and org_id = $2`,
+      [o.id, orgId, JSON.stringify(n.klient), JSON.stringify(n.pozycje), n.montaz, n.rabat_pct, n.vat_pct, n.uwagi]);
+    const w = await przelicz(c, orgId, n);
+    await audit(c, orgId, actor, 'Zmieniono ofertę', { id: o.id });
+    return w;
+  });
+}
+
+/** Zatwierdzenie szkicu: klient (istniejący albo nowy) + zlecenie na etapie „wycena” + numer oferty. Zdjęcia trafiają do zlecenia. */
+export async function zatwierdzOferte(orgId: string, actor: string, id: string) {
+  return tx(async c => {
+    const o = await pobierzOferte(orgId, id, c, true);
+    if (!o) throw new UserError('Nie ma takiej oferty.');
+    if (o.status !== 'szkic') throw new UserError(o.status === 'anulowana' ? 'Ta oferta została anulowana.' : 'Oferta jest już zatwierdzona.');
+    const w = await przelicz(c, orgId, o);
+    const blokuje = w.braki.filter(b => !/montażem/.test(b));
+    if (blokuje.length) throw new UserError(`Brakuje: ${blokuje[0]}`);
+    const klient = o.client_id ? { id: o.client_id } : await znajdzLubDodajKlienta(c, orgId, actor, o.klient);
+    let orderId = o.order_id;
+    if (!orderId) {
+      const title = [...new Set(w.pozycje.map(p => p.nazwa.replace(/ \(.*\)$/, '')))].slice(0, 3).join(', ') || 'Oferta';
+      orderId = (await noweZlecenie(c, orgId, actor, { client_id: klient.id, title, address: o.klient.adres ?? '', stage: 'wycena' })).id;
+    } else await ustawEtap(orgId, actor, orderId, 'wycena', c);
+    const nr = await nowyNumer(c, orgId, 'offers');
+    await c.query(`update offers set status = 'gotowa', nr = $3, client_id = $4, order_id = $5, approved_by = $6, approved_at = now(), status_at = now(), pytanie = null
+                   where id = $1 and org_id = $2`, [id, orgId, nr, klient.id, orderId, actor]);
+    if (o.photo_ids.length) await c.query(`update files set linked_type = 'zlecenie', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [orgId, o.photo_ids, orderId]);
+    await audit(c, orgId, actor, 'Zatwierdzono ofertę', { id, nr, brutto: w.brutto });
+    return { nr, order_id: orderId, client_id: klient.id, wyliczenie: w };
+  });
+}
+
+/** gotowa → wyslana → przyjeta / odrzucona; anulowana dla szkicu. Przyjęta przesuwa zlecenie na „zaakceptowana”. */
+export async function ustawStatusOferty(orgId: string, actor: string, id: string, status: string) {
+  const dozwolone: Record<string, string[]> = { szkic: ['anulowana'], gotowa: ['wyslana', 'przyjeta', 'odrzucona', 'anulowana'], wyslana: ['przyjeta', 'odrzucona', 'gotowa'], przyjeta: ['wyslana'], odrzucona: ['wyslana'] };
+  return tx(async c => {
+    const o = await pobierzOferte(orgId, id, c, true);
+    if (!o) throw new UserError('Nie ma takiej oferty.');
+    if (!dozwolone[o.status]?.includes(status)) throw new UserError('Nie można zmienić statusu tej oferty w ten sposób.');
+    await c.query(`update offers set status = $3, status_at = now(), chat_id = case when $3 = 'anulowana' then null else chat_id end where id = $1 and org_id = $2`, [id, orgId, status]);
+    if (o.order_id && status === 'przyjeta') await ustawEtap(orgId, actor, o.order_id, 'zaakceptowana', c);
+    if (o.order_id && o.status === 'przyjeta') await ustawEtap(orgId, actor, o.order_id, 'wycena', c);
+    await audit(c, orgId, actor, 'Status oferty', { id, nr: o.nr, status });
+    return o;
+  });
+}
+
+export async function listOferty(orgId: string) {
+  return q(`select f.id, f.nr, f.status, f.order_id, f.client_id, f.klient, f.pozycje, f.montaz, f.rabat_pct::float, f.vat_pct::float, f.uwagi, f.wyliczenie,
+                   f.pytanie, f.rozmowa, f.photo_ids, f.chat_id is not null as z_telegrama, f.created_at, f.updated_at, f.approved_at, f.approved_by, f.status_at,
+                   u.name as autor, o.nr as zlecenie_nr
+            from offers f left join users u on u.id = f.user_id left join orders o on o.id = f.order_id
+            where f.org_id = $1 and (f.status in ('szkic','gotowa','wyslana') or f.status_at > now() - interval '30 days')
+            order by f.status = 'szkic' desc, f.updated_at desc limit 200`, [orgId]);
+}
+
+// ---------- zadania automatyczne (reguły: tanie i pewne) ----------
+export async function regulyRolety(orgId: string) {
+  const out: { key: string; title: string; note: string }[] = [];
+  const bezOdp = await q(`select f.id, f.nr, coalesce(c.name, f.klient->>'imie_nazwisko') as kto, coalesce(c.phone, f.klient->>'telefon') as tel
+                          from offers f left join clients c on c.id = f.client_id
+                          where f.org_id = $1 and f.status in ('gotowa','wyslana') and f.status_at < now() - interval '3 days'`, [orgId]);
+  for (const o of bezOdp) out.push({ key: `oferta-bez-odp:${o.id}`, title: `Zadzwoń: ${o.kto ?? 'klient'} – oferta nr ${o.nr} bez odpowiedzi`, note: o.tel ? `Tel. ${o.tel}` : '' });
+  const szkice = await q(`select id, coalesce(klient->>'imie_nazwisko', klient->>'telefon') as kto from offers
+                          where org_id = $1 and status = 'szkic' and updated_at < now() - interval '1 day' and pozycje <> '[]'::jsonb`, [orgId]);
+  for (const s of szkice) out.push({ key: `szkic:${s.id}`, title: `Dokończ wycenę${s.kto ? ': ' + s.kto : ''} (szkic oferty)`, note: 'Szkic czeka dłużej niż dobę.' });
+  const pomiar = await q(`select o.id, o.nr, c.name from orders o left join clients c on c.id = o.client_id
+                          where o.org_id = $1 and o.stage = 'pomiar' and o.stage_changed_at < now() - interval '2 days'
+                          and not exists (select 1 from offers f where f.order_id = o.id and f.status <> 'anulowana')`, [orgId]);
+  for (const o of pomiar) out.push({ key: `pomiar-bez-wyceny:${o.id}`, title: `Wycena po pomiarze: ${o.name ?? 'zlecenie nr ' + o.nr}`, note: 'Pomiar zrobiony ponad 2 dni temu, brak oferty.' });
+  return out;
+}
