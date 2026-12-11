@@ -51,6 +51,17 @@ export default function Panel() {
     read(); addEventListener('hashchange', read);
     return () => removeEventListener('hashchange', read);
   }, []);
+  // panel boczny (szczegóły) kończy się zawsze na dole ekranu: jego wysokość liczona od miejsca, gdzie się zaczyna
+  useEffect(() => {
+    let raf = 0;
+    const fit = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => {
+      const s = document.querySelector<HTMLElement>('.side');
+      if (s && getComputedStyle(s).position === 'sticky') document.documentElement.style.setProperty('--sidetop', Math.max(0, Math.round(s.getBoundingClientRect().top)) + 'px');
+    }); };
+    fit(); addEventListener('scroll', fit, { passive: true }); addEventListener('resize', fit);
+    const mo = new MutationObserver(fit); mo.observe(document.body, { childList: true, subtree: true });
+    return () => { removeEventListener('scroll', fit); removeEventListener('resize', fit); mo.disconnect(); cancelAnimationFrame(raf); };
+  }, []);
   const go = useCallback((t: Tab, id?: string) => { setTab(t); setSel(id ?? null); history.replaceState(null, '', `#${t}${id ? '/' + id : ''}`); }, []);
 
   // podświetlenie tego, co zmieniło się od ostatniego odświeżenia (np. nowa wiadomość z Telegrama w szkicu oferty)
