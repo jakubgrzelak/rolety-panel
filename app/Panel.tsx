@@ -203,7 +203,7 @@ function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
     : kto.startsWith('rola:') ? t.assignee_role === kto.slice(5) : t.assignee_id === kto));
   return (
     <div className="card pad dz-sec">
-      <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania i przypomnienia'}</h3>
+      <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania i przypomnienia'}{(() => { const n = widoczne.filter(t => t.pilne && !t.done_at && t.day <= dzis()).length; return n > 0 && <span className="pilne-licz">{n} {n < 5 ? "pilne" : "pilnych"}</span>; })()}</h3>
       {!ogr && <form className="zad-add mt8" onSubmit={e => { e.preventDefault(); if (f.title.trim()) add(); }}>
         <input className="in grow" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" />
         <select className="in sm auto" value={f.assignee_id} onChange={e => setF({ ...f, assignee_id: e.target.value })} aria-label="dla kogo">
@@ -230,7 +230,7 @@ function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
               <div className="grow">
                 <b>{t.day > dzis() && <span className="meta">{new Date(t.day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' })} · </span>}{t.starts_at && <span className="meta">{godz(t.starts_at)} · </span>}{t.title}</b>
                 {' '}
-                {t.pilne && !t.done_at && <span className="pill s-pilne">pilne</span>}{' '}
+                {t.pilne && !t.done_at && <span className="pill s-pilne">PILNE</span>}{' '}
                 {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
                 {!ogr && (t.assignee_id || t.assignee_role) && <span className="dla">dla: {dlaKogo(t)}</span>}
                 {ogr && t.assignee_role && <span className="dla">{DZIAL[t.assignee_role]}</span>}

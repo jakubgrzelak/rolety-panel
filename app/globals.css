@@ -760,3 +760,8 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
 .zad-add .grow{flex:1 1 220px;min-width:0}
 @media (max-width:640px){.zad-add .grow{flex-basis:100%}}
 .zad-add>select,.zad-add>input[type=date]{flex:0 0 auto;width:auto}
+/* pilne mocniej: czerwone tło wiersza, pełna czerwona etykieta, licznik w nagłówku */
+.s-pilne{background:var(--bad);color:#fff;font-weight:800;letter-spacing:.04em}
+.zrow.pilne{background:var(--badbg);box-shadow:inset 4px 0 0 var(--bad);border-radius:8px;padding-left:12px}
+.zrow.pilne>.grow>b{color:var(--bad)}
+.pilne-licz{margin-left:10px;background:var(--bad);color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;letter-spacing:.04em;vertical-align:middle}
