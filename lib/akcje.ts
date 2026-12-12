@@ -20,7 +20,14 @@ export interface Dane {
   nr_zlecenia: number | null;
   nowy_status: string | null;
   rodzaj_terminu: string | null;  // dla akcji termin: pomiar / montaz
+  zadania?: { tytul: string | null; opis: string | null; termin_iso: string | null; termin_dokladny: boolean }[] | null;   // kilka niezależnych zadań z jednej wiadomości
 }
+
+/** Zadania z wiadomości: lista (gdy kilka niezależnych) albo jedno z pól tytul/opis/termin. */
+export const listaZadan = (d: Dane) => (d.zadania ?? []).filter(z => z?.tytul).length > 1
+  ? d.zadania!.filter(z => z?.tytul)
+  : [{ tytul: d.tytul ?? d.zadania?.[0]?.tytul ?? null, opis: d.opis, termin_iso: d.termin_iso ?? d.zadania?.[0]?.termin_iso ?? null, termin_dokladny: d.termin_dokladny }];
+const kiedyZad = (z: { termin_iso: string | null; termin_dokladny: boolean }) => z.termin_iso ? `🕒 ${esc(kiedyPl(z.termin_iso))}${z.termin_dokladny ? '' : ' (godzina orientacyjna)'}` : null;
 
 const STATUS_OFERTY_PL: Record<string, string> = { wyslana: 'wysłana do klienta', przyjeta: 'przyjęta przez klienta ✅', odrzucona: 'odrzucona przez klienta' };
 const ETAP_PL: Record<string, string> = {
@@ -47,22 +54,26 @@ const klientTxt = (d: Dane) => [d.klient.imie_nazwisko, d.klient.telefon, d.klie
 
 export const AKCJE: Record<string, Akcja> = {
   zadanie: {
-    opis: 'Coś do zrobienia przez firmę (zadzwonić, zamówić, sprawdzić), z terminem albo bez.',
-    brakuje: d => (d.tytul ? null : 'Co dokładnie trzeba zrobić?'),
-    podglad: d => [
-      `📝 <b>Zadanie:</b> ${esc(d.tytul)}`,
-      d.termin_iso && `🕒 ${esc(kiedyPl(d.termin_iso))}${d.termin_dokladny ? '' : ' (godzina orientacyjna)'}`,
-      linia('Klient', klientTxt(d)),
-      linia('Szczegóły', d.opis),
-    ].filter(Boolean).join('\n'),
+    opis: 'Coś do zrobienia przez firmę (zadzwonić, zamówić, sprawdzić), z terminem albo bez. Kilka NIEZALEŻNYCH rzeczy w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”) = każda osobno w dane.zadania.',
+    brakuje: d => (listaZadan(d)[0]?.tytul ? null : 'Co dokładnie trzeba zrobić?'),
+    podglad: d => {
+      const lz = listaZadan(d);
+      if (lz.length > 1) return [`📝 <b>${lz.length} ${lz.length < 5 ? 'zadania' : 'zadań'}:</b>`, ...lz.map((z, i) => `${i + 1}. ${esc(z.tytul)}${z.termin_iso ? `\n    ${kiedyZad(z)}` : ''}${z.opis ? `\n    <i>${esc(z.opis)}</i>` : ''}`), linia('Klient', klientTxt(d))].filter(Boolean).join('\n');
+      return [`📝 <b>Zadanie:</b> ${esc(lz[0].tytul)}`, kiedyZad(lz[0]), linia('Klient', klientTxt(d)), linia('Szczegóły', lz[0].opis)].filter(Boolean).join('\n');
+    },
     async wykonaj(c, k, d) {
-      const day = d.termin_iso ? new Date(d.termin_iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' }) : dzis();
-      const note = [klientTxt(d) && `Klient: ${klientTxt(d)}`, d.opis].filter(Boolean).join('\n');
-      const id = await saveTask(k.orgId, k.actor, {
-        title: d.tytul!, note, day, starts_at: d.termin_dokladny ? d.termin_iso : null, duration_min: d.czas_min,
-      }, 'telegram', c);
-      if (k.photoIds.length) await c.query(`update files set linked_type = 'task', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [k.orgId, k.photoIds, id]);
-      return { id, tekst: 'Dodane do zadań.' };
+      const lz = listaZadan(d);
+      let pierwsze = '';
+      for (const z of lz) {
+        const day = z.termin_iso ? new Date(z.termin_iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' }) : dzis();
+        const note = [klientTxt(d) && `Klient: ${klientTxt(d)}`, z.opis].filter(Boolean).join('\n');
+        const id = await saveTask(k.orgId, k.actor, {
+          title: z.tytul!, note, day, starts_at: z.termin_dokladny ? z.termin_iso : null, duration_min: lz.length > 1 ? null : d.czas_min,
+        }, 'telegram', c);
+        pierwsze ||= id;
+      }
+      if (k.photoIds.length) await c.query(`update files set linked_type = 'task', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [k.orgId, k.photoIds, pierwsze]);
+      return { id: pierwsze, tekst: lz.length > 1 ? `Dodane do zadań (${lz.length}).` : 'Dodane do zadań.' };
     },
   },
 

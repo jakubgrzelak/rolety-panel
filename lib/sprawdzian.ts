@@ -181,10 +181,16 @@ export const PRZYPADKI: Przypadek[] = [
     sprawdz: (d) => { const o: string[] = []; akcja(d, 'termin', o); jest(d.dane.rodzaj_terminu === 'montaz', 'nie montaż', o); jest(d.dane.nr_zlecenia === 11, 'złe zlecenie', o); jest(dzienGodz(d.dane.termin_iso) === '18.12 08:00', `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 18.12 08:00`, o); return o; },
   },
   {
+    id: 'kilka-zadan', tytul: 'Kilka zadań w jednej głosówce', rodzaj: 'glos',
+    opis: 'Cztery niezależne sprawy – mają powstać cztery osobne zadania, nie jedno.',
+    tekst: 'Jutro rano zamówić materiał, potem pojechać na firmę i zobaczyć, co się dzieje, odwiedzić biuro i zlecić wypłatę.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); const n = (d.dane.zadania ?? []).filter(z => z?.tytul).length; jest(n >= 4, `zadań ${n} zamiast 4`, o); return o; },
+  },
+  {
     id: 'zadanie', tytul: 'Zwykłe zadanie', rodzaj: 'glos',
     opis: '„Jutro rano zadzwonić do hurtowni” – to nie oferta.',
     tekst: 'Jutro rano muszę zadzwonić do hurtowni w sprawie prowadnic.',
-    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); jest(dzienGodz(d.dane.termin_iso).startsWith('15.12'), `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 15.12`, o); return o; },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); jest((d.dane.zadania ?? []).filter(z => z?.tytul).length <= 1, 'rozbił jedną sprawę na kilka zadań', o); jest(dzienGodz(d.dane.termin_iso ?? d.dane.zadania?.[0]?.termin_iso ?? null).startsWith('15.12'), `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 15.12`, o); return o; },
   },
 ];
 

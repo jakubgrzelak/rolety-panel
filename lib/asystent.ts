@@ -27,6 +27,7 @@ Wybierz JEDNĄ akcję:
 ${KLUCZE_AKCJI.map(k => `- ${k}: ${AKCJE[k].opis}`).join('\n')}
 - pytanie: gdy naprawdę nie wiadomo, o co chodzi.
 Gdy szef mówi, że klient przyjął / odrzucił ofertę, albo że materiał zamówiony, w produkcji, gotowe do montażu, zamontowane: wybierz akcję status (nie notatkę) i wpisz numer z list poniżej (dopasuj po kliencie; gdy nie ma ani klienta, ani numeru, weź najnowszą sprawę z OSTATNICH SPRAW i nie dopytuj).
+Kilka niezależnych spraw do zrobienia w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”): akcja zadanie, każda sprawa osobno w dane.zadania (krótki tytuł zaczynający się od czasownika, szczegóły w opis, termin osobno dla każdej; gdy termin padł raz dla wszystkich, wpisz go każdej). dane.tytul = krótkie podsumowanie. Jedna sprawa (nawet z kilkoma krokami tej samej czynności) = pusta lista zadania.
 Nowy klient dzwoni / pyta o rolety / trzeba umówić pomiar u kogoś, kogo nie ma na liście ZLECENIA: akcja zapytanie (termin_iso = termin pomiaru). Umówienie lub przełożenie pomiaru albo montażu u klienta z listy ZLECENIA: akcja termin.
 Etapy zlecenia potocznie: „materiał na stanie / mamy towar / przyszedł materiał / zamówiłem materiał” = material_zamowiony; „robimy / w produkcji / szyjemy” = produkcja; „gotowe / można montować” = gotowe_do_montazu; „zamontowane / po montażu” = zamontowane; „umówiony pomiar” = pomiar.
 
@@ -79,7 +80,7 @@ const SCHEMA = {
     korekta: { type: 'boolean', description: 'true, gdy wiadomość poprawia OSTATNIĄ ZATWIERDZONĄ OFERTĘ (wtedy akcja=oferta i pełny poprawiony stan w polu oferta).' },
     dane: {
       type: 'object', additionalProperties: false, description: 'Dla akcji zadanie/notatka. Dla oferty zostaw puste ("", 0, pusta lista).',
-      required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje', 'nr_oferty', 'nr_zlecenia', 'nowy_status', 'rodzaj_terminu'],
+      required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje', 'nr_oferty', 'nr_zlecenia', 'nowy_status', 'rodzaj_terminu', 'zadania'],
       properties: {
         tytul: NUL('string'), opis: NUL('string'), klient: KLIENT,
         termin_iso: { ...NUL('string'), description: 'ISO 8601 z przesunięciem strefy, np. 2026-12-17T10:00:00+01:00' },
@@ -88,6 +89,11 @@ const SCHEMA = {
         nowy_status: { type: 'string', enum: ['', ...NOWE_STATUSY], description: 'Dla akcji status' },
         rodzaj_terminu: { type: 'string', enum: ['', 'pomiar', 'montaz'], description: 'Dla akcji termin' },
         termin_dokladny: { type: 'boolean' }, czas_min: NUL('integer'), kwota_zl: NUL('number'),
+        zadania: {
+          type: 'array', description: 'Dla akcji zadanie, gdy wiadomość ma KILKA niezależnych rzeczy do zrobienia: każda osobno (krótki tytuł, własny termin albo ""). Jedna rzecz = pusta lista.',
+          items: { type: 'object', additionalProperties: false, required: ['tytul', 'opis', 'termin_iso', 'termin_dokladny'],
+            properties: { tytul: { type: 'string' }, opis: { type: 'string' }, termin_iso: { type: 'string' }, termin_dokladny: { type: 'boolean' } } },
+        },
         pozycje: {
           type: 'array',
           items: { type: 'object', additionalProperties: false, required: ['nazwa', 'ilosc', 'wymiary', 'uwagi'],
