@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { TerminEdit } from './dzis.tsx';
 import { Galeria } from './galeria.tsx';
+import { ZadaniaKarty } from './zadania.tsx';
 import { Btn, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
 
 // ======================= OFERTY =======================
@@ -152,6 +153,8 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         <Btn k={'odr' + o.id} cls="bad" onClick={() => act('odr' + o.id, 'oferta-status', { id: o.id, status: 'odrzucona' }, { ok: 'Oznaczona jako odrzucona' })}>Odrzucił</Btn>
       </>}
     </div>
+
+    {o.status !== 'szkic' && <ZadaniaKarty offerId={o.id} odswiez={o.updated_at} />}
 
     {o.photo_ids.length > 0 && <div className="sec"><h3>Zdjęcia z pomiaru</h3><Galeria urls={o.photo_ids.map(id => d.zdjecia[id])} /></div>}
 
@@ -306,6 +309,8 @@ function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number
       {z.oferty?.length ? <div className="row">{z.oferty.map(o => <button key={o.id} className="chip sm" onClick={() => go('oferty', o.id)}>Oferta {o.nr ?? 'szkic'} · {STATUS_OFERTY[o.status]} · {zl(o.brutto, false)}</button>)}</div>
         : <Btn k={'of' + z.id} cls="sm" onClick={async () => { const r = await act('of' + z.id, 'oferta-nowa', { client_id: z.client_id, order_id: z.id }); if (r?.id) go('oferty', r.id); }}>+ Zrób ofertę</Btn>}
     </div>}
+
+    {!ogr && <ZadaniaKarty orderId={z.id} odswiez={z.updated_at} />}
 
     {karta?.zdjecia.length ? <div className="sec"><h3>Zdjęcia z pomiaru</h3>
       <Galeria urls={karta.zdjecia} /></div> : null}

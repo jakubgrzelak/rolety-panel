@@ -7,6 +7,7 @@ import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
 import { Dzis } from './dzis.tsx';
 import { Znak } from './logo.tsx';
 import { Galeria } from './galeria.tsx';
+import { Powiazanie } from './zadania.tsx';
 
 /** Dymek z pytaniem zamiast window.confirm(). „word” = trzeba wpisać słowo (np. USUŃ) przy nieodwracalnych. */
 function AskBox({ a, close }: { a: Ask; close: () => void }) {
@@ -206,6 +207,7 @@ function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
                 {' '}
                 {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
                 {t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
+                {' '}<Powiazanie t={t} />
                 {t.note && <small className="pre">{t.note}</small>}
               </div>
               <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>

@@ -29,6 +29,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     }
     switch (action) {
       case 'zadanie': return json({ ok: true, id: await svc.saveTask(org, who, b) });
+      case 'zadania-dla': return json(await svc.zadaniaDla(org, { order_id: b.order_id ? String(b.order_id) : undefined, offer_id: b.offer_id ? String(b.offer_id) : undefined }));
       case 'zadanie-odhacz': await svc.setTaskDone(org, who, String(b.id), !!b.done); break;
       case 'zadanie-usun': await svc.deleteTask(org, who, String(b.id)); break;
       case 'propozycja': return json({ ok: true, ...(await zdecyduj(org, who, u.id, String(b.id), !!b.zatwierdz)) });

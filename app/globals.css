@@ -740,3 +740,15 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
 .lbox-nav:hover{background:rgb(255 255 255/.22)}
 .lbox-nav.l{left:12px}.lbox-nav.r{right:12px}
 @media (max-width:640px){.lbox-nav{width:40px;height:52px;font-size:28px}}
+/* zadania powiązane ze zleceniem / ofertą */
+.link-chip{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);background:var(--surf2);color:var(--acc);border-radius:99px;padding:1px 9px;font-size:12px;font-weight:650;cursor:pointer;vertical-align:middle;margin-left:4px}
+.link-chip:hover{border-color:var(--acc);background:var(--accbg)}
+.zk-list{list-style:none;padding:0;margin:6px 0 8px;display:grid;gap:6px}
+.zk-list li{display:flex;gap:8px;align-items:flex-start;font-size:14px}
+.zk-list li input{margin-top:4px}
+.zk-list li.done{opacity:.55}.zk-list li.done .grow{text-decoration:line-through}
+.zk-list .late{color:var(--bad);font-weight:600}
+.zk-list small{display:block;color:var(--soft);font-size:12.5px}
+.zk-add{display:flex;gap:6px;flex-wrap:wrap}
+.zk-add .in.sm:first-child{flex:1 1 180px}
+.zk-add .in.sm.auto{flex:0 0 auto;width:auto}

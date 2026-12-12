@@ -173,16 +173,34 @@ export async function saveSettings(orgId: string, actor: string, p: Partial<Sett
 }
 
 // ---------- zadania ----------
-export interface TaskInput { id?: string; title?: string; note?: string; day?: string; starts_at?: string | null; duration_min?: number | null; assignee_id?: string | null }
+export interface TaskInput { id?: string; title?: string; note?: string; day?: string; starts_at?: string | null; duration_min?: number | null; assignee_id?: string | null; order_id?: string | null; offer_id?: string | null }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function listTasks(orgId: string, day = dzis()) {
   // zaległe niezrobione + dzisiejsze + najbliższe 7 dni; zrobione z dziś zostają (przekreślone) do końca dnia
-  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, u.name as assignee_name from tasks t left join users u on u.id = t.assignee_id
+  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, u.name as assignee_name, ${POWIAZANIA_SEL}
+            from tasks t left join users u on u.id = t.assignee_id ${POWIAZANIA_JOIN}
             where t.org_id = $1 and t.dismissed_at is null
               and ((t.day between $2::date and $2::date + 7) or (t.day < $2 and t.done_at is null))
               and not (t.day > $2 and t.done_at is not null)
             order by t.day, t.done_at is not null, t.starts_at nulls last, t.created_at`, [orgId, day]);
+}
+
+// zlecenie / oferta, której dotyczy zadanie (numer i klient do etykiety z linkiem)
+const POWIAZANIA_SEL = `zo.nr as zl_nr, coalesce(zc.name, '') as zl_klient, fo.nr as of_nr, fo.status as of_status, coalesce(fo.klient->>'imie_nazwisko', '') as of_klient`;
+const POWIAZANIA_JOIN = `left join orders zo on zo.id = t.order_id left join clients zc on zc.id = zo.client_id left join offers fo on fo.id = t.offer_id`;
+
+/** Zadania jednego zlecenia albo oferty (karta): otwarte i zrobione w ostatnich 14 dniach. */
+export async function zadaniaDla(orgId: string, d: { order_id?: string; offer_id?: string }) {
+  // zlecenie widzi też zadania swoich ofert, a oferta zadania swojego zlecenia
+  const warunek = d.order_id
+    ? `(t.order_id = $2 or t.offer_id in (select id from offers where org_id = $1 and order_id = $2))`
+    : `(t.offer_id = $2 or t.order_id = (select order_id from offers where org_id = $1 and id = $2))`;
+  const id = d.order_id ?? d.offer_id;
+  if (!id) throw new UserError('Brak zlecenia lub oferty.');
+  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, u.name as assignee_name from tasks t left join users u on u.id = t.assignee_id
+            where t.org_id = $1 and ${warunek} and t.dismissed_at is null and (t.done_at is null or t.done_at > now() - interval '14 days')
+            order by t.done_at is not null, t.day, t.starts_at nulls last, t.created_at`, [orgId, id]);
 }
 
 export async function saveTask(orgId: string, actor: string, d: TaskInput, source: 'panel' | 'telegram' | 'ai' = 'panel', db: Db = pool) {
@@ -194,14 +212,18 @@ export async function saveTask(orgId: string, actor: string, d: TaskInput, sourc
   if (d.id) {
     const { rowCount } = await db.query(`update tasks set title=$3, note=$4, day=$5, starts_at=$6, duration_min=$7, assignee_id=$8, updated_at=now()
                                          where id=$1 and org_id=$2`, [d.id, orgId, title, String(d.note ?? ''), day, startsAt, d.duration_min ?? null, d.assignee_id || null]);
+    // powiązania zmieniamy tylko, gdy podane (tylko zlecenie/oferta z tej samej firmy)
+    if (d.order_id !== undefined) await db.query(`update tasks set order_id = (select id from orders where id = $3 and org_id = $2) where id = $1 and org_id = $2`, [d.id, orgId, d.order_id || null]);
+    if (d.offer_id !== undefined) await db.query(`update tasks set offer_id = (select id from offers where id = $3 and org_id = $2) where id = $1 and org_id = $2`, [d.id, orgId, d.offer_id || null]);
     if (!rowCount) throw new UserError('Nie ma takiego zadania.');
     await audit(db, orgId, actor, 'Zmieniono zadanie', { id: d.id, title });
     return d.id;
   }
-  const { rows: [t] } = await db.query(`insert into tasks (org_id, title, note, day, starts_at, duration_min, assignee_id, source, created_by)
-                                        values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
-    [orgId, title, String(d.note ?? ''), day, startsAt, d.duration_min ?? null, d.assignee_id || null, source, actor]);
-  await audit(db, orgId, actor, 'Dodano zadanie', { id: t.id, title, source });
+  const { rows: [t] } = await db.query(`insert into tasks (org_id, title, note, day, starts_at, duration_min, assignee_id, source, created_by, order_id, offer_id)
+                                        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,
+                                          (select id from orders where id = $10 and org_id = $1), (select id from offers where id = $11 and org_id = $1)) returning id, order_id, offer_id`,
+    [orgId, title, String(d.note ?? ''), day, startsAt, d.duration_min ?? null, d.assignee_id || null, source, actor, d.order_id || null, d.offer_id || null]);
+  await audit(db, orgId, actor, 'Dodano zadanie', { id: t.id, title, source, ...(t.order_id ? { order_id: t.order_id } : {}), ...(t.offer_id ? { offer_id: t.offer_id } : {}) });
   return t.id as string;
 }
 
@@ -219,6 +241,9 @@ export async function deleteTask(orgId: string, actor: string, id: string) {
 /** Zadania automatyczne z reguł. Reguła zwraca listę {key, title, note}; czego już nie zwraca, to się samo odhacza.
  *  Wzorzec z CRM wizyt: reguły tanie i pewne, AI najwyżej dorzuca kilka konkretnych. Reguły dopisz pod domenę. */
 export interface AutoTask { key: string; title: string; note: string }
+// z klucza reguły wiadomo, czego dotyczy zadanie: „umow-montaz:<id zlecenia>”, „oferta-bez-odp:<id oferty>”
+const KLUCZ_OFERTY = ['oferta-bez-odp', 'szkic'];
+const powiazanie = (key: string) => { const [rodzaj, id] = key.split(':'); return KLUCZ_OFERTY.includes(rodzaj) ? [null, id] : [id ?? null, null]; };
 export async function autoTaskRules(orgId: string): Promise<AutoTask[]> {
   const { regulyRolety } = await import('./rolety.ts');   // oferty bez odpowiedzi, szkice, pomiar bez wyceny
   return regulyRolety(orgId);
@@ -228,9 +253,12 @@ export async function syncAutoTasks(orgId: string) {
   const today = dzis();
   return tx(async c => {
     for (const t of want) {
-      await c.query(`insert into tasks (org_id, title, note, day, auto_key, source, created_by) values ($1,$2,$3,$4,$5,'regula','system')
-                     on conflict (org_id, auto_key) where auto_key is not null do update set title = excluded.title, note = excluded.note`,
-        [orgId, t.title, t.note, today, t.key]);
+      const [zl, of] = powiazanie(t.key);
+      await c.query(`insert into tasks (org_id, title, note, day, auto_key, source, created_by, order_id, offer_id) values ($1,$2,$3,$4,$5,'regula','system',
+                       (select id from orders where id::text = $6 and org_id = $1), (select id from offers where id::text = $7 and org_id = $1))
+                     on conflict (org_id, auto_key) where auto_key is not null do update set title = excluded.title, note = excluded.note,
+                       order_id = excluded.order_id, offer_id = excluded.offer_id`,
+        [orgId, t.title, t.note, today, t.key, zl, of]);
     }
     const { rowCount } = await c.query(`update tasks set done_at = now(), done_by = 'system' where org_id = $1 and auto_key is not null
                                         and done_at is null and not (auto_key = any($2::text[]))`, [orgId, want.map(t => t.key)]);

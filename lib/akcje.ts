@@ -27,6 +27,7 @@ export interface Dane {
 export const listaZadan = (d: Dane) => (d.zadania ?? []).filter(z => z?.tytul).length > 1
   ? d.zadania!.filter(z => z?.tytul)
   : [{ tytul: d.tytul ?? d.zadania?.[0]?.tytul ?? null, opis: d.opis, termin_iso: d.termin_iso ?? d.zadania?.[0]?.termin_iso ?? null, termin_dokladny: d.termin_dokladny }];
+const dotyczy = (d: Dane) => d.nr_zlecenia ? `🔗 Zlecenie nr ${d.nr_zlecenia}` : d.nr_oferty ? `🔗 Oferta nr ${d.nr_oferty}` : null;
 const kiedyZad = (z: { termin_iso: string | null; termin_dokladny: boolean }) => z.termin_iso ? `🕒 ${esc(kiedyPl(z.termin_iso))}${z.termin_dokladny ? '' : ' (godzina orientacyjna)'}` : null;
 
 const STATUS_OFERTY_PL: Record<string, string> = { wyslana: 'wysłana do klienta', przyjeta: 'przyjęta przez klienta ✅', odrzucona: 'odrzucona przez klienta' };
@@ -54,21 +55,25 @@ const klientTxt = (d: Dane) => [d.klient.imie_nazwisko, d.klient.telefon, d.klie
 
 export const AKCJE: Record<string, Akcja> = {
   zadanie: {
-    opis: 'Coś do zrobienia przez firmę (zadzwonić, zamówić, sprawdzić), z terminem albo bez. Kilka NIEZALEŻNYCH rzeczy w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”) = każda osobno w dane.zadania.',
+    opis: 'Coś do zrobienia przez firmę (zadzwonić, zamówić, sprawdzić), z terminem albo bez. Kilka NIEZALEŻNYCH rzeczy w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”) = każda osobno w dane.zadania. Gdy zadanie dotyczy klienta / zlecenia z listy ZLECENIA, wpisz nr_zlecenia; gdy oferty z listy OTWARTE OFERTY (a nie ma zlecenia), nr_oferty.',
     brakuje: d => (listaZadan(d)[0]?.tytul ? null : 'Co dokładnie trzeba zrobić?'),
     podglad: d => {
       const lz = listaZadan(d);
-      if (lz.length > 1) return [`📝 <b>${lz.length} ${lz.length < 5 ? 'zadania' : 'zadań'}:</b>`, ...lz.map((z, i) => `${i + 1}. ${esc(z.tytul)}${z.termin_iso ? `\n    ${kiedyZad(z)}` : ''}${z.opis ? `\n    <i>${esc(z.opis)}</i>` : ''}`), linia('Klient', klientTxt(d))].filter(Boolean).join('\n');
-      return [`📝 <b>Zadanie:</b> ${esc(lz[0].tytul)}`, kiedyZad(lz[0]), linia('Klient', klientTxt(d)), linia('Szczegóły', lz[0].opis)].filter(Boolean).join('\n');
+      if (lz.length > 1) return [`📝 <b>${lz.length} ${lz.length < 5 ? 'zadania' : 'zadań'}:</b>`, ...lz.map((z, i) => `${i + 1}. ${esc(z.tytul)}${z.termin_iso ? `\n    ${kiedyZad(z)}` : ''}${z.opis ? `\n    <i>${esc(z.opis)}</i>` : ''}`), linia('Klient', klientTxt(d)), dotyczy(d)].filter(Boolean).join('\n');
+      return [`📝 <b>Zadanie:</b> ${esc(lz[0].tytul)}`, kiedyZad(lz[0]), linia('Klient', klientTxt(d)), linia('Szczegóły', lz[0].opis), dotyczy(d)].filter(Boolean).join('\n');
     },
     async wykonaj(c, k, d) {
       const lz = listaZadan(d);
+      // podpięcie pod zlecenie / ofertę po numerze (link w panelu)
+      const { rows: [zl] } = d.nr_zlecenia ? await c.query(`select id from orders where org_id = $1 and nr = $2`, [k.orgId, d.nr_zlecenia]) : { rows: [] };
+      const { rows: [of] } = !zl && d.nr_oferty ? await c.query(`select id, order_id from offers where org_id = $1 and nr = $2`, [k.orgId, d.nr_oferty]) : { rows: [] };
+      const powiaz = { order_id: zl?.id ?? of?.order_id ?? null, offer_id: of?.id ?? null };
       let pierwsze = '';
       for (const z of lz) {
         const day = z.termin_iso ? new Date(z.termin_iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' }) : dzis();
         const note = [klientTxt(d) && `Klient: ${klientTxt(d)}`, z.opis].filter(Boolean).join('\n');
         const id = await saveTask(k.orgId, k.actor, {
-          title: z.tytul!, note, day, starts_at: z.termin_dokladny ? z.termin_iso : null, duration_min: lz.length > 1 ? null : d.czas_min,
+          title: z.tytul!, note, day, starts_at: z.termin_dokladny ? z.termin_iso : null, duration_min: lz.length > 1 ? null : d.czas_min, ...powiaz,
         }, 'telegram', c);
         pierwsze ||= id;
       }
