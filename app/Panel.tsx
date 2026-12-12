@@ -184,15 +184,23 @@ export default function Panel() {
 }
 
 // ---------- Dziś: zadania (część zakładki „Dziś” dla właściciela i biura) ----------
+const DZIAL: Record<string, string> = { zaklad: 'cały zakład', monter: 'wszyscy monterzy', biuro: 'całe biuro', wlasciciel: 'szef' };
 function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
   const { act, ask } = useP();
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
   const [f, setF] = useState({ title: '', day: dzis(), assignee_id: '', pilne: false });
   const [kto, setKto] = useState<'wszyscy' | 'moje' | string>('wszyscy');
-  const add = async () => { if (await act('dodaj', 'zadanie', { ...f, assignee_id: f.assignee_id || null }, { ok: 'Dodane' })) setF({ ...f, title: '', pilne: false }); };
-  // komu przypisano: osoby, które mają choć jedno zadanie na liście (do filtra)
-  const osoby = [...new Map(data.tasks.filter(t => t.assignee_id && t.assignee_id !== data.user.id).map(t => [t.assignee_id!, t.assignee_name ?? '?'])).entries()];
-  const widoczne = data.tasks.filter(t => ogr || kto === 'wszyscy' || (kto === 'moje' ? t.assignee_id === data.user.id || !t.assignee_id : t.assignee_id === kto));
+  // w select: osoba (id) albo cały dział („rola:zaklad”)
+  const add = async () => {
+    const rola = f.assignee_id.startsWith('rola:') ? f.assignee_id.slice(5) : null;
+    if (await act('dodaj', 'zadanie', { ...f, assignee_id: rola ? null : f.assignee_id || null, assignee_role: rola }, { ok: 'Dodane' })) setF({ ...f, title: '', pilne: false });
+  };
+  const dzialy = (['zaklad', 'monter', 'biuro'] as const).filter(r => data.ludzie.some(l => l.role === r));
+  const dlaKogo = (t: Task) => t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_id === data.user.id ? 'mnie' : t.assignee_name;
+  // filtr: osoby i działy, które mają choć jedno zadanie na liście
+  const osoby = [...new Map(data.tasks.filter(t => (t.assignee_id && t.assignee_id !== data.user.id) || t.assignee_role).map(t => [t.assignee_role ? 'rola:' + t.assignee_role : t.assignee_id!, dlaKogo(t) ?? '?'])).entries()];
+  const widoczne = data.tasks.filter(t => ogr || kto === 'wszyscy' || (kto === 'moje' ? t.assignee_id === data.user.id || (!t.assignee_id && !t.assignee_role)
+    : kto.startsWith('rola:') ? t.assignee_role === kto.slice(5) : t.assignee_id === kto));
   return (
     <div className="card pad dz-sec">
       <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania i przypomnienia'}</h3>
@@ -200,6 +208,7 @@ function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
         <input className="in grow" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" />
         <select className="in sm auto" value={f.assignee_id} onChange={e => setF({ ...f, assignee_id: e.target.value })} aria-label="dla kogo">
           <option value="">dla: nikt konkretny</option>
+          {dzialy.map(r => <option key={r} value={'rola:' + r}>dla: {DZIAL[r]}</option>)}
           {data.ludzie.map(l => <option key={l.id} value={l.id}>dla: {l.id === data.user.id ? 'mnie' : l.name}</option>)}
         </select>
         <input className="in sm auto" type="date" value={f.day} onChange={e => setF({ ...f, day: e.target.value || dzis() })} aria-label="dzień" />
@@ -223,7 +232,9 @@ function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
                 {' '}
                 {t.pilne && !t.done_at && <span className="pill s-pilne">pilne</span>}{' '}
                 {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
-                {!ogr && t.assignee_id && <span className="dla">dla: {t.assignee_id === data.user.id ? 'mnie' : t.assignee_name}</span>}
+                {!ogr && (t.assignee_id || t.assignee_role) && <span className="dla">dla: {dlaKogo(t)}</span>}
+                {ogr && t.assignee_role && <span className="dla">{DZIAL[t.assignee_role]}</span>}
+                {t.done_at && t.done_name && (t.assignee_role || !ogr) && <span className="meta"> ✓ zrobił(a): {t.done_name} </span>}
                 {!ogr && t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
                 {' '}<Powiazanie t={t} bezOfert={ogr} />
                 {t.note && <small className="pre">{t.note}</small>}

@@ -34,18 +34,22 @@ export const listaZadan = (d: Dane): Zad[] => (d.zadania ?? []).filter(z => z?.t
 
 const ROLA_PL: Record<string, string[]> = { wlasciciel: ['szef', 'właściciel', 'wlasciciel'], biuro: ['biuro'], zaklad: ['zakład', 'zaklad', 'produkcja'], monter: ['monter', 'montażysta', 'montaż'] };
 const bezOgonkow = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').trim();
-/** Osoba z zespołu po imieniu („Marek”, „Marek (zakład)”) albo roli („zakład”, „monter”). Kilka pasujących = pytamy. */
-export async function znajdzOsobe(c: Tx, orgId: string, kto: string) {
+export const DZIAL_PL: Record<string, string> = { wlasciciel: 'szef', biuro: 'biuro', zaklad: 'cały zakład', monter: 'wszyscy monterzy' };
+/** Osoba z zespołu po imieniu („Marek”, „Marek (zakład)”) albo cały dział po roli („zakład”, „monterzy”). Kilka osób o tym imieniu = pytamy. */
+export async function znajdzOsobe(c: Tx, orgId: string, kto: string): Promise<{ id: string | null; role: string | null; name: string }> {
   const { rows } = await c.query<{ id: string; name: string; role: string }>(`select id, coalesce(nullif(name, ''), email) as name, role from users where org_id = $1`, [orgId]);
   const k = bezOgonkow(kto.replace(/\(.*\)/, ''));
   const imie = (n: string) => bezOgonkow(n.replace(/\(.*\)/, '')).split(/\s+/)[0];
   let traf = rows.filter(u => bezOgonkow(u.name.replace(/\(.*\)/, '')) === k);
   if (!traf.length) traf = rows.filter(u => imie(u.name) === k.split(/\s+/)[0]);
-  if (!traf.length) traf = rows.filter(u => (ROLA_PL[u.role] ?? []).some(r => bezOgonkow(r) === k));
+  // nazwa działu („zakład”, „cały zakład”, „monterzy”): wspólne zadanie dla wszystkich z tą rolą
+  const dzial = !traf.length && Object.entries(ROLA_PL).find(([, slowa]) => slowa.some(r => k.replace(/^(caly|cala|wszyscy|wszystkie)\s+/, '').replace(/rzy$/, 'r').startsWith(bezOgonkow(r))))?.[0];
+  if (dzial && dzial !== 'wlasciciel') return { id: null, role: dzial, name: DZIAL_PL[dzial] };
+  if (dzial) traf = rows.filter(u => u.role === dzial);
   const { UserError } = await import('./service.ts');
   if (!traf.length) throw new UserError(`Nie znam w zespole osoby „${kto}”. Dodaj ją w panelu (Zespół) albo podaj inne imię.`);
   if (traf.length > 1) throw new UserError(`„${kto}” pasuje do kilku osób: ${traf.map(u => u.name).join(', ')}. Napisz, o kogo chodzi.`);
-  return traf[0];
+  return { id: traf[0].id, role: null, name: traf[0].name };
 }
 const dotyczy = (d: Dane) => d.nr_zlecenia ? `🔗 Zlecenie nr ${d.nr_zlecenia}` : d.nr_oferty ? `🔗 Oferta nr ${d.nr_oferty}` : null;
 const dlaKogo = (z: Zad) => [z.pilne ? '🔴 <b>PILNE</b>' : null, z.dla ? `👤 dla: <b>${esc(z.dla)}</b>` : null].filter(Boolean).join(' · ') || null;
@@ -90,7 +94,7 @@ export const AKCJE: Record<string, Akcja> = {
       const { rows: [of] } = !zl && d.nr_oferty ? await c.query(`select id, order_id from offers where org_id = $1 and nr = $2`, [k.orgId, d.nr_oferty]) : { rows: [] };
       const powiaz = { order_id: zl?.id ?? of?.order_id ?? null, offer_id: of?.id ?? null };
       // osoby sprawdzamy przed zapisem: nieznane albo dwuznaczne imię = komunikat, nic nie powstaje
-      const osoby = new Map<string, { id: string; name: string }>();
+      const osoby = new Map<string, { id: string | null; role: string | null; name: string }>();
       for (const z of lz) if (z.dla && !osoby.has(z.dla)) osoby.set(z.dla, await znajdzOsobe(c, k.orgId, z.dla));
       let pierwsze = '';
       for (const z of lz) {
@@ -98,7 +102,7 @@ export const AKCJE: Record<string, Akcja> = {
         const note = [klientTxt(d) && `Klient: ${klientTxt(d)}`, z.opis].filter(Boolean).join('\n');
         const id = await saveTask(k.orgId, k.actor, {
           title: z.tytul!, note, day, starts_at: z.termin_dokladny ? z.termin_iso : null, duration_min: lz.length > 1 ? null : d.czas_min, ...powiaz,
-          assignee_id: z.dla ? osoby.get(z.dla)!.id : null, pilne: !!z.pilne,
+          assignee_id: z.dla ? osoby.get(z.dla)!.id : null, assignee_role: z.dla ? osoby.get(z.dla)!.role : null, pilne: !!z.pilne,
         }, 'telegram', c);
         pierwsze ||= id;
       }

@@ -21,6 +21,7 @@ const KOWALSKI = { imie_nazwisko: 'Jan Kowalski', telefon: '600 100 200', adres:
 const SALON = poz({ pomieszczenie: 'salon', produkt: 'DNK', tkanina: 'DN-BA', szer_cm: 120, wys_cm: 150, ilosc: 2 });
 const KUCHNIA = poz({ pomieszczenie: 'kuchnia', produkt: 'PLI', tkanina: 'PL-BI', szer_cm: 80, wys_cm: 120, ilosc: 2 });
 
+const ZESPOL = [{ name: 'Sławek', role: 'wlasciciel' }, { name: 'Ania', role: 'biuro' }, { name: 'Marek', role: 'zaklad' }, { name: 'Piotr', role: 'zaklad' }, { name: 'Kuba', role: 'zaklad' }, { name: 'Tomek', role: 'monter' }];
 const pusty = (): KontekstAI => ({ od: 'Sławek', klienci: [], szkic: null, pend: null, ostatnia: null, otwarte: [], zlecenia: [], ostatnieSprawy: [] });
 
 // ---------- pomocnicze sprawdzenia (opisy po polsku: to czyta szef) ----------
@@ -191,7 +192,7 @@ export const PRZYPADKI: Przypadek[] = [
     opis: '„Marek, zajmij się dziś priorytetowo zleceniem Kowalskiego” – zadanie dla Marka, pilne, na dziś, pod zleceniem nr 11.',
     tekst: 'Marek zajmij się dzisiaj priorytetowo zleceniem dla Kowalskiego.',
     kontekst: {
-      zespol: [{ name: 'Sławek', role: 'wlasciciel' }, { name: 'Ania', role: 'biuro' }, { name: 'Marek', role: 'zaklad' }, { name: 'Tomek', role: 'monter' }],
+      zespol: ZESPOL,
       zlecenia: [{ nr: 11, stage: 'produkcja', name: 'Jan Kowalski', title: 'Rolety dzień-noc, 3 okna', pomiar: null, montaz: null }, { nr: 12, stage: 'wycena', name: 'Anna Nowak', title: 'Plisy', pomiar: null, montaz: null }],
     },
     sprawdz: (d) => {
@@ -203,6 +204,20 @@ export const PRZYPADKI: Przypadek[] = [
       jest(d.dane.nr_zlecenia === 11, `zlecenie ${d.dane.nr_zlecenia ?? 'brak'} zamiast 11`, o);
       const t = dzienGodz(z.termin_iso ?? d.dane.termin_iso ?? null);
       jest(!t || t.startsWith('14.12'), `termin ${t} zamiast dziś`, o);
+      return o;
+    },
+  },
+  {
+    id: 'zadanie-dla-dzialu', tytul: 'Zadanie dla całego zakładu', rodzaj: 'glos',
+    opis: '„Zakład ma dziś przyciąć prowadnice dla Nowaka” – jedno wspólne zadanie dla działu, nie dla jednej osoby.',
+    tekst: 'Zakład ma dzisiaj przyciąć prowadnice do zlecenia Nowaka.',
+    kontekst: { zespol: ZESPOL, zlecenia: [{ nr: 12, stage: 'produkcja', name: 'Anna Nowak', title: 'Rolety w kasecie', pomiar: null, montaz: null }] },
+    sprawdz: (d) => {
+      const o: string[] = []; akcja(d, 'zadanie', o);
+      const z = (d.dane.zadania ?? []).find(z => z?.tytul) ?? d.dane;
+      const dla = String(z.dla || d.dane.dla || '');
+      jest(/zak/i.test(dla), `dla „${dla || 'nikogo'}” zamiast zakładu`, o);
+      jest(d.dane.nr_zlecenia === 12, `zlecenie ${d.dane.nr_zlecenia ?? 'brak'} zamiast 12`, o);
       return o;
     },
   },

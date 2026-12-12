@@ -173,22 +173,23 @@ export async function saveSettings(orgId: string, actor: string, p: Partial<Sett
 }
 
 // ---------- zadania ----------
-export interface TaskInput { id?: string; title?: string; note?: string; day?: string; starts_at?: string | null; duration_min?: number | null; assignee_id?: string | null; order_id?: string | null; offer_id?: string | null; pilne?: boolean }
+export interface TaskInput { id?: string; title?: string; note?: string; day?: string; starts_at?: string | null; duration_min?: number | null; assignee_id?: string | null; order_id?: string | null; offer_id?: string | null; pilne?: boolean; assignee_role?: string | null }
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** Zadania na listę: zaległe niezrobione + dzisiejsze + 7 dni. `dla` = tylko zadania tej osoby (zakład, monter). */
-export async function listTasks(orgId: string, day = dzis(), dla?: string) {
+/** Zadania na listę: zaległe niezrobione + dzisiejsze + 7 dni. `dla` = tylko zadania tej osoby i jej działu (zakład, monter). */
+export async function listTasks(orgId: string, day = dzis(), dla?: { id: string; role: string }) {
   // zrobione z dziś zostają (przekreślone) do końca dnia; pilne na górze dnia
-  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, coalesce(nullif(u.name, ''), u.email) as assignee_name, u.role as assignee_role, ${POWIAZANIA_SEL}
+  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, coalesce(nullif(u.name, ''), u.email) as assignee_name,
+                   (select coalesce(nullif(d.name, ''), d.email) from users d where d.org_id = t.org_id and d.email = t.done_by) as done_name, ${POWIAZANIA_SEL}
             from tasks t left join users u on u.id = t.assignee_id ${POWIAZANIA_JOIN}
-            where t.org_id = $1 and t.dismissed_at is null ${dla ? 'and t.assignee_id = $3' : ''}
+            where t.org_id = $1 and t.dismissed_at is null ${dla ? 'and (t.assignee_id = $3 or t.assignee_role = $4)' : ''}
               and ((t.day between $2::date and $2::date + 7) or (t.day < $2 and t.done_at is null))
               and not (t.day > $2 and t.done_at is not null)
-            order by t.day, t.done_at is not null, t.pilne desc, t.starts_at nulls last, t.created_at`, dla ? [orgId, day, dla] : [orgId, day]);
+            order by t.day, t.done_at is not null, t.pilne desc, t.starts_at nulls last, t.created_at`, dla ? [orgId, day, dla.id, dla.role] : [orgId, day]);
 }
-/** Czy zadanie jest przypisane do tej osoby (zakład / monter odhaczają tylko swoje). */
-export async function czyMojeZadanie(orgId: string, id: string, userId: string) {
-  return (await q(`select 1 from tasks where id = $1 and org_id = $2 and assignee_id = $3`, [id, orgId, userId])).length > 0;
+/** Czy zadanie jest dla tej osoby albo jej działu (zakład / monter odhaczają tylko swoje). */
+export async function czyMojeZadanie(orgId: string, id: string, userId: string, role: string) {
+  return (await q(`select 1 from tasks where id = $1 and org_id = $2 and (assignee_id = $3 or assignee_role = $4)`, [id, orgId, userId, role])).length > 0;
 }
 
 // zlecenie / oferta, której dotyczy zadanie (numer i klient do etykiety z linkiem)
@@ -208,6 +209,8 @@ export async function zadaniaDla(orgId: string, d: { order_id?: string; offer_id
             order by t.done_at is not null, t.day, t.pilne desc, t.starts_at nulls last, t.created_at`, [orgId, id]);
 }
 
+// zadanie albo dla osoby, albo dla całego działu
+const rolaZadania = (d: TaskInput) => !d.assignee_id && d.assignee_role && (ROLES as string[]).includes(d.assignee_role) ? d.assignee_role : null;
 export async function saveTask(orgId: string, actor: string, d: TaskInput, source: 'panel' | 'telegram' | 'ai' = 'panel', db: Db = pool) {
   const title = String(d.title ?? '').trim().slice(0, 200);
   if (!title) throw new UserError('Wpisz, co trzeba zrobić.');
@@ -216,8 +219,8 @@ export async function saveTask(orgId: string, actor: string, d: TaskInput, sourc
   if (startsAt && isNaN(+startsAt)) throw new UserError('Zła godzina.');
   if (d.id) {
     const { rowCount } = await db.query(`update tasks set title=$3, note=$4, day=$5, starts_at=$6, duration_min=$7,
-                                           assignee_id=(select id from users where id = $8 and org_id = $2), pilne=coalesce($9, pilne), updated_at=now()
-                                         where id=$1 and org_id=$2`, [d.id, orgId, title, String(d.note ?? ''), day, startsAt, d.duration_min ?? null, d.assignee_id || null, d.pilne ?? null]);
+                                           assignee_id=(select id from users where id = $8 and org_id = $2), pilne=coalesce($9, pilne), assignee_role=$10, updated_at=now()
+                                         where id=$1 and org_id=$2`, [d.id, orgId, title, String(d.note ?? ''), day, startsAt, d.duration_min ?? null, d.assignee_id || null, d.pilne ?? null, rolaZadania(d)]);
     // powiązania zmieniamy tylko, gdy podane (tylko zlecenie/oferta z tej samej firmy)
     if (d.order_id !== undefined) await db.query(`update tasks set order_id = (select id from orders where id = $3 and org_id = $2) where id = $1 and org_id = $2`, [d.id, orgId, d.order_id || null]);
     if (d.offer_id !== undefined) await db.query(`update tasks set offer_id = (select id from offers where id = $3 and org_id = $2) where id = $1 and org_id = $2`, [d.id, orgId, d.offer_id || null]);
@@ -225,12 +228,12 @@ export async function saveTask(orgId: string, actor: string, d: TaskInput, sourc
     await audit(db, orgId, actor, 'Zmieniono zadanie', { id: d.id, title });
     return d.id;
   }
-  const { rows: [t] } = await db.query(`insert into tasks (org_id, title, note, day, starts_at, duration_min, assignee_id, source, created_by, order_id, offer_id, pilne)
+  const { rows: [t] } = await db.query(`insert into tasks (org_id, title, note, day, starts_at, duration_min, assignee_id, source, created_by, order_id, offer_id, pilne, assignee_role)
                                         values ($1,$2,$3,$4,$5,$6,(select id from users where id = $7 and org_id = $1),$8,$9,
-                                          (select id from orders where id = $10 and org_id = $1), (select id from offers where id = $11 and org_id = $1), $12) returning id, order_id, offer_id, assignee_id`,
-    [orgId, title, String(d.note ?? ''), day, startsAt, d.duration_min ?? null, d.assignee_id || null, source, actor, d.order_id || null, d.offer_id || null, !!d.pilne]);
+                                          (select id from orders where id = $10 and org_id = $1), (select id from offers where id = $11 and org_id = $1), $12, $13) returning id, order_id, offer_id, assignee_id`,
+    [orgId, title, String(d.note ?? ''), day, startsAt, d.duration_min ?? null, d.assignee_id || null, source, actor, d.order_id || null, d.offer_id || null, !!d.pilne, rolaZadania(d)]);
   await audit(db, orgId, actor, 'Dodano zadanie', { id: t.id, title, source, ...(t.order_id ? { order_id: t.order_id } : {}), ...(t.offer_id ? { offer_id: t.offer_id } : {}),
-    ...(t.assignee_id ? { assignee_id: t.assignee_id } : {}), ...(d.pilne ? { pilne: true } : {}) });
+    ...(t.assignee_id ? { assignee_id: t.assignee_id } : {}), ...(rolaZadania(d) ? { dla_dzialu: rolaZadania(d) } : {}), ...(d.pilne ? { pilne: true } : {}) });
   return t.id as string;
 }
 
@@ -349,7 +352,7 @@ export async function dashboard(orgId: string, role: string, userId?: string) {
   const r = await import('./rolety.ts');
   if (ograniczona(role)) {
     // zakład i monter: bez cen, ofert, klientów i propozycji z bota
-    const [settings, zlecenia, ludzie, tasks] = await Promise.all([getSettings(pool, orgId), r.listZlecenia(orgId, false), listLudzie(orgId), userId ? listTasks(orgId, dzis(), userId) : []]);
+    const [settings, zlecenia, ludzie, tasks] = await Promise.all([getSettings(pool, orgId), r.listZlecenia(orgId, false), listLudzie(orgId), userId ? listTasks(orgId, dzis(), { id: userId, role }) : []]);
     return { settings, tasks, proposals: [], alerts: [], oferty: [], zlecenia, klienci: [], ludzie, owner: false };
   }
   const [settings, tasks, proposals, alerts, oferty, zlecenia, klienci, ludzie] = await Promise.all([
