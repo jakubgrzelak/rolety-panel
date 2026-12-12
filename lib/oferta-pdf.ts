@@ -63,7 +63,7 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
 
 // ---------- PDF ----------
 // barwy Wertikal: grafit + limonkowa zieleń
-const GRAFIT = rgb(0x2a / 255, 0x2c / 255, 0x2e / 255), LIME = rgb(0xa4 / 255, 0xc9 / 255, 0x3d / 255), SOFT = rgb(0.36, 0.40, 0.46), LINE = rgb(0.89, 0.9, 0.92), BG = rgb(0.96, 0.97, 0.98);
+const GRAFIT = rgb(0x2a / 255, 0x2c / 255, 0x2e / 255), LIME = rgb(0x95 / 255, 0xc8 / 255, 0x02 / 255), SOFT = rgb(0.36, 0.40, 0.46), LINE = rgb(0.89, 0.9, 0.92), BG = rgb(0.96, 0.97, 0.98);
 let fonty: Promise<[Uint8Array, Uint8Array]> | null = null;
 const wczytajFonty = () => (fonty ??= Promise.all(['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf'].map(f => readFile(path.join(process.cwd(), 'assets', 'fonts', f)).then(b => new Uint8Array(b)))) as Promise<[Uint8Array, Uint8Array]>);
 
@@ -96,7 +96,7 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
 
   // nagłówek
   page.drawRectangle({ x: 0, y: H - 92, width: W, height: 92, color: GRAFIT });
-  znak(page, M, H - 46, 0.95);
+  znak(page, M, H - 46, 36);
   txt(s.firm_name || 'Oferta', M + 44, H - 44, { f: FB, size: 20, color: rgb(1, 1, 1) });
   txt([s.address, s.phone].filter(Boolean).join('  ·  '), M + 44, H - 64, { size: 9.5, color: rgb(0.85, 0.89, 0.95) });
   txt(`OFERTA nr ${numerOferty(o)}`, W - M, H - 44, { f: FB, size: 14, color: rgb(1, 1, 1), right: true });
@@ -172,11 +172,10 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
   return doc.save();
 }
 
-/** Znak Wertikal (koło z listwami) na grafitowym tle nagłówka. (x, y) = lewa krawędź koła i jego środek w pionie. */
-function znak(page: PDFPage, x: number, cy: number, k: number) {
-  const r = 18 * k, cx = x + r;
-  page.drawCircle({ x: cx, y: cy, size: r, color: LIME });
-  page.drawRectangle({ x: x + 14 * k, y: cy - 10.2 * k, width: 24 * k, height: 19.2 * k, color: GRAFIT });   // wycięcie
-  for (const [dy, w] of [[-6.6, 18], [-1, 20], [4.6, 18]] as const)
-    page.drawRectangle({ x: x + 16 * k, y: cy - (dy + 3.2) * k, width: w * k, height: 3.2 * k, color: LIME });
+/** Znak Wertikal (koło z żaluzją, wektor z logo) na grafitowym tle nagłówka. (x, y) = lewa krawędź koła i jego środek w pionie, h = wysokość. */
+function znak(page: PDFPage, x: number, cy: number, h: number) {
+  const k = h / 872, ox = x - 211 * k, oy = cy + 588 * k;   // współrzędne SVG (y w dół) → PDF
+  page.drawCircle({ x: x + 436 * k, y: cy, size: 436 * k, color: LIME });
+  for (const d of ['M609 284H1300V398H496Z', 'M609 441H1300V550H496Z', 'M606 594H1300V704H496Z', 'M606 748H1300V859H491Z', 'M821 390H857V756H821Z'])
+    page.drawSvgPath(d, { x: ox, y: oy, scale: k, color: GRAFIT });
 }
