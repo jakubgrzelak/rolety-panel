@@ -16,6 +16,7 @@ import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
 import { pobierzOferte, przelicz, zatwierdzOferte, ustawStatusOferty, type Oferta } from './rolety.ts';
 import { numerOferty, ofertaPdf, podgladSzkicu, tekstDlaKlienta } from './oferta-pdf.ts';
 import type { Pozycja } from './wycena.ts';
+import { odpowiedz, STATUSY_PYTANIA, TEMATY, type Zapytanie } from './odpowiedzi.ts';
 
 // ---------- branża i słownictwo ----------
 export const BRANZA = 'firma produkująca i montująca rolety, rolety dzień-noc, plisy, żaluzje i moskitiery';
@@ -25,9 +26,11 @@ const SYSTEM = (katalog: string) => `Jesteś asystentem w firmie (${BRANZA}). Pi
 Wybierz JEDNĄ akcję:
 - oferta: wszystko, co dotyczy wyceny dla klienta: wymiary okien, produkty, tkaniny, kolory, dane klienta, montaż, rabat, poprawki do otwartej oferty. Gdy jest OTWARTA OFERTA, nowa wiadomość prawie zawsze ją uzupełnia lub poprawia.
 ${KLUCZE_AKCJI.map(k => `- ${k}: ${AKCJE[k].opis}`).join('\n')}
+- odpowiedz: PYTANIE o dane firmy, nic do zmiany („co mamy dziś”, „jakie mam pomiary jutro”, „zadania na poniedziałek”, „co mają monterzy w tym tygodniu”, „ile wyszła oferta Kowalskiego”, „na jakim etapie Nowak”, „telefon do Wiśniewskiej”, „które oferty czekają”, „ile zleceń w tym miesiącu”). Wypełnij pole zapytanie; dane i oferta zostaw puste. Nie odpowiadaj sam: liczby i listy poda kod z bazy.
 - pytanie: gdy naprawdę nie wiadomo, o co chodzi.
 Gdy szef mówi, że klient przyjął / odrzucił ofertę, albo że materiał zamówiony, w produkcji, gotowe do montażu, zamontowane: wybierz akcję status (nie notatkę) i wpisz numer z list poniżej (dopasuj po kliencie; gdy nie ma ani klienta, ani numeru, weź najnowszą sprawę z OSTATNICH SPRAW i nie dopytuj).
 Kilka niezależnych spraw do zrobienia w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”): akcja zadanie, każda sprawa osobno w dane.zadania (krótki tytuł zaczynający się od czasownika, szczegóły w opis, termin osobno dla każdej; gdy termin padł raz dla wszystkich, wpisz go każdej). dane.tytul = krótkie podsumowanie. Jedna sprawa (nawet z kilkoma krokami tej samej czynności) = pusta lista zadania.
+Pytanie o dane („co…?”, „jakie…?”, „ile…?”, „kiedy…?”, „pokaż…”, „na jakim etapie…?”) to akcja odpowiedz, także gdy jest OTWARTA OFERTA. Daty w zapytanie: dziś/jutro/poniedziałek → konkretny dzień YYYY-MM-DD; „ten tydzień” = dziś do niedzieli; „przyszły tydzień” = pon–niedz; „ten miesiąc” = od 1. dnia do dziś. Dopytanie o coś z OSTATNICH SPRAW („a ta od Nowaka?”, „pokaż drugie”) = odpowiedz z klientem / numerem z tej listy i szczegoly=true.
 Polecenie dla kogoś z ZESPOŁU („Marek, zajmij się dziś priorytetowo zleceniem Kowalskiego”, „niech monter zadzwoni do Nowaka”): akcja zadanie, dla = imię z listy ZESPÓŁ (albo rola), tytuł bez imienia („Zająć się zleceniem Kowalskiego”), termin podany albo pusty (= dziś), pilne=true przy „priorytetowo / pilne / na już”, nr_zlecenia gdy chodzi o klienta z listy ZLECENIA. Polecenie dla całego działu („zakład ma…”, „niech monterzy…”, „wszyscy na zakładzie”) = dla: "zakład" / "monterzy" / "biuro" (jedno wspólne zadanie). Gdy imię pasuje do kilku osób z listy, wybierz akcję pytanie i dopytaj, o kogo chodzi. Przy kilku zadaniach dla różnych osób wpisz dla każdemu osobno.
 Nowy klient dzwoni / pyta o rolety / trzeba umówić pomiar u kogoś, kogo nie ma na liście ZLECENIA: akcja zapytanie (termin_iso = termin pomiaru). Umówienie lub przełożenie pomiaru albo montażu u klienta z listy ZLECENIA: akcja termin.
 Etapy zlecenia potocznie: „materiał na stanie / mamy towar / przyszedł materiał / zamówiłem materiał” = material_zamowiony; „robimy / w produkcji / szyjemy” = produkcja; „gotowe / można montować” = gotowe_do_montazu; „zamontowane / po montażu” = zamontowane; „umówiony pomiar” = pomiar.
@@ -73,9 +76,23 @@ const KLIENT = {
 };
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'korekta', 'dane', 'oferta'],
+  required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'korekta', 'dane', 'oferta', 'zapytanie'],
   properties: {
-    akcja: { type: 'string', enum: ['oferta', ...KLUCZE_AKCJI, 'pytanie'] },
+    akcja: { type: 'string', enum: ['oferta', ...KLUCZE_AKCJI, 'odpowiedz', 'pytanie'] },
+    zapytanie: {
+      type: 'object', additionalProperties: false, description: 'Tylko dla akcji odpowiedz (pytanie o dane firmy). Inaczej puste ("", 0, false).',
+      required: ['temat', 'od', 'do', 'kto', 'klient', 'nr', 'status', 'szczegoly'],
+      properties: {
+        temat: { type: 'string', enum: ['', ...TEMATY], description: 'plan = co mamy w dzień/okres (pomiary+montaże+zadania); pomiary; montaze; zadania; oferty; zlecenia (etap, terminy); klient (telefon, adres, historia); podsumowanie (liczby za okres)' },
+        od: { type: 'string', description: 'Pierwszy dzień YYYY-MM-DD albo "" (domyślnie dziś)' },
+        do: { type: 'string', description: 'Ostatni dzień YYYY-MM-DD albo "" (= ten sam co od)' },
+        kto: { type: 'string', description: 'Osoba z ZESPOŁU, dział (zakład / monterzy / biuro) albo "ja" (pytający). "" = wszyscy' },
+        klient: { type: 'string', description: 'Nazwisko klienta w mianowniku (Kowalski, nie Kowalskiego) albo ""' },
+        nr: { type: 'integer', description: 'Numer oferty albo zlecenia, gdy padł (0 = brak)' },
+        status: { type: 'string', enum: [...STATUSY_PYTANIA], description: 'Filtr: pilne / zalegle / zrobione (zadania), czeka_na_odpowiedz / przyjete / odrzucone / szkic (oferty), etap zlecenia' },
+        szczegoly: { type: 'boolean', description: 'true, gdy pytanie o szczegóły jednej sprawy („ile wyszła oferta Kowalskiego”, „pokaż tę od Nowaka”)' },
+      },
+    },
     podsumowanie: { type: 'string', description: 'Jedno krótkie zdanie po polsku, co zrozumiałeś.' },
     pytanie: { ...NUL('string'), description: 'Jedno krótkie pytanie albo "".' },
     polaczono_z_poprzednia: { type: 'boolean' },
@@ -127,7 +144,7 @@ const SCHEMA = {
   },
 };
 interface StanOferty { nowa: boolean; klient: Oferta['klient']; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number | null; uwagi: string | null }
-interface OdpAI { akcja: string; podsumowanie: string; pytanie: string | null; polaczono_z_poprzednia: boolean; korekta: boolean; dane: Dane; oferta: StanOferty }
+interface OdpAI { akcja: string; podsumowanie: string; pytanie: string | null; polaczono_z_poprzednia: boolean; korekta: boolean; dane: Dane; oferta: StanOferty; zapytanie?: Zapytanie }
 
 const POMOC = `Jestem asystentem do wycen i spraw firmy. Na pomiarze nagraj głosówkę albo napisz, np.:
 „Kowalski, Lipowa 5, tel. 600 100 200. Salon dwa okna 120 na 150, dzień-noc w kasecie, bambus. Kuchnia 80 na 120, plisa biała. Z montażem.”
@@ -335,9 +352,12 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
              || coalesce(', zlecenie nr ' || coalesce(p.data->>'nr_zlecenia', (select z.nr::text from offers f join orders z on z.id = f.order_id where f.org_id = p.org_id and f.nr = (p.data->>'nr_oferty')::int)), '') || ', ' || p.status || ']', '') co
         from proposals p where p.chat_id = $1 and p.created_at > now() - interval '6 hours'
       union all
+      select a.at, 'Pokazałem (pytanie): ' || (a.details->>'skrot') from audit_log a
+        where a.org_id = $3 and a.action = 'Bot: odpowiedź' and (a.details->>'chat_id')::bigint = $1 and a.at > now() - interval '6 hours'
+      union all
       select coalesce(f.approved_at, f.updated_at), 'Oferta' || coalesce(' nr ' || f.nr, ' (szkic)') || ' dla ' || coalesce(f.klient->>'imie_nazwisko', '?') || coalesce(', zlecenie nr ' || z.nr, '') || ', status ' || f.status
         from offers f left join orders z on z.id = f.order_id where f.user_id = $2 and f.updated_at > now() - interval '6 hours' and f.status <> 'anulowana'
-    ) x order by t desc limit 6`, [ctx.chat_id, ctx.user_id]);
+    ) x order by t desc limit 6`, [ctx.chat_id, ctx.user_id, ctx.org_id]);
   const katalog = await wczytajKatalog(ctx.org_id);
   const klienci = await q<{ name: string; phone: string; address: string }>(`select name, phone, address from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
 
@@ -353,8 +373,17 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   const { dane: d, model, przeliczone } = await zapytajAI(katalogDlaAI(katalog), tresc);
   w.uwagaWymiary = przeliczone;
 
+  if (d.akcja === 'odpowiedz' && d.zapytanie?.temat) return odpowiedzNaPytanie(ctx, d.zapytanie, w);
   if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);
   return obsluzAkcje(ctx, pend, d, w, model);
+}
+
+// ---------- pytanie o dane: odpowiedź od razu, z bazy ----------
+async function odpowiedzNaPytanie(ctx: ChatCtx, z: Zapytanie, w: Wejscie) {
+  const r = await odpowiedz(ctx.org_id, z, { userId: ctx.user_id, name: ctx.name || ctx.tg_name });
+  await send(ctx.chat_id, [r.tekst, w.rodzaj === 'glos' && `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 200))}”</i>`].filter(Boolean).join('\n'), { html: true, replyTo: w.messageId });
+  // do pamięci rozmowy: następne „a ta od Nowaka?” odnosi się do tego, co pokazaliśmy
+  await audit(pool, ctx.org_id, actor(ctx), 'Bot: odpowiedź', { chat_id: ctx.chat_id, temat: z.temat, skrot: r.skrot.slice(0, 400) });
 }
 
 // ---------- tryb oferty ----------

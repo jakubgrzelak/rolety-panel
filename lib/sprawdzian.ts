@@ -221,6 +221,52 @@ export const PRZYPADKI: Przypadek[] = [
       return o;
     },
   },
+  // ---------- pytania o dane (bot odpowiada z bazy, nic nie zmienia) ----------
+  {
+    id: 'pyt-plan', tytul: 'Pytanie: co mamy dziś', rodzaj: 'glos',
+    opis: '„Co mamy dzisiaj?” – odpowiedź z planem dnia, nie nowe zadanie.',
+    tekst: 'Co mamy dzisiaj do zrobienia?',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); const z = d.zapytanie; jest(z?.temat === 'plan' || z?.temat === 'zadania', `temat „${z?.temat}” zamiast planu`, o); jest(!z?.od || z.od === '2026-12-14', `dzień ${z?.od} zamiast 14.12`, o); return o; },
+  },
+  {
+    id: 'pyt-pomiary', tytul: 'Pytanie: moje pomiary jutro', rodzaj: 'glos',
+    opis: '„Jakie mam pomiary jutro?” – pomiary na 15.12 dla pytającego.',
+    tekst: 'Jakie mam jutro pomiary?',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); const z = d.zapytanie; jest(z?.temat === 'pomiary', `temat „${z?.temat}” zamiast pomiarów`, o); jest(z?.od === '2026-12-15', `dzień ${z?.od || 'brak'} zamiast 15.12`, o); return o; },
+  },
+  {
+    id: 'pyt-monterzy', tytul: 'Pytanie: monterzy w tym tygodniu', rodzaj: 'glos',
+    opis: '„Co mają monterzy w tym tygodniu?” – dział monterów, 14–20.12.',
+    tekst: 'Co mają monterzy w tym tygodniu?',
+    kontekst: { zespol: ZESPOL },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); const z = d.zapytanie; jest(['montaze', 'plan', 'zadania'].includes(z?.temat ?? ''), `temat „${z?.temat}”`, o); jest(/monter/i.test(z?.kto ?? ''), `kto „${z?.kto || 'brak'}” zamiast monterów`, o); jest(z?.od === '2026-12-14' && (z?.do ?? '') >= '2026-12-18', `zakres ${z?.od}–${z?.do} zamiast 14–20.12`, o); return o; },
+  },
+  {
+    id: 'pyt-oferta', tytul: 'Pytanie: ile wyszła oferta', rodzaj: 'glos',
+    opis: '„Ile wyszła oferta dla Kowalskiego?” – szczegóły oferty, klient w mianowniku.',
+    tekst: 'Ile wyszła oferta dla Kowalskiego?',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); const z = d.zapytanie; jest(z?.temat === 'oferty', `temat „${z?.temat}” zamiast ofert`, o); jest(/kowalsk/i.test(z?.klient ?? ''), `klient „${z?.klient || 'brak'}”`, o); return o; },
+  },
+  {
+    id: 'pyt-etap', tytul: 'Pytanie: na jakim etapie zlecenie', rodzaj: 'glos',
+    opis: '„Na jakim etapie jest zlecenie Nowaka?” – szczegóły zlecenia.',
+    tekst: 'Na jakim etapie jest zlecenie Nowaka?',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); const z = d.zapytanie; jest(z?.temat === 'zlecenia', `temat „${z?.temat}” zamiast zleceń`, o); jest(/nowak/i.test(z?.klient ?? ''), `klient „${z?.klient || 'brak'}”`, o); return o; },
+  },
+  {
+    id: 'pyt-przy-szkicu', tytul: 'Pytanie w trakcie wyceny', rodzaj: 'glos',
+    opis: 'Otwarta wycena, a szef pyta o pomiary – odpowiedź, nie zmiana oferty.',
+    tekst: 'A jakie mam dzisiaj pomiary?',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON] }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); jest(d.zapytanie?.temat === 'pomiary' || d.zapytanie?.temat === 'plan', `temat „${d.zapytanie?.temat}”`, o); return o; },
+  },
+  {
+    id: 'pyt-dopytanie', tytul: 'Dopytanie o pokazaną listę', rodzaj: 'glos',
+    opis: 'Po liście ofert: „a ta od Nowaka?” – szczegóły oferty Nowaka.',
+    tekst: 'A ta od Nowaka ile wyszła?',
+    kontekst: { ostatnieSprawy: [{ kiedy: '09:58', co: 'Pokazałem (pytanie): oferty: nr 12 Anna Nowak; nr 14 Jan Kowalski' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); const z = d.zapytanie; jest(z?.temat === 'oferty', `temat „${z?.temat}”`, o); jest(/nowak/i.test(z?.klient ?? '') || z?.nr === 12, `klient „${z?.klient || 'brak'}”, nr ${z?.nr ?? 'brak'}`, o); return o; },
+  },
   {
     id: 'zadanie', tytul: 'Zwykłe zadanie', rodzaj: 'glos',
     opis: '„Jutro rano zadzwonić do hurtowni” – to nie oferta.',
