@@ -2,6 +2,7 @@
 // Zakładki firmy roletowej: Oferty (szkice z Telegrama i z panelu), Zlecenia (etapy), Klienci (historia po telefonie / nazwisku), Cennik.
 import { useEffect, useMemo, useState } from 'react';
 import { TerminEdit } from './dzis.tsx';
+import { Galeria } from './galeria.tsx';
 import { Btn, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
 
 // ======================= OFERTY =======================
@@ -152,8 +153,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
       </>}
     </div>
 
-    {o.photo_ids.length > 0 && <div className="sec"><h3>Zdjęcia z pomiaru</h3><div className="thumbs">{o.photo_ids.map(id => d.zdjecia[id]
-      ? <a key={id} href={d.zdjecia[id]} target="_blank" rel="noreferrer"><img src={d.zdjecia[id]} alt="zdjęcie z pomiaru" loading="lazy" /></a> : <span key={id} className="sk thumb" />)}</div></div>}
+    {o.photo_ids.length > 0 && <div className="sec"><h3>Zdjęcia z pomiaru</h3><Galeria urls={o.photo_ids.map(id => d.zdjecia[id])} /></div>}
 
     {o.rozmowa.length > 0 && <div className="sec"><h3>Rozmowa z botem</h3>
       <div className="chatlog">{o.rozmowa.map((r, i) => <div key={i} className={'msg ' + (r.kto === 'bot' ? 'bot' : 'me')}>
@@ -308,7 +308,7 @@ function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number
     </div>}
 
     {karta?.zdjecia.length ? <div className="sec"><h3>Zdjęcia z pomiaru</h3>
-      <div className="thumbs">{karta.zdjecia.map(u => <a key={u} href={u} target="_blank" rel="noreferrer"><img src={u} alt="zdjęcie z pomiaru" loading="lazy" /></a>)}</div></div> : null}
+      <Galeria urls={karta.zdjecia} /></div> : null}
 
     <div className="sec"><h3>Historia</h3>
       {!karta ? <span className="sk" style={{ height: 60 }} /> : !karta.historia.length ? <p className="meta">Brak wpisów.</p> :

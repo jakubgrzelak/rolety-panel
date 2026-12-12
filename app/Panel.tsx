@@ -6,6 +6,7 @@ import { Btn, P, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, zl,
 import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
 import { Dzis } from './dzis.tsx';
 import { Znak } from './logo.tsx';
+import { Galeria } from './galeria.tsx';
 
 /** Dymek z pytaniem zamiast window.confirm(). „word” = trzeba wpisać słowo (np. USUŃ) przy nieodwracalnych. */
 function AskBox({ a, close }: { a: Ask; close: () => void }) {
@@ -249,9 +250,7 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
                 {d.pozycje?.length > 0 && <ul className="mt6">{d.pozycje.map((x: any, i: number) => <li key={i}>{x.ilosc ? x.ilosc + '× ' : ''}{x.nazwa}{x.wymiary ? ` (${x.wymiary})` : ''}{x.uwagi ? ` – ${x.uwagi}` : ''}</li>)}</ul>}
                 {d.opis && <p className="pre mt6">{d.opis}</p>}
               </div>
-              {p.photo_ids.length > 0 && <div className="thumbs mt8">{p.photo_ids.map(id => data.zdjecia[id]
-                ? <a key={id} href={data.zdjecia[id]} target="_blank" rel="noreferrer"><img src={data.zdjecia[id]} alt="zdjęcie z Telegrama" loading="lazy" /></a>
-                : <span key={id} className="sk thumb" />)}</div>}
+              {p.photo_ids.length > 0 && <Galeria className="thumbs mt8" alt="zdjęcie z Telegrama" urls={p.photo_ids.map(id => data.zdjecia[id])} />}
               {p.input_text && <details className="mt8"><summary className="meta">Oryginalna wiadomość</summary><p className="bubble pre">{p.input_text}</p></details>}
               {p.status === 'czeka' ? <div className="row mt12">
                 <Btn k={'ok' + p.id} cls="pri" onClick={() => act('ok' + p.id, 'propozycja', { id: p.id, zatwierdz: true }, { ok: 'Zatwierdzone' })}>✓ Zatwierdź</Btn>
