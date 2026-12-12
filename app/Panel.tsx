@@ -186,31 +186,49 @@ export default function Panel() {
 // ---------- Dziś: zadania (część zakładki „Dziś” dla właściciela i biura) ----------
 function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
   const { act, ask } = useP();
-  const [title, setTitle] = useState('');
-  const add = async () => { if (await act('dodaj', 'zadanie', { title, day: dzis() }, { ok: 'Dodane' })) setTitle(''); };
+  const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
+  const [f, setF] = useState({ title: '', day: dzis(), assignee_id: '', pilne: false });
+  const [kto, setKto] = useState<'wszyscy' | 'moje' | string>('wszyscy');
+  const add = async () => { if (await act('dodaj', 'zadanie', { ...f, assignee_id: f.assignee_id || null }, { ok: 'Dodane' })) setF({ ...f, title: '', pilne: false }); };
+  // komu przypisano: osoby, które mają choć jedno zadanie na liście (do filtra)
+  const osoby = [...new Map(data.tasks.filter(t => t.assignee_id && t.assignee_id !== data.user.id).map(t => [t.assignee_id!, t.assignee_name ?? '?'])).entries()];
+  const widoczne = data.tasks.filter(t => ogr || kto === 'wszyscy' || (kto === 'moje' ? t.assignee_id === data.user.id || !t.assignee_id : t.assignee_id === kto));
   return (
     <div className="card pad dz-sec">
-      <h3 className="h">Zadania i przypomnienia</h3>
-      <form className="row mt8" onSubmit={e => { e.preventDefault(); if (title.trim()) add(); }}>
-        <input className="in" style={{ flex: 1 }} value={title} onChange={e => setTitle(e.target.value)} placeholder="Nowe zadanie, np. zamówić prowadnice" />
-        <Btn k="dodaj" cls="pri" disabled={!title.trim()} onClick={add}>Dodaj</Btn>
-      </form>
-      {!data.tasks.length ? <p className="meta">Na dziś nic. Zadania dodasz tutaj albo głosówką w Telegramie.</p> : <>
-        {[['', data.tasks.filter(t => t.day <= dzis())], ['Najbliższe dni', data.tasks.filter(t => t.day > dzis())]].map(([naglowek, lista]) => (lista as Task[]).length > 0 && <div key={naglowek as string}>
+      <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania i przypomnienia'}</h3>
+      {!ogr && <form className="zad-add mt8" onSubmit={e => { e.preventDefault(); if (f.title.trim()) add(); }}>
+        <input className="in grow" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" />
+        <select className="in sm auto" value={f.assignee_id} onChange={e => setF({ ...f, assignee_id: e.target.value })} aria-label="dla kogo">
+          <option value="">dla: nikt konkretny</option>
+          {data.ludzie.map(l => <option key={l.id} value={l.id}>dla: {l.id === data.user.id ? 'mnie' : l.name}</option>)}
+        </select>
+        <input className="in sm auto" type="date" value={f.day} onChange={e => setF({ ...f, day: e.target.value || dzis() })} aria-label="dzień" />
+        <label className="chk"><input type="checkbox" checked={f.pilne} onChange={e => setF({ ...f, pilne: e.target.checked })} /> pilne</label>
+        <Btn k="dodaj" cls="pri" disabled={!f.title.trim()} onClick={add}>Dodaj</Btn>
+      </form>}
+      {!ogr && (osoby.length > 0 || data.tasks.some(t => t.assignee_id === data.user.id)) && <div className="filters mt8">
+        <button className="chip" aria-pressed={kto === 'wszyscy'} onClick={() => setKto('wszyscy')}>Wszystkie</button>
+        <button className="chip" aria-pressed={kto === 'moje'} onClick={() => setKto('moje')}>Moje</button>
+        {osoby.map(([id, n]) => <button key={id} className="chip" aria-pressed={kto === id} onClick={() => setKto(id)}>{n}</button>)}
+      </div>}
+      {!widoczne.length ? <p className="meta">{ogr ? 'Nikt nic Ci nie zlecił na dziś.' : 'Na dziś nic. Zadania dodasz tutaj albo głosówką w Telegramie (np. „Marek, zajmij się dziś zleceniem Kowalskiego”).'}</p> : <>
+        {[['', widoczne.filter(t => t.day <= dzis())], ['Najbliższe dni', widoczne.filter(t => t.day > dzis())]].map(([naglowek, lista]) => (lista as Task[]).length > 0 && <div key={naglowek as string}>
         {naglowek && <h3 className="sec">{naglowek as string}</h3>}
         <ul className="tl-list mt12">
           {(lista as Task[]).map(t => (
-            <li key={t.id} className={'zrow' + (t.done_at ? ' done' : '') + (flash.has(t.id) ? ' flash' : '')}>
+            <li key={t.id} className={'zrow' + (t.done_at ? ' done' : '') + (t.pilne && !t.done_at ? ' pilne' : '') + (flash.has(t.id) ? ' flash' : '')}>
               <input type="checkbox" checked={!!t.done_at} onChange={e => act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked })} aria-label="zrobione" />
               <div className="grow">
                 <b>{t.day > dzis() && <span className="meta">{new Date(t.day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' })} · </span>}{t.starts_at && <span className="meta">{godz(t.starts_at)} · </span>}{t.title}</b>
                 {' '}
+                {t.pilne && !t.done_at && <span className="pill s-pilne">pilne</span>}{' '}
                 {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
-                {t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
-                {' '}<Powiazanie t={t} />
+                {!ogr && t.assignee_id && <span className="dla">dla: {t.assignee_id === data.user.id ? 'mnie' : t.assignee_name}</span>}
+                {!ogr && t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
+                {' '}<Powiazanie t={t} bezOfert={ogr} />
                 {t.note && <small className="pre">{t.note}</small>}
               </div>
-              <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>
+              {!ogr && <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>}
             </li>
           ))}
         </ul></div>)}
@@ -246,10 +264,11 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
               </div>
               <p className="big mt8">{d.tytul ?? p.summary}</p>
               <div className="meta">
+                {(d.dla || d.pilne) && <div>{d.pilne && <span className="pill s-pilne">pilne</span>} {d.dla && <>👤 dla: <b>{d.dla}</b></>}</div>}
                 {d.termin_iso && <div>🕒 {kiedy(d.termin_iso)}{d.termin_dokladny ? '' : ' (orientacyjnie)'}</div>}
                 {(d.klient?.imie_nazwisko || d.klient?.adres || d.klient?.telefon) && <div>👤 {[d.klient.imie_nazwisko, d.klient.telefon, d.klient.adres].filter(Boolean).join(', ')}</div>}
                 {d.kwota_zl != null && <div>💰 {new Intl.NumberFormat('pl-PL').format(d.kwota_zl)} zł</div>}
-                {d.zadania?.filter((z: any) => z?.tytul).length > 1 && <ol className="mt6">{d.zadania.filter((z: any) => z?.tytul).map((z: any, i: number) => <li key={i}>{z.tytul}{z.termin_iso ? ` · 🕒 ${kiedy(z.termin_iso)}` : ''}{z.opis ? <span className="meta"> – {z.opis}</span> : null}</li>)}</ol>}
+                {d.zadania?.filter((z: any) => z?.tytul).length > 1 && <ol className="mt6">{d.zadania.filter((z: any) => z?.tytul).map((z: any, i: number) => <li key={i}>{z.pilne && <span className="pill s-pilne">pilne</span>} {z.tytul}{z.dla ? ` · 👤 ${z.dla}` : ''}{z.termin_iso ? ` · 🕒 ${kiedy(z.termin_iso)}` : ''}{z.opis ? <span className="meta"> – {z.opis}</span> : null}</li>)}</ol>}
                 {d.pozycje?.length > 0 && <ul className="mt6">{d.pozycje.map((x: any, i: number) => <li key={i}>{x.ilosc ? x.ilosc + '× ' : ''}{x.nazwa}{x.wymiary ? ` (${x.wymiary})` : ''}{x.uwagi ? ` – ${x.uwagi}` : ''}</li>)}</ul>}
                 {d.opis && <p className="pre mt6">{d.opis}</p>}
               </div>

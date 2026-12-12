@@ -187,6 +187,26 @@ export const PRZYPADKI: Przypadek[] = [
     sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); const n = (d.dane.zadania ?? []).filter(z => z?.tytul).length; jest(n >= 4, `zadań ${n} zamiast 4`, o); return o; },
   },
   {
+    id: 'zadanie-dla-osoby', tytul: 'Zadanie dla osoby z zespołu', rodzaj: 'glos',
+    opis: '„Marek, zajmij się dziś priorytetowo zleceniem Kowalskiego” – zadanie dla Marka, pilne, na dziś, pod zleceniem nr 11.',
+    tekst: 'Marek zajmij się dzisiaj priorytetowo zleceniem dla Kowalskiego.',
+    kontekst: {
+      zespol: [{ name: 'Sławek', role: 'wlasciciel' }, { name: 'Ania', role: 'biuro' }, { name: 'Marek', role: 'zaklad' }, { name: 'Tomek', role: 'monter' }],
+      zlecenia: [{ nr: 11, stage: 'produkcja', name: 'Jan Kowalski', title: 'Rolety dzień-noc, 3 okna', pomiar: null, montaz: null }, { nr: 12, stage: 'wycena', name: 'Anna Nowak', title: 'Plisy', pomiar: null, montaz: null }],
+    },
+    sprawdz: (d) => {
+      const o: string[] = []; akcja(d, 'zadanie', o);
+      const z = (d.dane.zadania ?? []).find(z => z?.tytul) ?? d.dane;
+      const dla = String(z.dla || d.dane.dla || '');
+      jest(/marek/i.test(dla), `dla „${dla || 'nikogo'}” zamiast Marka`, o);
+      jest(!!(z.pilne || d.dane.pilne), 'nie oznaczył jako pilne', o);
+      jest(d.dane.nr_zlecenia === 11, `zlecenie ${d.dane.nr_zlecenia ?? 'brak'} zamiast 11`, o);
+      const t = dzienGodz(z.termin_iso ?? d.dane.termin_iso ?? null);
+      jest(!t || t.startsWith('14.12'), `termin ${t} zamiast dziś`, o);
+      return o;
+    },
+  },
+  {
     id: 'zadanie', tytul: 'Zwykłe zadanie', rodzaj: 'glos',
     opis: '„Jutro rano zadzwonić do hurtowni” – to nie oferta.',
     tekst: 'Jutro rano muszę zadzwonić do hurtowni w sprawie prowadnic.',

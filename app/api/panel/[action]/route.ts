@@ -22,7 +22,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     const owner = () => { if (u.role !== 'wlasciciel') throw new svc.UserError('Tylko właściciel może to zmienić.'); };
     // zakład: produkcja → gotowe do montażu; monter: termin montażu i „zamontowane”. Nic więcej.
     if (svc.ograniczona(u.role)) {
-      const ok = action === 'zlecenie-karta' || (u.role === 'zaklad'
+      const ok = action === 'zlecenie-karta' || (action === 'zadanie-odhacz' && await svc.czyMojeZadanie(org, String(b.id), u.id)) || (u.role === 'zaklad'
         ? action === 'zlecenie-etap' && ['produkcja', 'gotowe_do_montazu'].includes(b.stage)
         : (action === 'zlecenie-etap' && b.stage === 'zamontowane') || (action === 'zlecenie-termin' && b.rodzaj === 'montaz'));
       if (!ok) return json({ blad: 'Brak uprawnień do tej zmiany.' }, 403);

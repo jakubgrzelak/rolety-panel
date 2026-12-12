@@ -752,3 +752,11 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
 .zk-add{display:flex;gap:6px;flex-wrap:wrap}
 .zk-add .in.sm:first-child{flex:1 1 180px}
 .zk-add .in.sm.auto{flex:0 0 auto;width:auto}
+/* zadania dla osoby: pilne, „dla: X”, formularz z wyborem osoby */
+.s-pilne{background:var(--badbg);color:var(--bad);font-weight:700}
+.zrow.pilne{box-shadow:inset 3px 0 0 var(--bad)}
+.dla{display:inline-block;font-size:12px;font-weight:600;color:var(--acc);background:var(--accbg);border-radius:999px;padding:1px 8px;margin-right:4px}
+.zad-add{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.zad-add .grow{flex:1 1 220px;min-width:0}
+@media (max-width:640px){.zad-add .grow{flex-basis:100%}}
+.zad-add>select,.zad-add>input[type=date]{flex:0 0 auto;width:auto}

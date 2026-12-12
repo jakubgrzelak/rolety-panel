@@ -138,6 +138,6 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
   return <div className="dz">
     <div className="row between dz-top"><h2 className="mt0">Dziś</h2>
       <span className="meta">{new Date().toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
-    {rola === 'zaklad' ? sProdukcja : rola === 'monter' ? sMontaze : rola === 'wlasciciel' ? <>{sPomiary}{zadania}{sMaterial}{sMontaze}{sProdukcja}</> : <>{zadania}{sPomiary}{sMaterial}{sMontaze}{sProdukcja}</>}
+    {rola === 'zaklad' ? <>{zadania}{sProdukcja}</> : rola === 'monter' ? <>{zadania}{sMontaze}</> : rola === 'wlasciciel' ? <>{sPomiary}{zadania}{sMaterial}{sMontaze}{sProdukcja}</> : <>{zadania}{sPomiary}{sMaterial}{sMontaze}{sProdukcja}</>}
   </div>;
 }

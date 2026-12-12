@@ -20,14 +20,35 @@ export interface Dane {
   nr_zlecenia: number | null;
   nowy_status: string | null;
   rodzaj_terminu: string | null;  // dla akcji termin: pomiar / montaz
-  zadania?: { tytul: string | null; opis: string | null; termin_iso: string | null; termin_dokladny: boolean }[] | null;   // kilka niezależnych zadań z jednej wiadomości
+  zadania?: { tytul: string | null; opis: string | null; termin_iso: string | null; termin_dokladny: boolean; dla?: string | null; pilne?: boolean }[] | null;   // kilka niezależnych zadań z jednej wiadomości
+  dla?: string | null;            // dla akcji zadanie: imię osoby albo rola z listy ZESPÓŁ
+  pilne?: boolean;                // „priorytetowo”, „pilne”, „na już”
 }
+type Zad = NonNullable<Dane['zadania']>[number];
 
 /** Zadania z wiadomości: lista (gdy kilka niezależnych) albo jedno z pól tytul/opis/termin. */
-export const listaZadan = (d: Dane) => (d.zadania ?? []).filter(z => z?.tytul).length > 1
-  ? d.zadania!.filter(z => z?.tytul)
-  : [{ tytul: d.tytul ?? d.zadania?.[0]?.tytul ?? null, opis: d.opis, termin_iso: d.termin_iso ?? d.zadania?.[0]?.termin_iso ?? null, termin_dokladny: d.termin_dokladny }];
+export const listaZadan = (d: Dane): Zad[] => (d.zadania ?? []).filter(z => z?.tytul).length > 1
+  ? d.zadania!.filter(z => z?.tytul).map(z => ({ ...z, dla: z.dla || d.dla || null, pilne: !!(z.pilne || d.pilne) }))
+  : [{ tytul: d.tytul ?? d.zadania?.[0]?.tytul ?? null, opis: d.opis, termin_iso: d.termin_iso ?? d.zadania?.[0]?.termin_iso ?? null, termin_dokladny: d.termin_dokladny,
+       dla: d.dla || d.zadania?.[0]?.dla || null, pilne: !!(d.pilne || d.zadania?.[0]?.pilne) }];
+
+const ROLA_PL: Record<string, string[]> = { wlasciciel: ['szef', 'właściciel', 'wlasciciel'], biuro: ['biuro'], zaklad: ['zakład', 'zaklad', 'produkcja'], monter: ['monter', 'montażysta', 'montaż'] };
+const bezOgonkow = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').trim();
+/** Osoba z zespołu po imieniu („Marek”, „Marek (zakład)”) albo roli („zakład”, „monter”). Kilka pasujących = pytamy. */
+export async function znajdzOsobe(c: Tx, orgId: string, kto: string) {
+  const { rows } = await c.query<{ id: string; name: string; role: string }>(`select id, coalesce(nullif(name, ''), email) as name, role from users where org_id = $1`, [orgId]);
+  const k = bezOgonkow(kto.replace(/\(.*\)/, ''));
+  const imie = (n: string) => bezOgonkow(n.replace(/\(.*\)/, '')).split(/\s+/)[0];
+  let traf = rows.filter(u => bezOgonkow(u.name.replace(/\(.*\)/, '')) === k);
+  if (!traf.length) traf = rows.filter(u => imie(u.name) === k.split(/\s+/)[0]);
+  if (!traf.length) traf = rows.filter(u => (ROLA_PL[u.role] ?? []).some(r => bezOgonkow(r) === k));
+  const { UserError } = await import('./service.ts');
+  if (!traf.length) throw new UserError(`Nie znam w zespole osoby „${kto}”. Dodaj ją w panelu (Zespół) albo podaj inne imię.`);
+  if (traf.length > 1) throw new UserError(`„${kto}” pasuje do kilku osób: ${traf.map(u => u.name).join(', ')}. Napisz, o kogo chodzi.`);
+  return traf[0];
+}
 const dotyczy = (d: Dane) => d.nr_zlecenia ? `🔗 Zlecenie nr ${d.nr_zlecenia}` : d.nr_oferty ? `🔗 Oferta nr ${d.nr_oferty}` : null;
+const dlaKogo = (z: Zad) => [z.pilne ? '🔴 <b>PILNE</b>' : null, z.dla ? `👤 dla: <b>${esc(z.dla)}</b>` : null].filter(Boolean).join(' · ') || null;
 const kiedyZad = (z: { termin_iso: string | null; termin_dokladny: boolean }) => z.termin_iso ? `🕒 ${esc(kiedyPl(z.termin_iso))}${z.termin_dokladny ? '' : ' (godzina orientacyjna)'}` : null;
 
 const STATUS_OFERTY_PL: Record<string, string> = { wyslana: 'wysłana do klienta', przyjeta: 'przyjęta przez klienta ✅', odrzucona: 'odrzucona przez klienta' };
@@ -55,12 +76,12 @@ const klientTxt = (d: Dane) => [d.klient.imie_nazwisko, d.klient.telefon, d.klie
 
 export const AKCJE: Record<string, Akcja> = {
   zadanie: {
-    opis: 'Coś do zrobienia przez firmę (zadzwonić, zamówić, sprawdzić), z terminem albo bez. Kilka NIEZALEŻNYCH rzeczy w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”) = każda osobno w dane.zadania. Gdy zadanie dotyczy klienta / zlecenia z listy ZLECENIA, wpisz nr_zlecenia; gdy oferty z listy OTWARTE OFERTY (a nie ma zlecenia), nr_oferty.',
+    opis: 'Coś do zrobienia przez firmę (zadzwonić, zamówić, sprawdzić), z terminem albo bez. Kilka NIEZALEŻNYCH rzeczy w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”) = każda osobno w dane.zadania. Gdy zadanie dotyczy klienta / zlecenia z listy ZLECENIA, wpisz nr_zlecenia; gdy oferty z listy OTWARTE OFERTY (a nie ma zlecenia), nr_oferty. Polecenie dla osoby z listy ZESPÓŁ („Marek, zajmij się…”, „niech zakład…”) = zadanie z dla = imię z listy (albo rola); bez terminu = dziś.',
     brakuje: d => (listaZadan(d)[0]?.tytul ? null : 'Co dokładnie trzeba zrobić?'),
     podglad: d => {
       const lz = listaZadan(d);
-      if (lz.length > 1) return [`📝 <b>${lz.length} ${lz.length < 5 ? 'zadania' : 'zadań'}:</b>`, ...lz.map((z, i) => `${i + 1}. ${esc(z.tytul)}${z.termin_iso ? `\n    ${kiedyZad(z)}` : ''}${z.opis ? `\n    <i>${esc(z.opis)}</i>` : ''}`), linia('Klient', klientTxt(d)), dotyczy(d)].filter(Boolean).join('\n');
-      return [`📝 <b>Zadanie:</b> ${esc(lz[0].tytul)}`, kiedyZad(lz[0]), linia('Klient', klientTxt(d)), linia('Szczegóły', lz[0].opis), dotyczy(d)].filter(Boolean).join('\n');
+      if (lz.length > 1) return [`📝 <b>${lz.length} ${lz.length < 5 ? 'zadania' : 'zadań'}:</b>`, ...lz.map((z, i) => `${i + 1}. ${esc(z.tytul)}${dlaKogo(z) ? `\n    ${dlaKogo(z)}` : ''}${z.termin_iso ? `\n    ${kiedyZad(z)}` : ''}${z.opis ? `\n    <i>${esc(z.opis)}</i>` : ''}`), linia('Klient', klientTxt(d)), dotyczy(d)].filter(Boolean).join('\n');
+      return [`📝 <b>Zadanie:</b> ${esc(lz[0].tytul)}`, dlaKogo(lz[0]), kiedyZad(lz[0]) ?? `🕒 dziś`, linia('Klient', klientTxt(d)), linia('Szczegóły', lz[0].opis), dotyczy(d)].filter(Boolean).join('\n');
     },
     async wykonaj(c, k, d) {
       const lz = listaZadan(d);
@@ -68,17 +89,22 @@ export const AKCJE: Record<string, Akcja> = {
       const { rows: [zl] } = d.nr_zlecenia ? await c.query(`select id from orders where org_id = $1 and nr = $2`, [k.orgId, d.nr_zlecenia]) : { rows: [] };
       const { rows: [of] } = !zl && d.nr_oferty ? await c.query(`select id, order_id from offers where org_id = $1 and nr = $2`, [k.orgId, d.nr_oferty]) : { rows: [] };
       const powiaz = { order_id: zl?.id ?? of?.order_id ?? null, offer_id: of?.id ?? null };
+      // osoby sprawdzamy przed zapisem: nieznane albo dwuznaczne imię = komunikat, nic nie powstaje
+      const osoby = new Map<string, { id: string; name: string }>();
+      for (const z of lz) if (z.dla && !osoby.has(z.dla)) osoby.set(z.dla, await znajdzOsobe(c, k.orgId, z.dla));
       let pierwsze = '';
       for (const z of lz) {
         const day = z.termin_iso ? new Date(z.termin_iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' }) : dzis();
         const note = [klientTxt(d) && `Klient: ${klientTxt(d)}`, z.opis].filter(Boolean).join('\n');
         const id = await saveTask(k.orgId, k.actor, {
           title: z.tytul!, note, day, starts_at: z.termin_dokladny ? z.termin_iso : null, duration_min: lz.length > 1 ? null : d.czas_min, ...powiaz,
+          assignee_id: z.dla ? osoby.get(z.dla)!.id : null, pilne: !!z.pilne,
         }, 'telegram', c);
         pierwsze ||= id;
       }
       if (k.photoIds.length) await c.query(`update files set linked_type = 'task', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [k.orgId, k.photoIds, pierwsze]);
-      return { id: pierwsze, tekst: lz.length > 1 ? `Dodane do zadań (${lz.length}).` : 'Dodane do zadań.' };
+      const kto = [...new Set([...osoby.values()].map(o => o.name))];
+      return { id: pierwsze, tekst: (lz.length > 1 ? `Dodane do zadań (${lz.length}).` : 'Dodane do zadań.') + (kto.length ? ` Zobaczy: ${kto.join(', ')}.` : '') };
     },
   },
 

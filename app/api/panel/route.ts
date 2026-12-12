@@ -9,7 +9,7 @@ export async function GET() {
   return handle(async () => {
     const u = await currentUser();
     if (!u) return json({ blad: 'Zaloguj się.' }, 401);
-    const d = await dashboard(u.org_id, u.role);
+    const d = await dashboard(u.org_id, u.role, u.id);
     const own = u.role === 'wlasciciel';
     const ogr = ograniczona(u.role);
     const [team, chats, zdjecia, cennik] = await Promise.all([

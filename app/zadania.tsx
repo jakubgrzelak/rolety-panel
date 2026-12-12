@@ -6,9 +6,10 @@ import { Btn, api, dzis, godz, useP, type Task } from './ui.tsx';
 const dzienKrotko = (day: string) => new Date(day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' });
 
 /** Klikalna etykieta „Zlecenie nr 3 · Kowalski” / „Oferta 4 · Nowak” przy zadaniu. */
-export function Powiazanie({ t }: { t: Task }) {
+export function Powiazanie({ t, bezOfert }: { t: Task; bezOfert?: boolean }) {
   const { go } = useP();
   if (t.order_id && t.zl_nr != null) return <button className="link-chip" onClick={() => go('zlecenia', t.order_id!)} title="Otwórz zlecenie">🔗 Zlecenie nr {t.zl_nr}{t.zl_klient ? ` · ${t.zl_klient}` : ''}</button>;
+  if (t.offer_id && bezOfert) return <span className="link-chip">Oferta {t.of_nr ?? ''}{t.of_klient ? ` · ${t.of_klient}` : ''}</span>;
   if (t.offer_id) return <button className="link-chip" onClick={() => go('oferty', t.offer_id!)} title="Otwórz ofertę">🔗 Oferta {t.of_nr ?? '(szkic)'}{t.of_klient ? ` · ${t.of_klient}` : ''}</button>;
   return null;
 }
