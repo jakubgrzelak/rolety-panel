@@ -765,3 +765,19 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
 .zrow.pilne{background:var(--badbg);box-shadow:inset 4px 0 0 var(--bad);border-radius:8px;padding-left:12px}
 .zrow.pilne>.grow>b{color:var(--bad)}
 .pilne-licz{margin-left:10px;background:var(--bad);color:#fff;border-radius:999px;padding:2px 10px;font-size:12px;letter-spacing:.04em;vertical-align:middle}
+/* „dotyczy”: pole z podpowiedziami zleceń i ofert */
+.dot-pole{position:relative;flex:0 1 240px;min-width:180px}
+.dot-pole .in{width:100%}
+.dot-lista{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);margin:0;padding:4px;list-style:none;background:var(--surf);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);max-height:280px;overflow:auto;min-width:260px}
+.dot-lista button{display:block;width:100%;text-align:left;background:none;border:0;padding:8px 10px;border-radius:8px;font:inherit;color:inherit;cursor:pointer}
+.dot-lista button:hover,.dot-lista button:focus{background:var(--accbg)}
+.dot-wybrane{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--acc);background:var(--accbg);border-radius:999px;padding:5px 6px 5px 12px}
+.dot-wybrane button{border:0;background:none;color:inherit;font-size:16px;line-height:1;cursor:pointer;padding:0 4px}
+.zad-add.edycja{width:100%}
+.zad-add textarea{flex-basis:100%}
+.sec.late{color:var(--bad)}
+.row.wrap{flex-wrap:wrap;gap:8px}
+.zad-add textarea.in{flex:1 1 100%;order:20;min-height:56px}
+.zad-add.edycja>.btn{order:21}
+.chip .n{margin-left:6px}
+.dot-lista small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

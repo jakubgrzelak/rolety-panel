@@ -187,6 +187,14 @@ export async function listTasks(orgId: string, day = dzis(), dla?: { id: string;
               and not (t.day > $2 and t.done_at is not null)
             order by t.day, t.done_at is not null, t.pilne desc, t.starts_at nulls last, t.created_at`, dla ? [orgId, day, dla.id, dla.role] : [orgId, day]);
 }
+/** Zakładka „Zadania”: wszystkie otwarte (bez limitu dni) + zrobione w ostatnich 14 dniach. */
+export async function listTasksWszystkie(orgId: string) {
+  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, coalesce(nullif(u.name, ''), u.email) as assignee_name,
+                   (select coalesce(nullif(d.name, ''), d.email) from users d where d.org_id = t.org_id and d.email = t.done_by) as done_name, ${POWIAZANIA_SEL}
+            from tasks t left join users u on u.id = t.assignee_id ${POWIAZANIA_JOIN}
+            where t.org_id = $1 and t.dismissed_at is null and (t.done_at is null or t.done_at > now() - interval '14 days')
+            order by t.done_at is not null, t.day, t.pilne desc, t.starts_at nulls last, t.created_at limit 500`, [orgId]);
+}
 /** Czy zadanie jest dla tej osoby albo jej działu (zakład / monter odhaczają tylko swoje). */
 export async function czyMojeZadanie(orgId: string, id: string, userId: string, role: string) {
   return (await q(`select 1 from tasks where id = $1 and org_id = $2 and (assignee_id = $3 or assignee_role = $4)`, [id, orgId, userId, role])).length > 0;

@@ -3,7 +3,7 @@
 import { createContext, useContext } from 'react';
 
 // ---------- typy ----------
-export interface Task { id: string; title: string; note: string; day: string; starts_at: string | null; done_at: string | null; done_by: string | null; source: string; auto_key: string | null; assignee_name: string | null; assignee_id?: string | null; assignee_role?: string | null; done_name?: string | null; pilne?: boolean; order_id?: string | null; offer_id?: string | null; zl_nr?: number | null; zl_klient?: string; of_nr?: number | null; of_status?: string; of_klient?: string }
+export interface Task { id: string; title: string; note: string; day: string; starts_at: string | null; duration_min?: number | null; done_at: string | null; done_by: string | null; source: string; auto_key: string | null; assignee_name: string | null; assignee_id?: string | null; assignee_role?: string | null; done_name?: string | null; pilne?: boolean; order_id?: string | null; offer_id?: string | null; zl_nr?: number | null; zl_klient?: string; of_nr?: number | null; of_status?: string; of_klient?: string }
 export interface Proposal { id: string; input_kind: string; input_text: string; photo_ids: string[]; action: string; data: any; summary: string; status: 'czeka' | 'zatwierdzona' | 'odrzucona' | 'blad'; error: string | null; decided_by: string | null; decided_at: string | null; created_at: string; author: string | null }
 export interface Alert { id: string; kind: string; title: string; created_at: string; seen_at: string | null }
 export interface Member { id: string; email: string; name: string; role: string; last_login: string | null; link_valid_to: string | null }
@@ -38,7 +38,7 @@ export interface Data {
   user: { id: string; email: string; name: string; role: string; org: string };
   team: Member[]; chats: Chat[]; zdjecia: Record<string, string>; ludzie: Osoba[];
 }
-export type Tab = 'dzis' | 'oferty' | 'zlecenia' | 'klienci' | 'cennik' | 'propozycje' | 'zespol' | 'ustawienia';
+export type Tab = 'dzis' | 'zadania' | 'oferty' | 'zlecenia' | 'klienci' | 'cennik' | 'propozycje' | 'zespol' | 'ustawienia';
 export type Act = (key: string, action: string, payload: unknown, o?: { ok?: string; quiet?: boolean }) => Promise<any>;
 
 // ---------- czas i kwoty (Europe/Warsaw niezależnie od strefy przeglądarki) ----------

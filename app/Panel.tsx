@@ -7,7 +7,7 @@ import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
 import { Dzis } from './dzis.tsx';
 import { Znak } from './logo.tsx';
 import { Galeria } from './galeria.tsx';
-import { Powiazanie } from './zadania.tsx';
+import { DZIAL, Powiazanie, ZadanieForm } from './zadania.tsx';
 
 /** Dymek z pytaniem zamiast window.confirm(). „word” = trzeba wpisać słowo (np. USUŃ) przy nieodwracalnych. */
 function AskBox({ a, close }: { a: Ask; close: () => void }) {
@@ -136,7 +136,7 @@ export default function Panel() {
   const live = fresh.fails < 2;
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
   const tabs = (ogr ? [['dzis', 'Dziś', 0, ''], ['zlecenia', 'Zlecenia', 0, '']] : [
-    ['dzis', 'Dziś', dzisiaj.length, ''], ['oferty', 'Oferty', szkice.length, 'w'], ['zlecenia', 'Zlecenia', 0, ''], ['klienci', 'Klienci', 0, ''],
+    ['dzis', 'Dziś', dzisiaj.length, ''], ['zadania', 'Zadania', 0, ''], ['oferty', 'Oferty', szkice.length, 'w'], ['zlecenia', 'Zlecenia', 0, ''], ['klienci', 'Klienci', 0, ''],
     ['cennik', 'Cennik', 0, ''], ...(czeka.length || tab === 'propozycje' ? [['propozycje', 'Do zatwierdzenia', czeka.length, 'w']] : []),
     ...(data.owner ? [['zespol', 'Zespół', 0, '']] : []), ['ustawienia', 'Ustawienia', 0, ''],
   ]) as [Tab, string, number, string][];
@@ -171,7 +171,8 @@ export default function Panel() {
       {widoczna === 'zlecenia' && <Zlecenia d={data} flash={flash} />}
       {widoczna === 'klienci' && <Klienci d={data} />}
       {widoczna === 'cennik' && <CennikTab d={data} />}
-      {!['oferty', 'zlecenia', 'klienci', 'cennik'].includes(widoczna) && <main className="main">
+      {widoczna === 'zadania' && <ZadaniaTab data={data} flash={flash} />}
+      {!['oferty', 'zlecenia', 'klienci', 'cennik', 'zadania'].includes(widoczna) && <main className="main">
         {widoczna === 'dzis' && <Dzis d={data} zadania={<Zadania data={data} flash={flash} />} />}
         {widoczna === 'propozycje' && <Propozycje data={data} flash={flash} />}
         {widoczna === 'zespol' && data.owner && <Zespol data={data} />}
@@ -184,68 +185,112 @@ export default function Panel() {
 }
 
 // ---------- Dziś: zadania (część zakładki „Dziś” dla właściciela i biura) ----------
-const DZIAL: Record<string, string> = { zaklad: 'cały zakład', monter: 'wszyscy monterzy', biuro: 'całe biuro', wlasciciel: 'szef' };
-function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
+/** Jeden wiersz zadania (Dziś i zakładka Zadania): odhaczanie, pilne, dla kogo, powiązanie, edycja. */
+function WierszZadania({ t, data, flash }: { t: Task; data: Data; flash: Set<string> }) {
   const { act, ask } = useP();
+  const [edycja, setEdycja] = useState(false);
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
-  const [f, setF] = useState({ title: '', day: dzis(), assignee_id: '', pilne: false });
-  const [kto, setKto] = useState<'wszyscy' | 'moje' | string>('wszyscy');
-  // w select: osoba (id) albo cały dział („rola:zaklad”)
-  const add = async () => {
-    const rola = f.assignee_id.startsWith('rola:') ? f.assignee_id.slice(5) : null;
-    if (await act('dodaj', 'zadanie', { ...f, assignee_id: rola ? null : f.assignee_id || null, assignee_role: rola }, { ok: 'Dodane' })) setF({ ...f, title: '', pilne: false });
-  };
-  const dzialy = (['zaklad', 'monter', 'biuro'] as const).filter(r => data.ludzie.some(l => l.role === r));
-  const dlaKogo = (t: Task) => t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_id === data.user.id ? 'mnie' : t.assignee_name;
-  // filtr: osoby i działy, które mają choć jedno zadanie na liście
-  const osoby = [...new Map(data.tasks.filter(t => (t.assignee_id && t.assignee_id !== data.user.id) || t.assignee_role).map(t => [t.assignee_role ? 'rola:' + t.assignee_role : t.assignee_id!, dlaKogo(t) ?? '?'])).entries()];
-  const widoczne = data.tasks.filter(t => ogr || kto === 'wszyscy' || (kto === 'moje' ? t.assignee_id === data.user.id || (!t.assignee_id && !t.assignee_role)
-    : kto.startsWith('rola:') ? t.assignee_role === kto.slice(5) : t.assignee_id === kto));
+  const dlaKogo = t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_id === data.user.id ? 'mnie' : t.assignee_name;
+  if (edycja) return <li className="zrow"><ZadanieForm d={data} t={t} onDone={() => setEdycja(false)} /></li>;
+  return (
+    <li className={'zrow' + (t.done_at ? ' done' : '') + (t.pilne && !t.done_at ? ' pilne' : '') + (flash.has(t.id) ? ' flash' : '')}>
+      <input type="checkbox" checked={!!t.done_at} onChange={e => act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked })} aria-label="zrobione" />
+      <div className="grow">
+        <b>{t.day !== dzis() && <span className="meta">{new Date(t.day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' })} · </span>}{t.starts_at && <span className="meta">{godz(t.starts_at)} · </span>}{t.title}</b>
+        {' '}
+        {t.pilne && !t.done_at && <span className="pill s-pilne">PILNE</span>}{' '}
+        {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
+        {!ogr && (t.assignee_id || t.assignee_role) && <span className="dla">dla: {dlaKogo}</span>}
+        {ogr && t.assignee_role && <span className="dla">{DZIAL[t.assignee_role]}</span>}
+        {t.done_at && t.done_name && (t.assignee_role || !ogr) && <span className="meta"> ✓ zrobił(a): {t.done_name} </span>}
+        {!ogr && t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
+        {' '}<Powiazanie t={t} bezOfert={ogr} />
+        {t.note && <small className="pre">{t.note}</small>}
+      </div>
+      {!ogr && !t.done_at && <button className="btn xs" onClick={() => setEdycja(true)}>Edytuj</button>}
+      {!ogr && <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>}
+    </li>
+  );
+}
+
+/** Licznik pilnych na dziś i zaległych (przy nagłówku). */
+const LicznikPilnych = ({ lista }: { lista: Task[] }) => { const n = lista.filter(t => t.pilne && !t.done_at && t.day <= dzis()).length; return n > 0 ? <span className="pilne-licz">{n} {n < 5 ? 'pilne' : 'pilnych'}</span> : null; };
+
+/** Filtr „dla kogo”: Wszystkie / Moje / osoby i działy, które mają zadania. */
+function useFiltrKto(data: Data, lista: Task[]) {
+  const [kto, setKto] = useState('wszyscy');
+  const nazwa = (t: Task) => t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_name ?? '?';
+  const osoby = [...new Map(lista.filter(t => (t.assignee_id && t.assignee_id !== data.user.id) || t.assignee_role).map(t => [t.assignee_role ? 'rola:' + t.assignee_role : t.assignee_id!, nazwa(t)])).entries()];
+  const pasuje = (t: Task) => kto === 'wszyscy' || (kto === 'moje' ? t.assignee_id === data.user.id || (!t.assignee_id && !t.assignee_role)
+    : kto.startsWith('rola:') ? t.assignee_role === kto.slice(5) : t.assignee_id === kto);
+  const chipy = (osoby.length > 0 || lista.some(t => t.assignee_id === data.user.id)) && <>
+    <button className="chip" aria-pressed={kto === 'wszyscy'} onClick={() => setKto('wszyscy')}>Wszystkie</button>
+    <button className="chip" aria-pressed={kto === 'moje'} onClick={() => setKto('moje')}>Moje</button>
+    {osoby.map(([id, n]) => <button key={id} className="chip" aria-pressed={kto === id} onClick={() => setKto(id)}>{n}</button>)}
+  </>;
+  return { pasuje, chipy };
+}
+
+function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
+  const { go } = useP();
+  const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
+  const { pasuje, chipy } = useFiltrKto(data, data.tasks);
+  const widoczne = data.tasks.filter(t => ogr || pasuje(t));
   return (
     <div className="card pad dz-sec">
-      <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania i przypomnienia'}{(() => { const n = widoczne.filter(t => t.pilne && !t.done_at && t.day <= dzis()).length; return n > 0 && <span className="pilne-licz">{n} {n < 5 ? "pilne" : "pilnych"}</span>; })()}</h3>
-      {!ogr && <form className="zad-add mt8" onSubmit={e => { e.preventDefault(); if (f.title.trim()) add(); }}>
-        <input className="in grow" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" />
-        <select className="in sm auto" value={f.assignee_id} onChange={e => setF({ ...f, assignee_id: e.target.value })} aria-label="dla kogo">
-          <option value="">dla: nikt konkretny</option>
-          {dzialy.map(r => <option key={r} value={'rola:' + r}>dla: {DZIAL[r]}</option>)}
-          {data.ludzie.map(l => <option key={l.id} value={l.id}>dla: {l.id === data.user.id ? 'mnie' : l.name}</option>)}
-        </select>
-        <input className="in sm auto" type="date" value={f.day} onChange={e => setF({ ...f, day: e.target.value || dzis() })} aria-label="dzień" />
-        <label className="chk"><input type="checkbox" checked={f.pilne} onChange={e => setF({ ...f, pilne: e.target.checked })} /> pilne</label>
-        <Btn k="dodaj" cls="pri" disabled={!f.title.trim()} onClick={add}>Dodaj</Btn>
-      </form>}
-      {!ogr && (osoby.length > 0 || data.tasks.some(t => t.assignee_id === data.user.id)) && <div className="filters mt8">
-        <button className="chip" aria-pressed={kto === 'wszyscy'} onClick={() => setKto('wszyscy')}>Wszystkie</button>
-        <button className="chip" aria-pressed={kto === 'moje'} onClick={() => setKto('moje')}>Moje</button>
-        {osoby.map(([id, n]) => <button key={id} className="chip" aria-pressed={kto === id} onClick={() => setKto(id)}>{n}</button>)}
-      </div>}
+      <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania i przypomnienia'}<LicznikPilnych lista={widoczne} />
+        {!ogr && <button className="btn xs" style={{ float: 'right' }} onClick={() => go('zadania')}>Wszystkie zadania →</button>}</h3>
+      {!ogr && <div className="mt8"><ZadanieForm d={data} /></div>}
+      {!ogr && chipy && <div className="filters mt8">{chipy}</div>}
       {!widoczne.length ? <p className="meta">{ogr ? 'Nikt nic Ci nie zlecił na dziś.' : 'Na dziś nic. Zadania dodasz tutaj albo głosówką w Telegramie (np. „Marek, zajmij się dziś zleceniem Kowalskiego”).'}</p> : <>
         {[['', widoczne.filter(t => t.day <= dzis())], ['Najbliższe dni', widoczne.filter(t => t.day > dzis())]].map(([naglowek, lista]) => (lista as Task[]).length > 0 && <div key={naglowek as string}>
         {naglowek && <h3 className="sec">{naglowek as string}</h3>}
-        <ul className="tl-list mt12">
-          {(lista as Task[]).map(t => (
-            <li key={t.id} className={'zrow' + (t.done_at ? ' done' : '') + (t.pilne && !t.done_at ? ' pilne' : '') + (flash.has(t.id) ? ' flash' : '')}>
-              <input type="checkbox" checked={!!t.done_at} onChange={e => act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked })} aria-label="zrobione" />
-              <div className="grow">
-                <b>{t.day > dzis() && <span className="meta">{new Date(t.day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' })} · </span>}{t.starts_at && <span className="meta">{godz(t.starts_at)} · </span>}{t.title}</b>
-                {' '}
-                {t.pilne && !t.done_at && <span className="pill s-pilne">PILNE</span>}{' '}
-                {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
-                {!ogr && (t.assignee_id || t.assignee_role) && <span className="dla">dla: {dlaKogo(t)}</span>}
-                {ogr && t.assignee_role && <span className="dla">{DZIAL[t.assignee_role]}</span>}
-                {t.done_at && t.done_name && (t.assignee_role || !ogr) && <span className="meta"> ✓ zrobił(a): {t.done_name} </span>}
-                {!ogr && t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
-                {' '}<Powiazanie t={t} bezOfert={ogr} />
-                {t.note && <small className="pre">{t.note}</small>}
-              </div>
-              {!ogr && <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>}
-            </li>
-          ))}
-        </ul></div>)}
+        <ul className="tl-list mt12">{(lista as Task[]).map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul></div>)}
       </>}
     </div>
   );
+}
+
+// ---------- zakładka Zadania: wszystkie otwarte + zrobione 14 dni, filtry, szukanie ----------
+function ZadaniaTab({ data, flash }: { data: Data; flash: Set<string> }) {
+  const [lista, setLista] = useState<Task[] | null>(null);
+  const [rodzaj, setRodzaj] = useState<'otwarte' | 'pilne' | 'zalegle' | 'powiazane' | 'zrobione'>('otwarte');
+  const [q, setQ] = useState('');
+  // przeładowanie, gdy zmieniły się zadania w paczce panelu (odhaczenie, dodanie, odświeżenie na żywo)
+  const odcisk = data.tasks.map(t => t.id + (t.done_at ?? '') + t.title + t.day + (t.pilne ? 1 : 0) + (t.order_id ?? '') + (t.offer_id ?? '') + (t.assignee_id ?? '') + (t.assignee_role ?? '')).join('|');
+  useEffect(() => { api('zadania-wszystkie', {}).then(setLista).catch(() => setLista([])); }, [odcisk]);
+  const wszystkie = lista ?? [];
+  const { pasuje, chipy } = useFiltrKto(data, wszystkie);
+  const slowa = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const pokaz = wszystkie.filter(t => pasuje(t)
+    && (rodzaj === 'zrobione' ? !!t.done_at : !t.done_at)
+    && (rodzaj !== 'pilne' || t.pilne) && (rodzaj !== 'zalegle' || t.day < dzis()) && (rodzaj !== 'powiazane' || !!(t.order_id || t.offer_id))
+    && slowa.every(w => [t.title, t.note, t.zl_klient, t.of_klient, t.assignee_name, t.zl_nr, t.of_nr].join(' ').toLowerCase().includes(w)));
+  const otwarte = wszystkie.filter(t => !t.done_at);
+  const ile = { otwarte: otwarte.length, pilne: otwarte.filter(t => t.pilne).length, zalegle: otwarte.filter(t => t.day < dzis()).length, powiazane: otwarte.filter(t => t.order_id || t.offer_id).length, zrobione: wszystkie.length - otwarte.length };
+  const jutro = new Date(Date.now() + 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' });
+  const tydzien = new Date(Date.now() + 7 * 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' });
+  const grupy: [string, Task[]][] = rodzaj === 'zrobione' ? [['Zrobione w ostatnich 14 dniach', pokaz]] : [
+    ['Zaległe', pokaz.filter(t => t.day < dzis())], ['Dziś', pokaz.filter(t => t.day === dzis())], ['Jutro', pokaz.filter(t => t.day === jutro)],
+    ['Ten tydzień', pokaz.filter(t => t.day > jutro && t.day <= tydzien)], ['Później', pokaz.filter(t => t.day > tydzien)]];
+  const ETYK = { otwarte: 'Otwarte', pilne: 'Pilne', zalegle: 'Zaległe', powiazane: 'Ze zleceniem / ofertą', zrobione: 'Zrobione' } as const;
+  return <main className="main">
+    <div className="card pad dz-sec">
+      <h3 className="h">Nowe zadanie</h3>
+      <div className="mt8"><ZadanieForm d={data} /></div>
+    </div>
+    <div className="card pad dz-sec mt12">
+      <div className="row between wrap">
+        <h3 className="h">Zadania<LicznikPilnych lista={wszystkie} /></h3>
+        <input className="in sm" style={{ maxWidth: 280 }} value={q} onChange={e => setQ(e.target.value)} placeholder="Szukaj: tytuł, klient, nr" aria-label="szukaj zadań" />
+      </div>
+      <div className="filters mt8">{(Object.keys(ETYK) as (keyof typeof ETYK)[]).map(r => <button key={r} className="chip" aria-pressed={rodzaj === r} onClick={() => setRodzaj(r)}>{ETYK[r]}{ile[r] > 0 && <span className="n">{ile[r]}</span>}</button>)}</div>
+      {chipy && <div className="filters">{chipy}</div>}
+      {!lista ? <span className="sk" style={{ height: 120 }} /> : !pokaz.length ? <p className="meta mt12">Nic tu nie ma{q ? ' dla tego wyszukiwania' : ''}.</p>
+        : grupy.filter(([, l]) => l.length).map(([n, l]) => <div key={n}><h3 className={'sec' + (n === 'Zaległe' ? ' late' : '')}>{n} <span className="meta">{l.length}</span></h3>
+          <ul className="tl-list mt8">{l.map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul></div>)}
+    </div>
+  </main>;
 }
 
 // ---------- Do zatwierdzenia: propozycje z Telegrama ----------
