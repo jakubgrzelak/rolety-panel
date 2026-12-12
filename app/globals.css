@@ -781,3 +781,5 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
 .zad-add.edycja>.btn{order:21}
 .chip .n{margin-left:6px}
 .dot-lista small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zk-list li.pilne{background:var(--badbg);box-shadow:inset 3px 0 0 var(--bad);border-radius:8px;padding:6px 8px}
+.zk-list li .dla,.zk-list li .pill{margin-left:6px}

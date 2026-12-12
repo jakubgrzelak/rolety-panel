@@ -212,7 +212,9 @@ export async function zadaniaDla(orgId: string, d: { order_id?: string; offer_id
     : `(t.offer_id = $2 or t.order_id = (select order_id from offers where org_id = $1 and id = $2))`;
   const id = d.order_id ?? d.offer_id;
   if (!id) throw new UserError('Brak zlecenia lub oferty.');
-  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, coalesce(nullif(u.name, ''), u.email) as assignee_name from tasks t left join users u on u.id = t.assignee_id
+  return q(`select t.*, to_char(t.day, 'YYYY-MM-DD') as day, coalesce(nullif(u.name, ''), u.email) as assignee_name,
+                   (select coalesce(nullif(d.name, ''), d.email) from users d where d.org_id = t.org_id and d.email = t.done_by) as done_name
+            from tasks t left join users u on u.id = t.assignee_id
             where t.org_id = $1 and ${warunek} and t.dismissed_at is null and (t.done_at is null or t.done_at > now() - interval '14 days')
             order by t.done_at is not null, t.day, t.pilne desc, t.starts_at nulls last, t.created_at`, [orgId, id]);
 }

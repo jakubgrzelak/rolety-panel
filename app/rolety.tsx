@@ -154,7 +154,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
       </>}
     </div>
 
-    {o.status !== 'szkic' && <ZadaniaKarty offerId={o.id} odswiez={o.updated_at} />}
+    {o.status !== 'szkic' && <ZadaniaKarty d={d} offerId={o.id} odswiez={o.updated_at} />}
 
     {o.photo_ids.length > 0 && <div className="sec"><h3>Zdjęcia z pomiaru</h3><Galeria urls={o.photo_ids.map(id => d.zdjecia[id])} /></div>}
 
@@ -310,7 +310,7 @@ function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number
         : <Btn k={'of' + z.id} cls="sm" onClick={async () => { const r = await act('of' + z.id, 'oferta-nowa', { client_id: z.client_id, order_id: z.id }); if (r?.id) go('oferty', r.id); }}>+ Zrób ofertę</Btn>}
     </div>}
 
-    {!ogr && <ZadaniaKarty orderId={z.id} odswiez={z.updated_at} />}
+    {!ogr && <ZadaniaKarty d={d} orderId={z.id} odswiez={z.updated_at} />}
 
     {karta?.zdjecia.length ? <div className="sec"><h3>Zdjęcia z pomiaru</h3>
       <Galeria urls={karta.zdjecia} /></div> : null}

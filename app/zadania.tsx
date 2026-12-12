@@ -15,29 +15,43 @@ export function Powiazanie({ t, bezOfert }: { t: Task; bezOfert?: boolean }) {
 }
 
 /** Sekcja „Zadania” w karcie zlecenia albo oferty: lista z odhaczaniem + szybkie dodanie (z terminem), od razu podpięte. */
-export function ZadaniaKarty({ orderId, offerId, odswiez }: { orderId?: string | null; offerId?: string | null; odswiez?: unknown }) {
+export function ZadaniaKarty({ d, orderId, offerId, odswiez }: { d: Data; orderId?: string | null; offerId?: string | null; odswiez?: unknown }) {
   const { act } = useP();
   const [lista, setLista] = useState<Task[] | null>(null);
-  const [f, setF] = useState({ title: '', day: dzis() });
+  const [f, setF] = useState({ title: '', day: dzis(), kto: '', pilne: false });
   const klucz = orderId ? { order_id: orderId } : { offer_id: offerId };
   const wczytaj = useCallback(() => api('zadania-dla', klucz).then(setLista).catch(() => setLista([])), [orderId, offerId]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { wczytaj(); }, [wczytaj, odswiez]);
   const k = 'zk' + (orderId ?? offerId);
+  const dzialy = (['zaklad', 'monter', 'biuro'] as const).filter(r => d.ludzie.some(l => l.role === r));
+  const dlaKogo = (t: Task) => t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_id === d.user.id ? 'mnie' : t.assignee_name;
   const dodaj = async () => {
     if (!f.title.trim()) return;
-    if (await act(k, 'zadanie', { title: f.title, day: f.day, order_id: orderId ?? undefined, offer_id: offerId ?? undefined }, { ok: 'Zadanie dodane' })) { setF({ title: '', day: dzis() }); wczytaj(); }
+    const rola = f.kto.startsWith('rola:') ? f.kto.slice(5) : null;
+    if (await act(k, 'zadanie', { title: f.title, day: f.day, pilne: f.pilne, assignee_id: rola ? null : f.kto || null, assignee_role: rola, order_id: orderId ?? undefined, offer_id: offerId ?? undefined }, { ok: 'Zadanie dodane' })) {
+      setF({ ...f, title: '', pilne: false }); wczytaj();
+    }
   };
   return <div className="sec"><h3>Zadania{lista && lista.filter(t => !t.done_at).length > 0 && <span className="ccount">{lista.filter(t => !t.done_at).length}</span>}</h3>
     {!lista ? <span className="sk" style={{ height: 40 }} /> : lista.length > 0 && <ul className="zk-list">{lista.map(t =>
-      <li key={t.id} className={t.done_at ? 'done' : ''}>
+      <li key={t.id} className={(t.done_at ? 'done' : '') + (t.pilne && !t.done_at ? ' pilne' : '')}>
         <input type="checkbox" checked={!!t.done_at} aria-label="zrobione" onChange={async e => { await act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked }); wczytaj(); }} />
         <div className="grow"><span className={'meta' + (t.day < dzis() && !t.done_at ? ' late' : '')}>{t.day === dzis() ? 'dziś' : dzienKrotko(t.day)}{t.starts_at ? ` ${godz(t.starts_at)}` : ''} · </span>{t.title}
+          {' '}{t.pilne && !t.done_at && <span className="pill s-pilne">PILNE</span>}
+          {(t.assignee_id || t.assignee_role) && <span className="dla">dla: {dlaKogo(t)}</span>}
+          {t.done_at && t.done_name && <span className="meta"> ✓ {t.done_name}</span>}
           {t.source === 'regula' && <span className="ai">AUTO</span>}{t.source === 'telegram' && <span className="ai">TELEGRAM</span>}
           {t.note && <small className="pre">{t.note}</small>}</div>
       </li>)}</ul>}
     <form className="zk-add" onSubmit={e => { e.preventDefault(); dodaj(); }}>
       <input className="in sm" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zadzwonić w sprawie koloru" aria-label="Nowe zadanie" />
+      <select className="in sm auto" value={f.kto} onChange={e => setF({ ...f, kto: e.target.value })} aria-label="dla kogo">
+        <option value="">dla: nikt konkretny</option>
+        {dzialy.map(r => <option key={r} value={'rola:' + r}>dla: {DZIAL[r]}</option>)}
+        {d.ludzie.map(l => <option key={l.id} value={l.id}>dla: {l.id === d.user.id ? 'mnie' : l.name}</option>)}
+      </select>
       <input className="in sm auto" type="date" value={f.day} onChange={e => setF({ ...f, day: e.target.value })} aria-label="Dzień" />
+      <label className="chk"><input type="checkbox" checked={f.pilne} onChange={e => setF({ ...f, pilne: e.target.checked })} /> pilne</label>
       <Btn k={k} cls="pri sm" disabled={!f.title.trim()} onClick={dodaj}>Dodaj</Btn>
     </form>
   </div>;
