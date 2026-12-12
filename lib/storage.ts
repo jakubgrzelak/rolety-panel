@@ -2,6 +2,7 @@
 // Klucz service_role tylko na serwerze. Ścieżka: <org_id>/<rrrr-mm>/<uuid>.<roz>
 import { randomUUID } from 'node:crypto';
 import { q } from './db.ts';
+import { zmniejsz } from './zdjecia.ts';
 
 const cfg = () => {
   const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -11,8 +12,10 @@ const cfg = () => {
 export const storageDostepny = () => !!(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 const enc = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
-export async function upload(orgId: string, buf: Buffer, mime: string, meta: { createdBy: string; tgFileId?: string; mediaGroup?: string | null }) {
+/** Zapis zdjęcia (najpierw zmniejszone do ~0,5 MB). Zwraca też zapisany plik, żeby dalej (AI) szła już mniejsza wersja. */
+export async function upload(orgId: string, oryginal: Buffer, mimeOryg: string, meta: { createdBy: string; tgFileId?: string; mediaGroup?: string | null }) {
   const { url, key, bucket } = cfg();
+  const { buf, mime } = mimeOryg.startsWith('image/') ? await zmniejsz(oryginal, mimeOryg) : { buf: oryginal, mime: mimeOryg };
   const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
   const path = `${orgId}/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.${ext}`;
   const r = await fetch(`${url}/storage/v1/object/${bucket}/${enc(path)}`, {
@@ -24,7 +27,7 @@ export async function upload(orgId: string, buf: Buffer, mime: string, meta: { c
   const [f] = await q<{ id: string }>(`insert into files (org_id, path, mime, bytes, tg_file_id, media_group, created_by)
                                        values ($1,$2,$3,$4,$5,$6,$7) returning id`,
     [orgId, path, mime, buf.length, meta.tgFileId ?? null, meta.mediaGroup ?? null, meta.createdBy]);
-  return { id: f.id, path };
+  return { id: f.id, path, buf, mime };
 }
 
 /** Podpisane linki do podglądu w panelu (tylko pliki tej firmy). */

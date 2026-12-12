@@ -180,7 +180,8 @@ export async function obsluzUpdate(u: any) {
       if (!storageDostepny()) return void send(chatId, 'Zapisywanie zdjęć nie jest skonfigurowane (Supabase Storage).');
       const f = await download(foto.file_id);
       const mime = foto.mime_type ?? 'image/jpeg';
-      zdjecie = { id: (await upload(ctx.org_id, f.buf, mime, { createdBy: actor(ctx), tgFileId: foto.file_unique_id, mediaGroup: m.media_group_id ?? null })).id, buf: f.buf, mime };
+      const z = await upload(ctx.org_id, f.buf, mime, { createdBy: actor(ctx), tgFileId: foto.file_unique_id, mediaGroup: m.media_group_id ?? null });
+      zdjecie = { id: z.id, buf: z.buf, mime: z.mime };
     }
     // 2. głos → tekst (druga próba przy błędzie)
     let wejscie = tekst, rodzaj: 'glos' | 'tekst' | 'zdjecie' = foto ? 'zdjecie' : 'tekst';
