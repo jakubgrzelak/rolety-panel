@@ -62,7 +62,8 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
 }
 
 // ---------- PDF ----------
-const NAVY = rgb(0x17 / 255, 0x28 / 255, 0x4a / 255), TEAL = rgb(0x0f / 255, 0x7c / 255, 0x8a / 255), SOFT = rgb(0.36, 0.40, 0.46), LINE = rgb(0.89, 0.9, 0.92), BG = rgb(0.96, 0.97, 0.98);
+// barwy Wertikal: grafit + limonkowa zieleń
+const GRAFIT = rgb(0x2a / 255, 0x2c / 255, 0x2e / 255), LIME = rgb(0xa4 / 255, 0xc9 / 255, 0x3d / 255), SOFT = rgb(0.36, 0.40, 0.46), LINE = rgb(0.89, 0.9, 0.92), BG = rgb(0.96, 0.97, 0.98);
 let fonty: Promise<[Uint8Array, Uint8Array]> | null = null;
 const wczytajFonty = () => (fonty ??= Promise.all(['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf'].map(f => readFile(path.join(process.cwd(), 'assets', 'fonts', f)).then(b => new Uint8Array(b)))) as Promise<[Uint8Array, Uint8Array]>);
 
@@ -94,9 +95,10 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
   };
 
   // nagłówek
-  page.drawRectangle({ x: 0, y: H - 92, width: W, height: 92, color: NAVY });
-  txt(s.firm_name || 'Oferta', M, H - 44, { f: FB, size: 20, color: rgb(1, 1, 1) });
-  txt([s.address, s.phone].filter(Boolean).join('  ·  '), M, H - 64, { size: 9.5, color: rgb(0.85, 0.89, 0.95) });
+  page.drawRectangle({ x: 0, y: H - 92, width: W, height: 92, color: GRAFIT });
+  znak(page, M, H - 46, 0.95);
+  txt(s.firm_name || 'Oferta', M + 44, H - 44, { f: FB, size: 20, color: rgb(1, 1, 1) });
+  txt([s.address, s.phone].filter(Boolean).join('  ·  '), M + 44, H - 64, { size: 9.5, color: rgb(0.85, 0.89, 0.95) });
   txt(`OFERTA nr ${numerOferty(o)}`, W - M, H - 44, { f: FB, size: 14, color: rgb(1, 1, 1), right: true });
   txt(`z dnia ${dataPl(new Date(o.approved_at ?? Date.now()))}  ·  ważna do ${dataPl(waznaDo(o, s))}`, W - M, H - 64, { size: 9.5, color: rgb(0.85, 0.89, 0.95), right: true });
   y = H - 124;
@@ -148,9 +150,9 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
   suma('Razem netto', kwota(w.netto));
   suma(`VAT ${o.vat_pct}%`, kwota(w.vat));
   y -= 10;
-  page.drawRectangle({ x: W - M - 210, y: y - 8, width: 216, height: 26, color: TEAL });
-  txt('DO ZAPŁATY', W - M - 200, y, { f: FB, size: 10.5, color: rgb(1, 1, 1) });
-  txt(kwota(w.brutto), W - M, y, { f: FB, size: 12.5, color: rgb(1, 1, 1), right: true });
+  page.drawRectangle({ x: W - M - 210, y: y - 8, width: 216, height: 26, color: LIME });
+  txt('DO ZAPŁATY', W - M - 200, y, { f: FB, size: 10.5, color: GRAFIT });
+  txt(kwota(w.brutto), W - M, y, { f: FB, size: 12.5, color: GRAFIT, right: true });
   y -= 40;
 
   const uwagi = [w.do_uzupelnienia ? 'Pozycje „do ustalenia” zostaną wycenione po potwierdzeniu szczegółów.' : '', o.uwagi, s.oferta_stopka].filter(Boolean).join('\n');
@@ -168,4 +170,13 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
     txt(`strona ${i + 1} z ${pages.length}`, W - M, 26, { size: 8, color: SOFT, right: true });
   });
   return doc.save();
+}
+
+/** Znak Wertikal (koło z listwami) na grafitowym tle nagłówka. (x, y) = lewa krawędź koła i jego środek w pionie. */
+function znak(page: PDFPage, x: number, cy: number, k: number) {
+  const r = 18 * k, cx = x + r;
+  page.drawCircle({ x: cx, y: cy, size: r, color: LIME });
+  page.drawRectangle({ x: x + 14 * k, y: cy - 10.2 * k, width: 24 * k, height: 19.2 * k, color: GRAFIT });   // wycięcie
+  for (const [dy, w] of [[-6.6, 18], [-1, 20], [4.6, 18]] as const)
+    page.drawRectangle({ x: x + 16 * k, y: cy - (dy + 3.2) * k, width: w * k, height: 3.2 * k, color: LIME });
 }

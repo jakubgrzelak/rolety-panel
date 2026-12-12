@@ -1,9 +1,9 @@
-/* VOICE spokojne narzędzie recepcji: kto przychodzi, kto potwierdził, kogo trzeba dopytać
-   COLOUR atrament #17202e na chłodnej bieli; granatowy nagłówek; teal akcent; amber czeka; czerwony brak odpowiedzi
+/* VOICE spokojne narzędzie firmy roletowej Wertikal: co dziś, co czeka, co dalej
+   COLOUR barwy Wertikal: grafitowy nagłówek, limonkowa zieleń (#A4C93D) na przyciskach i znaku; oliwkowa zieleń jako tekst akcentu (czytelna na bieli); amber czeka; czerwony brak odpowiedzi
    LAYOUT nagłówek + KPI; zakładki; grafik/tabela po lewej, karta wizyty po prawej (na telefonie wysuwana od dołu) */
 :root{color-scheme:light dark;
 --bg:light-dark(#f5f6f8,#0e1116);--surf:light-dark(#fff,#161a21);--surf2:light-dark(#fafbfc,#1b2029);--ink:light-dark(#17202e,#e6eaf1);--soft:light-dark(#5d6776,#9aa4b4);--line:light-dark(#e3e6eb,#272d38);
---acc:light-dark(#0f7c8a,#4cc3d1);--accbg:light-dark(#e4f3f5,#122c31);--head:#17284a;--head2:#1f3a66;
+--acc:light-dark(#56730f,#b5d64f);--accbg:light-dark(#f1f7e0,#232b12);--lime:#A4C93D;--lime2:#93b731;--grafit:#26282a;--head:#2a2c2e;--head2:#45484b;
 --ok:light-dark(#0b7a43,#3ecb83);--okbg:light-dark(#e5f5ec,#12301f);--warn:light-dark(#985300,#f0a63a);--warnbg:light-dark(#fff3dc,#33260f);--bad:light-dark(#c22626,#ff6b6b);--badbg:light-dark(#fdeceb,#3a1717);
 --blue:light-dark(#2457d6,#7ea2ff);--bluebg:light-dark(#ebf0ff,#1a2442);--vio:light-dark(#6b3fc4,#b79cff);--viobg:light-dark(#f1ebff,#2a1f45);--graybg:light-dark(#eef0f3,#222833);
 --t1:light-dark(#dbeafe,#1c2c4d);--t1b:light-dark(#2457d6,#7ea2ff);--t2:light-dark(#ede4ff,#2a1f45);--t2b:light-dark(#6b3fc4,#b79cff);--t3:light-dark(#dcf3ea,#123024);--t3b:light-dark(#0b7a43,#3ecb83);
@@ -22,7 +22,8 @@ h2,h3{font-weight:700}
 /* nagłówek */
 .top{background:linear-gradient(100deg,var(--head),var(--head2));color:#fff;padding:12px max(16px,2vw) 0}
 .bar{display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap}
-.wm{font:600 21px/1 Georgia,"Times New Roman",serif;letter-spacing:.04em}
+.wm{display:flex;align-items:center;gap:10px;font:800 23px/1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;letter-spacing:-.01em}
+.wm .nm{display:block}
 .wm small{display:block;font:500 10.5px/1.6 system-ui,sans-serif;letter-spacing:.18em;opacity:.75;margin-top:3px;text-transform:uppercase}
 .tag{font-size:11.5px;font-weight:700;letter-spacing:.04em;background:#f0a63a;color:#2a1a00;border-radius:99px;padding:3px 10px}
 .tag.live{background:#c22626;color:#fff}
@@ -37,7 +38,7 @@ h2,h3{font-weight:700}
 .hb{border:1px solid rgb(255 255 255/.3);background:none;color:#fff;border-radius:9px;padding:4px 12px;font-weight:600;font-size:13px;min-height:32px;transition:background .15s}
 .hb:hover{background:rgb(255 255 255/.12)}
 .hb.pri{background:#fff;color:var(--head);border-color:#fff}
-.hb.pri:hover{background:#e8eef9}
+.hb.pri:hover{background:#eef3e0}
 .kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;margin-top:12px;border-top:1px solid rgb(255 255 255/.15)}
 .kpi{padding:10px 4px 12px;border:0;background:none;color:inherit;text-align:left;border-radius:8px;transition:background .15s}
 button.kpi:hover{background:rgb(255 255 255/.07)}
@@ -102,8 +103,8 @@ small.bad,.bad{color:var(--bad)}
 .btn:active:not(:disabled){transform:translateY(1px)}
 .btn:disabled{opacity:.5}
 .btn.busy{opacity:.85}
-.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
-.btn.pri:hover:not(:disabled){filter:brightness(1.08)}
+.btn.pri{background:var(--lime);border-color:var(--lime);color:var(--grafit)}
+.btn.pri:hover:not(:disabled){background:var(--lime2);border-color:var(--lime2)}
 .btn.ok{border-color:var(--ok);color:var(--ok)}.btn.bad{border-color:var(--bad);color:var(--bad)}
 .btn.sm{min-height:30px;padding:3px 10px;font-size:12.5px}
 .btn.xs{min-height:26px;padding:1px 8px;font-size:11.5px;border-radius:7px}
@@ -240,7 +241,8 @@ code{background:var(--graybg);padding:1px 5px;border-radius:5px;font-size:12.5px
 /* logowanie */
 .login{min-height:100dvh;display:grid;place-items:center;padding:16px;background:linear-gradient(140deg,var(--head),var(--head2))}
 .login .card{width:min(360px,100%);padding:26px 24px;display:flex;flex-direction:column;gap:12px}
-.login h1{margin:0 0 6px;font:600 24px/1.1 Georgia,"Times New Roman",serif}
+.login h1{margin:0 0 6px;display:flex;align-items:center;gap:12px;font:800 27px/1.1 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:light-dark(var(--grafit),var(--ink))}
+.login h1 span{display:block}
 .login h1 small{display:block;font:500 11px/1.8 system-ui,sans-serif;letter-spacing:.18em;color:var(--soft);text-transform:uppercase}
 .login label{display:flex;flex-direction:column;gap:4px;font-size:12.5px;font-weight:600;color:var(--soft)}
 .login input{border:1.5px solid var(--line);border-radius:9px;background:var(--surf);padding:8px 10px;font-size:15px}
@@ -331,7 +333,7 @@ input.tc{margin:2px 0 0;width:15px;height:15px;flex:none;accent-color:var(--acc)
 .finbar:hover{border-color:var(--acc)}
 .finbar .fl{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--soft);font-weight:650}
 .meter{flex:1 1 120px;min-width:80px;max-width:320px;height:8px;border-radius:99px;background:var(--graybg);overflow:hidden;display:inline-block}
-.meter i{display:block;height:100%;border-radius:99px;background:var(--acc);transition:width .4s}
+.meter i{display:block;height:100%;border-radius:99px;background:var(--lime);transition:width .4s}
 .finbar.ok .meter i,.meter i.ok{background:var(--ok)}.finbar.warn .meter i,.meter i.warn{background:var(--warn)}.finbar.bad .meter i,.meter i.bad{background:var(--bad)}
 .finbar .pc{font-variant-numeric:tabular-nums}
 .meter.big{display:block;max-width:none;height:12px}
@@ -723,3 +725,5 @@ select.in{--strzalka:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/200
   appearance:none;-webkit-appearance:none;padding-right:34px;text-overflow:ellipsis;background-image:var(--strzalka);background-repeat:no-repeat;background-position:right 12px center;background-size:12px 8px}
 select.in.sm,select.in.sm.auto{padding-right:26px;background-position:right 9px center;background-size:10px 7px}
 select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-repeat:no-repeat;background-position:right 9px center;background-size:10px 7px}
+/* telefon: liczby w nagłówku przewijane w poziomie (reguła wyżej dla ≤1000px nie może tego nadpisać) */
+@media (max-width:640px){.kpis{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(104px,1fr)}}

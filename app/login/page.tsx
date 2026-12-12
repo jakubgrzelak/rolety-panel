@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { Znak } from '../logo.tsx';
 
 export default function Login() {
   const [error, setError] = useState('');
@@ -18,7 +19,7 @@ export default function Login() {
   return (
     <main className="login">
       <form onSubmit={submit} className="card">
-        <h1>Panel firmy<small>logowanie</small></h1>
+        <h1><Znak size={40} /><span>Wertikal<small>panel firmy · logowanie</small></span></h1>
         <label>E-mail<input name="email" type="email" autoComplete="username" required autoFocus /></label>
         <label>Hasło<input name="password" type="password" autoComplete="current-password" required /></label>
         {error && <p className="err">{error}</p>}

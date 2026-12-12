@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Btn, P, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, zl, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
 import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
 import { Dzis } from './dzis.tsx';
+import { Znak } from './logo.tsx';
 
 /** Dymek z pytaniem zamiast window.confirm(). „word” = trzeba wpisać słowo (np. USUŃ) przy nieodwracalnych. */
 function AskBox({ a, close }: { a: Ask; close: () => void }) {
@@ -143,7 +144,7 @@ export default function Panel() {
     <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel }}>
       <header className="top">
         <div className="bar">
-          <div className="wm">{data.settings.firm_name || data.user.org}<small>rolety · panel firmy</small></div>
+          <div className="wm"><Znak /><span className="nm">{data.settings.firm_name || data.user.org}<small>panel firmy</small></span></div>
           {data.settings.test_mode && <span className="tag">TRYB TESTOWY</span>}
           <div className="conn">
             <span className="ci live"><span className={'dot sm' + (live ? ' pulse' : ' off')} />{live ? 'na żywo' : 'brak połączenia'}</span>
