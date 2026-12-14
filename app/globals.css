@@ -783,3 +783,42 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
 .dot-lista small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .zk-list li.pilne{background:var(--badbg);box-shadow:inset 3px 0 0 var(--bad);border-radius:8px;padding:6px 8px}
 .zk-list li .dla,.zk-list li .pill{margin-left:6px}
+/* ---------- zadania: minimalna lista (opcja A) ---------- */
+.zl-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.zl-head .h{margin:0}
+.zl-count{font-weight:500;letter-spacing:0;text-transform:none;color:var(--soft)}
+.zl-seg{display:inline-flex;flex-wrap:wrap;background:var(--bg2,var(--graybg));border-radius:10px;padding:3px;gap:2px}
+.zl-seg button{border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:var(--soft);padding:5px 12px;border-radius:8px;cursor:pointer}
+.zl-seg button[aria-selected=true]{background:var(--surf);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.zl-add{display:flex;align-items:center;gap:10px;border:1px dashed var(--line2,var(--line));border-radius:12px;padding:4px 14px;margin:14px 0 4px;color:var(--soft)}
+.zl-add input{flex:1;border:0;background:none;font:inherit;padding:8px 0;color:var(--ink);outline:none}
+.zl-add:focus-within{border-color:var(--acc);border-style:solid}
+.zl-plus{font-size:18px;color:var(--soft)}
+.zad-add.zl-add-open{margin:14px 0 4px;padding:12px;border:1px solid var(--acc);border-radius:12px}
+.zl-list{list-style:none;margin:0;padding:0}
+.zl-row{display:flex;align-items:flex-start;gap:12px;padding:11px 2px;border-bottom:1px solid var(--line)}
+.zl-list:last-of-type .zl-row:last-child{border-bottom:0}
+.zl-cb{width:20px;height:20px;margin:2px 0 0;flex:0 0 auto;accent-color:var(--acc);cursor:pointer}
+.zl-row.pilne .zl-cb{outline:2px solid var(--bad);outline-offset:1px;border-radius:4px}
+.zl-body{flex:1;min-width:0;cursor:pointer}
+.zl-t{font-weight:600;line-height:1.35}
+.zl-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-right:8px;vertical-align:2px}
+.zl-m{font-size:13px;color:var(--soft);margin-top:2px}
+.zl-sep{opacity:.6}
+.zl-pilne{color:var(--bad);text-transform:uppercase;font-size:12px;letter-spacing:.04em}
+.zl-late{color:var(--bad)}
+.zl-link{border:0;background:none;padding:0;font:inherit;color:var(--acc);font-weight:600;cursor:pointer}
+.zl-link:hover{text-decoration:underline}
+.zl-row.done .zl-t{text-decoration:line-through;color:var(--soft);font-weight:500}
+.zl-menu{border:0;background:none;color:var(--soft);font-size:18px;letter-spacing:1px;line-height:1;padding:2px 6px;border-radius:8px;cursor:pointer;opacity:.6}
+.zl-menu:hover,.zl-row.open .zl-menu{opacity:1;background:var(--graybg)}
+.zl-more{margin-top:8px;padding:10px 12px;background:var(--graybg);border-radius:10px;cursor:default}
+.zl-more p{margin:0 0 8px}
+.zl-day{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--soft);margin:18px 0 2px}
+.zl-all{display:block;margin:12px 0 0 auto;border:0;background:none;font:inherit;font-size:13px;font-weight:600;color:var(--acc);cursor:pointer}
+.zl-row.flash{background:var(--accbg)}
+.zl-row.pilne .zl-cb{outline:0}
+.zl-late{font-weight:500}
+@media (max-width:640px){.zl-head .zl-seg{flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:none}.zl-seg button{white-space:nowrap}}
+
+.zl-seg{display:inline-flex;width:auto}.zl-seg button{flex:0 0 auto}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Btn, api, dzis, godz, useP, type Data, type Task } from './ui.tsx';
 
-const dzienKrotko = (day: string) => new Date(day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' });
+const dzienKrotko = (day: string) => new Date(day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' }).replace(',', '');
 
 /** Klikalna etykieta „Zlecenie nr 3 · Kowalski” / „Oferta 4 · Nowak” przy zadaniu. */
 export function Powiazanie({ t, bezOfert }: { t: Task; bezOfert?: boolean }) {
@@ -33,16 +33,19 @@ export function ZadaniaKarty({ d, orderId, offerId, odswiez }: { d: Data; orderI
     }
   };
   return <div className="sec"><h3>Zadania{lista && lista.filter(t => !t.done_at).length > 0 && <span className="ccount">{lista.filter(t => !t.done_at).length}</span>}</h3>
-    {!lista ? <span className="sk" style={{ height: 40 }} /> : lista.length > 0 && <ul className="zk-list">{lista.map(t =>
-      <li key={t.id} className={(t.done_at ? 'done' : '') + (t.pilne && !t.done_at ? ' pilne' : '')}>
-        <input type="checkbox" checked={!!t.done_at} aria-label="zrobione" onChange={async e => { await act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked }); wczytaj(); }} />
-        <div className="grow"><span className={'meta' + (t.day < dzis() && !t.done_at ? ' late' : '')}>{t.day === dzis() ? 'dziś' : dzienKrotko(t.day)}{t.starts_at ? ` ${godz(t.starts_at)}` : ''} · </span>{t.title}
-          {' '}{t.pilne && !t.done_at && <span className="pill s-pilne">PILNE</span>}
-          {(t.assignee_id || t.assignee_role) && <span className="dla">dla: {dlaKogo(t)}</span>}
-          {t.done_at && t.done_name && <span className="meta"> ✓ {t.done_name}</span>}
-          {t.source === 'regula' && <span className="ai">AUTO</span>}{t.source === 'telegram' && <span className="ai">TELEGRAM</span>}
-          {t.note && <small className="pre">{t.note}</small>}</div>
-      </li>)}</ul>}
+    {!lista ? <span className="sk" style={{ height: 40 }} /> : lista.length > 0 && <ul className="zl-list">{lista.map(t => {
+      const pilne = t.pilne && !t.done_at, zalegle = t.day < dzis() && !t.done_at;
+      const meta = [pilne && <b className="zl-pilne">pilne</b>, zalegle ? <b className="zl-late">zaległe od {dzienKrotko(t.day)}</b> : <>{t.day === dzis() ? 'dziś' : dzienKrotko(t.day)}{t.starts_at ? ` ${godz(t.starts_at)}` : ''}</>,
+        (t.assignee_id || t.assignee_role) && <>{dlaKogo(t)}</>, t.done_at && t.done_name && <>zrobił(a): {t.done_name}</>, t.source === 'telegram' && <>z Telegrama</>, t.source === 'regula' && <>automatyczne</>].filter(Boolean);
+      return <li key={t.id} className={'zl-row' + (t.done_at ? ' done' : '') + (pilne ? ' pilne' : '')}>
+        <input type="checkbox" className="zl-cb" checked={!!t.done_at} aria-label="zrobione" onChange={async e => { await act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked }); wczytaj(); }} />
+        <div className="zl-body" style={{ cursor: 'default' }}>
+          <div className="zl-t">{pilne && <span className="zl-dot" aria-hidden />}{t.title}</div>
+          <div className="zl-m">{meta.map((m, i) => <span key={i}>{i > 0 && <span className="zl-sep"> · </span>}{m}</span>)}</div>
+          {t.note && <div className="zl-m pre">{t.note}</div>}
+        </div>
+      </li>;
+    })}</ul>}
     <form className="zk-add" onSubmit={e => { e.preventDefault(); dodaj(); }}>
       <input className="in sm" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zadzwonić w sprawie koloru" aria-label="Nowe zadanie" />
       <select className="in sm auto" value={f.kto} onChange={e => setF({ ...f, kto: e.target.value })} aria-label="dla kogo">
@@ -86,7 +89,8 @@ export function Dotyczy({ d, value, onChange }: { d: Data; value: Dot; onChange:
 
 // ---------- formularz zadania: nowe albo edycja (osoba / dział, dzień, pilne, dotyczy) ----------
 export const DZIAL: Record<string, string> = { zaklad: 'cały zakład', monter: 'wszyscy monterzy', biuro: 'całe biuro', wlasciciel: 'szef' };
-export function ZadanieForm({ d, t, onDone }: { d: Data; t?: Task; onDone?: () => void }) {
+/** szybki: jedno pole „Dodaj zadanie…”; osoba, dzień, „dotyczy” i pilne pokazują się dopiero po wpisaniu. */
+export function ZadanieForm({ d, t, onDone, szybki }: { d: Data; t?: Task; onDone?: () => void; szybki?: boolean }) {
   const { act } = useP();
   const start = () => ({ title: t?.title ?? '', note: t?.note ?? '', day: t?.day ?? dzis(), kto: t?.assignee_role ? 'rola:' + t.assignee_role : t?.assignee_id ?? '', pilne: !!t?.pilne, dot: t ? dotZadania(t) : DOT_PUSTE });
   const [f, setF] = useState(start);
@@ -101,8 +105,13 @@ export function ZadanieForm({ d, t, onDone }: { d: Data; t?: Task; onDone?: () =
     }, { ok: t ? 'Zapisane' : 'Dodane' });
     if (ok) { if (t) onDone?.(); else setF({ ...start(), day: f.day, kto: f.kto }); }
   };
-  return <form className={'zad-add' + (t ? ' edycja' : '')} onSubmit={e => { e.preventDefault(); zapisz(); }}>
-    <input className="in grow" value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" aria-label="co zrobić" />
+  const zwin = szybki && !t && !f.title.trim();
+  if (zwin) return <form className="zl-add" onSubmit={e => e.preventDefault()}>
+    <span className="zl-plus" aria-hidden>＋</span>
+    <input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Dodaj zadanie…" aria-label="co zrobić" />
+  </form>;
+  return <form className={'zad-add' + (t ? ' edycja' : '') + (szybki && !t ? ' zl-add-open' : '')} onSubmit={e => { e.preventDefault(); zapisz(); }}>
+    <input className="in grow" autoFocus={szybki && !t} value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" aria-label="co zrobić" />
     <select className="in sm auto" value={f.kto} onChange={e => setF({ ...f, kto: e.target.value })} aria-label="dla kogo">
       <option value="">dla: nikt konkretny</option>
       {dzialy.map(r => <option key={r} value={'rola:' + r}>dla: {DZIAL[r]}</option>)}
@@ -113,6 +122,6 @@ export function ZadanieForm({ d, t, onDone }: { d: Data; t?: Task; onDone?: () =
     <label className="chk"><input type="checkbox" checked={f.pilne} onChange={e => setF({ ...f, pilne: e.target.checked })} /> pilne</label>
     {t && <textarea className="in grow" rows={2} value={f.note} onChange={e => setF({ ...f, note: e.target.value })} placeholder="Szczegóły" aria-label="szczegóły" />}
     <Btn k={k} cls="pri" disabled={!f.title.trim()} onClick={zapisz}>{t ? 'Zapisz' : 'Dodaj'}</Btn>
-    {t && <button type="button" className="btn" onClick={onDone}>Anuluj</button>}
+    {(t || szybki) && <button type="button" className="btn" onClick={() => t ? onDone?.() : setF(start())}>Anuluj</button>}
   </form>;
 }

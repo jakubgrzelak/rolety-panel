@@ -185,30 +185,43 @@ export default function Panel() {
 }
 
 // ---------- Dziś: zadania (część zakładki „Dziś” dla właściciela i biura) ----------
-/** Jeden wiersz zadania (Dziś i zakładka Zadania): odhaczanie, pilne, dla kogo, powiązanie, edycja. */
+/** Jeden wiersz zadania (Dziś i zakładka Zadania): tytuł + szary opis; „···” albo klik rozwija szczegóły i akcje. */
+const krotkiDzien = (d: string) => new Date(d + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' }).replace(',', '');
 function WierszZadania({ t, data, flash }: { t: Task; data: Data; flash: Set<string> }) {
-  const { act, ask } = useP();
+  const { act, ask, go } = useP();
   const [edycja, setEdycja] = useState(false);
+  const [otwarte, setOtwarte] = useState(false);
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
-  const dlaKogo = t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_id === data.user.id ? 'mnie' : t.assignee_name;
-  if (edycja) return <li className="zrow"><ZadanieForm d={data} t={t} onDone={() => setEdycja(false)} /></li>;
+  const dlaKogo = t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_id === data.user.id ? 'Ty' : t.assignee_name;
+  if (edycja) return <li className="zl-row"><ZadanieForm d={data} t={t} onDone={() => setEdycja(false)} /></li>;
+  const zalegle = t.day < dzis() && !t.done_at, pilne = t.pilne && !t.done_at;
+  const dot = t.order_id && t.zl_nr != null ? { k: 'zlecenia' as Tab, id: t.order_id, l: `Zlecenie ${t.zl_nr}${t.zl_klient ? ', ' + t.zl_klient : ''}` }
+    : t.offer_id && !ogr ? { k: 'oferty' as Tab, id: t.offer_id, l: `Oferta ${t.of_nr ?? '(szkic)'}${t.of_klient ? ', ' + t.of_klient : ''}` } : null;
+  const meta: React.ReactNode[] = [
+    pilne && <b key="p" className="zl-pilne">pilne</b>,
+    zalegle ? <b key="z" className="zl-late">zaległe od {krotkiDzien(t.day)}</b> : t.day !== dzis() && <span key="d">{krotkiDzien(t.day)}</span>,
+    t.starts_at && <span key="g">{godz(t.starts_at)}</span>,
+    (t.assignee_id || t.assignee_role) && (!ogr || t.assignee_role) && <span key="k">{ogr ? DZIAL[t.assignee_role!] : dlaKogo}</span>,
+    dot && <button key="l" className="zl-link" onClick={e => { e.stopPropagation(); go(dot.k, dot.id); }}>{dot.l}</button>,
+    t.done_at && t.done_name && <span key="w">zrobił(a): {t.done_name}</span>,
+    !ogr && t.source === 'telegram' && <span key="s">z Telegrama</span>,
+    !ogr && t.source === 'regula' && <span key="s">automatyczne</span>,
+  ].filter(Boolean);
   return (
-    <li className={'zrow' + (t.done_at ? ' done' : '') + (t.pilne && !t.done_at ? ' pilne' : '') + (flash.has(t.id) ? ' flash' : '')}>
-      <input type="checkbox" checked={!!t.done_at} onChange={e => act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked })} aria-label="zrobione" />
-      <div className="grow">
-        <b>{t.day !== dzis() && <span className="meta">{new Date(t.day + 'T12:00:00Z').toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: '2-digit' })} · </span>}{t.starts_at && <span className="meta">{godz(t.starts_at)} · </span>}{t.title}</b>
-        {' '}
-        {t.pilne && !t.done_at && <span className="pill s-pilne">PILNE</span>}{' '}
-        {t.day < dzis() && !t.done_at && <span className="pill s-brak_odpowiedzi">zaległe</span>}
-        {!ogr && (t.assignee_id || t.assignee_role) && <span className="dla">dla: {dlaKogo}</span>}
-        {ogr && t.assignee_role && <span className="dla">{DZIAL[t.assignee_role]}</span>}
-        {t.done_at && t.done_name && (t.assignee_role || !ogr) && <span className="meta"> ✓ zrobił(a): {t.done_name} </span>}
-        {!ogr && t.source !== 'panel' && <span className="ai">{t.source === 'telegram' ? 'TELEGRAM' : t.source === 'regula' ? 'AUTO' : 'AI'}</span>}
-        {' '}<Powiazanie t={t} bezOfert={ogr} />
-        {t.note && <small className="pre">{t.note}</small>}
+    <li className={'zl-row' + (t.done_at ? ' done' : '') + (pilne ? ' pilne' : '') + (otwarte ? ' open' : '') + (flash.has(t.id) ? ' flash' : '')}>
+      <input type="checkbox" className="zl-cb" checked={!!t.done_at} onChange={e => act('t' + t.id, 'zadanie-odhacz', { id: t.id, done: e.target.checked })} aria-label="zrobione" />
+      <div className="zl-body" onClick={() => setOtwarte(!otwarte)}>
+        <div className="zl-t">{pilne && <span className="zl-dot" aria-hidden />}{t.title}</div>
+        {meta.length > 0 && <div className="zl-m">{meta.map((m, i) => <span key={i}>{i > 0 && <span className="zl-sep"> · </span>}{m}</span>)}</div>}
+        {otwarte && <div className="zl-more" onClick={e => e.stopPropagation()}>
+          {t.note ? <p className="pre">{t.note}</p> : <p className="meta">Bez szczegółów.</p>}
+          {!ogr && <div className="row">
+            {!t.done_at && <button className="btn xs" onClick={() => setEdycja(true)}>Edytuj</button>}
+            <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>
+          </div>}
+        </div>}
       </div>
-      {!ogr && !t.done_at && <button className="btn xs" onClick={() => setEdycja(true)}>Edytuj</button>}
-      {!ogr && <button className="btn xs" onClick={() => ask({ title: `Usunąć „${t.title}”?`, yes: 'Usuń', bad: true, onYes: () => act('u' + t.id, 'zadanie-usun', { id: t.id }, { ok: 'Usunięte' }) })}>Usuń</button>}
+      <button className="zl-menu" aria-label={otwarte ? 'zwiń' : 'szczegóły'} aria-expanded={otwarte} onClick={() => setOtwarte(!otwarte)}>···</button>
     </li>
   );
 }
@@ -223,11 +236,12 @@ function useFiltrKto(data: Data, lista: Task[]) {
   const osoby = [...new Map(lista.filter(t => (t.assignee_id && t.assignee_id !== data.user.id) || t.assignee_role).map(t => [t.assignee_role ? 'rola:' + t.assignee_role : t.assignee_id!, nazwa(t)])).entries()];
   const pasuje = (t: Task) => kto === 'wszyscy' || (kto === 'moje' ? t.assignee_id === data.user.id || (!t.assignee_id && !t.assignee_role)
     : kto.startsWith('rola:') ? t.assignee_role === kto.slice(5) : t.assignee_id === kto);
-  const chipy = (osoby.length > 0 || lista.some(t => t.assignee_id === data.user.id)) && <>
-    <button className="chip" aria-pressed={kto === 'wszyscy'} onClick={() => setKto('wszyscy')}>Wszystkie</button>
-    <button className="chip" aria-pressed={kto === 'moje'} onClick={() => setKto('moje')}>Moje</button>
-    {osoby.map(([id, n]) => <button key={id} className="chip" aria-pressed={kto === id} onClick={() => setKto(id)}>{n}</button>)}
-  </>;
+  const krotko = (n: string) => n === 'cały zakład' ? 'Zakład' : n === 'wszyscy monterzy' ? 'Monterzy' : n === 'całe biuro' ? 'Biuro' : n.replace(/\s*\(.*\)$/, '');
+  const chipy = (osoby.length > 0 || lista.some(t => t.assignee_id === data.user.id)) && <div className="zl-seg" role="tablist">
+    <button role="tab" aria-selected={kto === 'wszyscy'} onClick={() => setKto('wszyscy')}>Wszystkie</button>
+    <button role="tab" aria-selected={kto === 'moje'} onClick={() => setKto('moje')}>Moje</button>
+    {osoby.map(([id, n]) => <button key={id} role="tab" aria-selected={kto === id} onClick={() => setKto(id)}>{krotko(n)}</button>)}
+  </div>;
   return { pasuje, chipy };
 }
 
@@ -236,17 +250,26 @@ function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
   const { pasuje, chipy } = useFiltrKto(data, data.tasks);
   const widoczne = data.tasks.filter(t => ogr || pasuje(t));
+  const naDzis = widoczne.filter(t => t.day <= dzis() && !t.done_at).length;
+  const dni = [...new Set(widoczne.filter(t => t.day > dzis()).map(t => t.day))].sort();
+  const jutro = new Date(Date.now() + 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' });
+  const [wiecej, setWiecej] = useState(false);
+  const LIMIT = 8;
+  const naDzisLista = widoczne.filter(t => t.day <= dzis());
   return (
-    <div className="card pad dz-sec">
-      <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania i przypomnienia'}<LicznikPilnych lista={widoczne} />
-        {!ogr && <button className="btn xs" style={{ float: 'right' }} onClick={() => go('zadania')}>Wszystkie zadania →</button>}</h3>
-      {!ogr && <div className="mt8"><ZadanieForm d={data} /></div>}
-      {!ogr && chipy && <div className="filters mt8">{chipy}</div>}
-      {!widoczne.length ? <p className="meta">{ogr ? 'Nikt nic Ci nie zlecił na dziś.' : 'Na dziś nic. Zadania dodasz tutaj albo głosówką w Telegramie (np. „Marek, zajmij się dziś zleceniem Kowalskiego”).'}</p> : <>
-        {[['', widoczne.filter(t => t.day <= dzis())], ['Najbliższe dni', widoczne.filter(t => t.day > dzis())]].map(([naglowek, lista]) => (lista as Task[]).length > 0 && <div key={naglowek as string}>
-        {naglowek && <h3 className="sec">{naglowek as string}</h3>}
-        <ul className="tl-list mt12">{(lista as Task[]).map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul></div>)}
+    <div className="card pad dz-sec zl">
+      <div className="zl-head">
+        <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania'}<span className="zl-count"> · {naDzis} na dziś</span><LicznikPilnych lista={widoczne} /></h3>
+        {!ogr && chipy}
+      </div>
+      {!ogr && <ZadanieForm d={data} szybki />}
+      {!widoczne.length ? <p className="meta mt8">{ogr ? 'Nikt nic Ci nie zlecił na dziś.' : 'Na dziś nic. Dodaj zadanie wyżej albo głosówką w Telegramie (np. „Marek, zajmij się dziś zleceniem Kowalskiego”).'}</p> : <>
+        <ul className="zl-list">{(wiecej ? naDzisLista : naDzisLista.slice(0, LIMIT)).map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul>
+        {naDzisLista.length > LIMIT && <button className="zl-all" style={{ margin: '8px 0 0' }} onClick={() => setWiecej(!wiecej)}>{wiecej ? 'Pokaż mniej' : `Pokaż jeszcze ${naDzisLista.length - LIMIT}`}</button>}
+        {dni.map(d => <div key={d}><div className="zl-day">{d === jutro ? 'Jutro' : krotkiDzien(d)}</div>
+          <ul className="zl-list">{widoczne.filter(t => t.day === d).map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul></div>)}
       </>}
+      {!ogr && <button className="zl-all" onClick={() => go('zadania')}>Wszystkie zadania →</button>}
     </div>
   );
 }
@@ -277,7 +300,7 @@ function ZadaniaTab({ data, flash }: { data: Data; flash: Set<string> }) {
   return <main className="main">
     <div className="card pad dz-sec">
       <h3 className="h">Nowe zadanie</h3>
-      <div className="mt8"><ZadanieForm d={data} /></div>
+      <ZadanieForm d={data} szybki />
     </div>
     <div className="card pad dz-sec mt12">
       <div className="row between wrap">
@@ -285,10 +308,10 @@ function ZadaniaTab({ data, flash }: { data: Data; flash: Set<string> }) {
         <input className="in sm" style={{ maxWidth: 280 }} value={q} onChange={e => setQ(e.target.value)} placeholder="Szukaj: tytuł, klient, nr" aria-label="szukaj zadań" />
       </div>
       <div className="filters mt8">{(Object.keys(ETYK) as (keyof typeof ETYK)[]).map(r => <button key={r} className="chip" aria-pressed={rodzaj === r} onClick={() => setRodzaj(r)}>{ETYK[r]}{ile[r] > 0 && <span className="n">{ile[r]}</span>}</button>)}</div>
-      {chipy && <div className="filters">{chipy}</div>}
+      {chipy && <div className="mt8">{chipy}</div>}
       {!lista ? <span className="sk" style={{ height: 120 }} /> : !pokaz.length ? <p className="meta mt12">Nic tu nie ma{q ? ' dla tego wyszukiwania' : ''}.</p>
         : grupy.filter(([, l]) => l.length).map(([n, l]) => <div key={n}><h3 className={'sec' + (n === 'Zaległe' ? ' late' : '')}>{n} <span className="meta">{l.length}</span></h3>
-          <ul className="tl-list mt8">{l.map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul></div>)}
+          <ul className="zl-list">{l.map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul></div>)}
     </div>
   </main>;
 }
