@@ -822,3 +822,14 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
 @media (max-width:640px){.zl-head .zl-seg{flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:none}.zl-seg button{white-space:nowrap}}
 
 .zl-seg{display:inline-flex;width:auto}.zl-seg button{flex:0 0 auto}
+/* oferta jako strona w zleceniu + historia ofert w karcie zlecenia */
+.of-strona{max-width:980px}
+.wstecz{font-weight:600}
+.of-hist{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.of-hist li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.of-hist li.obow{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}
+.of-hist li.stara{opacity:.6}
+.of-hist li.stara b{text-decoration:line-through;text-decoration-thickness:1px}
+.of-h-main{flex:1 1 180px;min-width:0;text-align:left;background:none;border:0;padding:0;cursor:pointer;color:inherit;font:inherit}
+.of-h-main small{display:block;color:var(--soft);font-size:12px;margin-top:2px}
+.of-h-kw{font-weight:600}

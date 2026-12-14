@@ -36,6 +36,36 @@ export async function szukajKlientow(orgId: string, fraza: string, db: Db = pool
   return rows as { id: string; name: string; phone: string; address: string }[];
 }
 
+/** Istniejący klient po telefonie, potem po dokładnym imieniu i nazwisku (bez zakładania nowego). */
+export async function istniejacyKlient(db: Db, orgId: string, k: KlientDane) {
+  const tel = telNorm(String(k.telefon ?? '')), name = String(k.imie_nazwisko ?? '').trim();
+  if (tel) { const { rows: [c] } = await db.query('select id from clients where org_id = $1 and phone_norm = $2 order by created_at limit 1', [orgId, tel]); if (c) return c.id as string; }
+  if (name) { const { rows: [c] } = await db.query('select id from clients where org_id = $1 and lower(name) = lower($2) order by created_at limit 1', [orgId, name]); if (c) return c.id as string; }
+  return null;
+}
+
+/** Otwarte zlecenie klienta (zapytanie / pomiar / wycena), do którego trafia nowa oferta. Pomija zlecenia, które mają już ważną ofertę. */
+export async function otwarteZlecenie(db: Db, orgId: string, clientId: string, pominOferte: string | null = null) {
+  const { rows: [z] } = await db.query(`select id, nr from orders where org_id = $1 and client_id = $2 and stage in ('zapytanie','pomiar','wycena')
+    and not exists (select 1 from offers f where f.order_id = orders.id and f.status in ('gotowa','wyslana','przyjeta') and f.id is distinct from $3::uuid)
+    order by created_at desc limit 1`, [orgId, clientId, pominOferte]);
+  return z as { id: string; nr: number } | undefined;
+}
+
+/** Szkic bez zlecenia: gdy klient już jest w systemie i ma otwarte zlecenie, oferta od razu trafia pod nie. */
+export async function przypnijDoZlecenia(orgId: string, actor: string, offerId: string, db: Db = pool) {
+  const { rows: [o] } = await db.query(`select id, order_id, client_id, klient from offers where id = $1 and org_id = $2`, [offerId, orgId]);
+  if (!o || o.order_id) return null;
+  const clientId = o.client_id ?? await istniejacyKlient(db, orgId, o.klient ?? {});
+  if (!clientId) return null;
+  const z = await otwarteZlecenie(db, orgId, clientId, offerId);
+  if (!z) return null;
+  await db.query(`update offers set order_id = $3, client_id = $4 where id = $1 and org_id = $2`, [offerId, orgId, z.id, clientId]);
+  await db.query(`update orders set updated_at = now() where id = $1`, [z.id]);
+  await audit(db, orgId, actor, 'Oferta dopięta do zlecenia', { id: offerId, zlecenie: z.id, nr_zlecenia: z.nr });
+  return z;
+}
+
 /** Klient do oferty: najpierw ten sam telefon, potem dokładnie to samo imię i nazwisko; inaczej nowy. */
 export async function znajdzLubDodajKlienta(c: Tx, orgId: string, actor: string, k: KlientDane) {
   const name = String(k.imie_nazwisko ?? '').trim(), phone = String(k.telefon ?? '').trim(), address = String(k.adres ?? '').trim();
@@ -152,14 +182,20 @@ export async function listZlecenia(orgId: string, zCenami = true) {
                    c.id as client_id, c.name as client_name, c.phone as client_phone,
                    (select json_agg(json_build_object('id', f.id, 'nr', f.nr, 'status', f.status, 'brutto', (f.wyliczenie->>'brutto')::float) order by f.created_at)
                     from offers f where f.order_id = o.id and f.status <> 'anulowana') as oferty,
+                   (select json_agg(json_build_object('id', f.id, 'nr', f.nr, 'status', f.status, 'brutto', (f.wyliczenie->>'brutto')::float,
+                      'created_at', f.created_at, 'approved_at', f.approved_at, 'status_at', f.status_at, 'autor', coalesce(u.name, f.created_by),
+                      'z_telegrama', f.chat_id is not null or f.created_by like 'telegram:%',
+                      'zastepuje', (select g.nr from offers g where g.id::text = (select r->>'zastepuje' from jsonb_array_elements(f.rozmowa) r where r->>'rodzaj' = 'korekta' limit 1)))
+                      order by f.created_at desc)
+                    from offers f left join users u on u.id = f.user_id where f.order_id = o.id) as historia_ofert,
                    (select f.wyliczenie->'pozycje' from offers f where f.order_id = o.id and f.status in ('przyjeta','wyslana','gotowa')
                     order by f.status = 'przyjeta' desc, f.approved_at desc limit 1) as poz,
                    (select count(*)::int from files fl where fl.org_id = o.org_id and fl.linked_type = 'zlecenie' and fl.linked_id = o.id) as zdjecia
             from orders o left join clients c on c.id = o.client_id
             where o.org_id = $1 and (o.stage not in ('zamontowane', 'anulowane') or o.stage_changed_at > now() - interval '60 days')
             order by o.updated_at desc limit 300`, [orgId]);
-  return rows.map(({ poz, oferty, ...z }) => ({
-    ...z, oferty: zCenami ? oferty : null,
+  return rows.map(({ poz, oferty, historia_ofert, ...z }) => ({
+    ...z, oferty: zCenami ? oferty : null, historia_ofert: zCenami ? historia_ofert ?? [] : [],
     pozycje: (poz ?? []).map((p: any) => ({ nazwa: p.nazwa, opis: p.opis, ilosc: p.ilosc, dodatki: (p.dodatki ?? []).map((d: any) => d.name) })),
   }));
 }
@@ -215,11 +251,39 @@ export async function nowaOferta(orgId: string, actor: string, userId: string | 
     const [c] = await q(`select name, phone, address from clients where id = $1 and org_id = $2`, [d.client_id, orgId]);
     if (c) klient = { imie_nazwisko: c.name, telefon: c.phone, adres: c.address };
   }
+  let orderId = d.order_id || null;
+  if (orderId) {
+    const [z] = await q(`select client_id from orders where id = $1 and org_id = $2`, [orderId, orgId]);
+    if (!z) throw new UserError('Nie ma takiego zlecenia.');
+    if (!d.client_id && z.client_id) { d.client_id = z.client_id; const [c] = await q(`select name, phone, address from clients where id = $1`, [z.client_id]); if (c) klient = { imie_nazwisko: c.name, telefon: c.phone, adres: c.address }; }
+  } else if (d.client_id) {
+    // oferta dla klienta: trafia do jego otwartego zlecenia, a gdy takiego nie ma, zakładamy nowe
+    orderId = (await otwarteZlecenie(pool, orgId, d.client_id))?.id
+      ?? (await tx(c => noweZlecenie(c, orgId, actor, { client_id: d.client_id!, title: 'Oferta', address: klient.adres ?? '', stage: 'wycena' }))).id;
+  }
   const [o] = await q(`insert into offers (org_id, client_id, order_id, klient, vat_pct, user_id, created_by) values ($1,$2,$3,$4,$5,$6,$7) returning *`,
-    [orgId, d.client_id || null, d.order_id || null, JSON.stringify(klient), s?.vat_pct ?? 8, userId, actor]);
+    [orgId, d.client_id || null, orderId, JSON.stringify(klient), s?.vat_pct ?? 8, userId, actor]);
   await przelicz(pool, orgId, OF(o));
   await audit(pool, orgId, actor, 'Nowa oferta (szkic)', { id: o.id });
   return o.id as string;
+}
+
+/** Korekta zatwierdzonej oferty z panelu: nowy szkic z tymi samymi danymi, w tym samym zleceniu; po zatwierdzeniu zastąpi poprzednią. */
+export async function korektaOferty(orgId: string, actor: string, userId: string | null, id: string) {
+  const k = await pobierzOferte(orgId, id);
+  if (!k) throw new UserError('Nie ma takiej oferty.');
+  if (!['gotowa', 'wyslana'].includes(k.status)) throw new UserError('Korektę można zrobić dla oferty gotowej albo wysłanej.');
+  const [jest] = await q(`select id from offers where org_id = $1 and status = 'szkic' and rozmowa @> $2::jsonb`, [orgId, JSON.stringify([{ rodzaj: 'korekta', zastepuje: k.id }])]);
+  if (jest) return jest.id as string;
+  const nr = `${k.nr}/${new Date(k.approved_at ?? Date.now()).getFullYear()}`;
+  const start = [{ kto: 'szef', rodzaj: 'korekta', tekst: `Korekta oferty nr ${nr}`, at: new Date().toISOString(), zastepuje: k.id }];
+  const [{ id: nowy }] = await q<{ id: string }>(`insert into offers (org_id, user_id, client_id, order_id, klient, pozycje, montaz, rabat_pct, vat_pct, uwagi, photo_ids, rozmowa, created_by)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
+    [orgId, userId, k.client_id, k.order_id, JSON.stringify(k.klient), JSON.stringify(k.pozycje), k.montaz, k.rabat_pct, k.vat_pct, k.uwagi, k.photo_ids, JSON.stringify(start), actor]);
+  const o = (await pobierzOferte(orgId, nowy))!;
+  await przelicz(pool, orgId, o);
+  await audit(pool, orgId, actor, 'Korekta oferty (szkic)', { id: nowy, zastepuje: k.id, nr: k.nr });
+  return nowy;
 }
 
 /** Zmiany w ofercie z panelu: klient, pozycje, montaż, rabat, VAT, uwagi. Tylko szkic i gotowa (przed wysłaniem). */
@@ -258,10 +322,7 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
     let orderId = o.order_id;
     if (!orderId) {
       // zapytanie / pomiar tego klienta już jest w systemie: oferta trafia do niego zamiast tworzyć nowe zlecenie
-      const { rows: [z] } = await c.query(`select id from orders where org_id = $1 and client_id = $2 and stage in ('zapytanie','pomiar','wycena')
-        and not exists (select 1 from offers f where f.order_id = orders.id and f.status in ('gotowa','wyslana','przyjeta') and f.id <> $3)
-        order by created_at desc limit 1`, [orgId, klient.id, id]);
-      orderId = z?.id ?? null;
+      orderId = (await otwarteZlecenie(c, orgId, klient.id, id))?.id ?? null;
     }
     if (!orderId) {
       const title = [...new Set(w.pozycje.map(p => p.nazwa.replace(/ \(.*\)$/, '')))].slice(0, 3).join(', ') || 'Oferta';
@@ -303,8 +364,9 @@ export async function listOferty(orgId: string) {
                    f.pytanie, f.rozmowa, f.photo_ids, f.chat_id is not null as z_telegrama, f.created_at, f.updated_at, f.approved_at, f.approved_by, f.status_at,
                    u.name as autor, o.nr as zlecenie_nr
             from offers f left join users u on u.id = f.user_id left join orders o on o.id = f.order_id
-            where f.org_id = $1 and (f.status in ('szkic','gotowa','wyslana') or f.status_at > now() - interval '30 days')
-            order by f.status = 'szkic' desc, f.updated_at desc limit 200`, [orgId]);
+            where f.org_id = $1 and (f.status in ('szkic','gotowa','wyslana') or f.status_at > now() - interval '30 days'
+              or (o.stage not in ('zamontowane', 'anulowane') or o.stage_changed_at > now() - interval '60 days'))
+            order by f.status = 'szkic' desc, f.updated_at desc limit 400`, [orgId]);
 }
 
 // ---------- zadania automatyczne (reguły: tanie i pewne) ----------

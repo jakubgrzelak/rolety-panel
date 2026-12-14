@@ -13,7 +13,7 @@ import { readFile, storageDostepny, upload } from './storage.ts';
 import { answerCallback, download, edit, esc, send, sendDocument, typing, type Button } from './telegram.ts';
 import { terazDlaAI } from './czas.ts';
 import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
-import { pobierzOferte, przelicz, zatwierdzOferte, ustawStatusOferty, type Oferta } from './rolety.ts';
+import { pobierzOferte, przelicz, przypnijDoZlecenia, zatwierdzOferte, ustawStatusOferty, type Oferta } from './rolety.ts';
 import { numerOferty, ofertaPdf, podgladSzkicu, tekstDlaKlienta } from './oferta-pdf.ts';
 import type { Pozycja } from './wycena.ts';
 import { odpowiedz, STATUSY_PYTANIA, TEMATY, type Zapytanie } from './odpowiedzi.ts';
@@ -176,7 +176,7 @@ export async function obsluzUpdate(u: any) {
   }
   if (/^\/?nowa(\s+oferta)?\b/i.test(tekst) && tekst.length < 20) {
     const [o] = await q<{ id: string }>(`update offers set chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
-    return void send(chatId, `Zaczynamy nową wycenę.${o ? ' Poprzedni szkic czeka w panelu (Oferty).' : ''} Podaj klienta, produkty i wymiary.`, { replyTo: m.message_id });
+    return void send(chatId, `Zaczynamy nową wycenę.${o ? ' Poprzedni szkic czeka w panelu (Dziś i w zleceniu).' : ''} Podaj klienta, produkty i wymiary.`, { replyTo: m.message_id });
   }
   if (/^\/?oferta\b/i.test(tekst) && tekst.length < 12) {
     const s = await otwartySzkic(chatId);
@@ -391,7 +391,7 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
   const wpis = { kto: 'szef', rodzaj: w.rodzaj, tekst: w.tekst || '(zdjęcie)', at: new Date().toISOString() };
   if (szkic && d.akcja === 'oferta' && d.oferta.nowa) {
     await q(`update offers set chat_id = null where id = $1`, [szkic.id]);
-    await send(ctx.chat_id, 'Zaczynam nową wycenę. Poprzedni szkic czeka w panelu (Oferty).');
+    await send(ctx.chat_id, 'Zaczynam nową wycenę. Poprzedni szkic czeka w panelu (Dziś i w zleceniu).');
     szkic = null;
   }
   let id = szkic?.id;
@@ -426,6 +426,12 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
   o.rozmowa = [...o.rozmowa, wpis].slice(-40);
   await q(`update offers set klient = $2, pozycje = $3, montaz = $4, rabat_pct = $5, uwagi = $6, photo_ids = $7, rozmowa = $8, updated_at = now() where id = $1`,
     [o.id, JSON.stringify(o.klient), JSON.stringify(o.pozycje), o.montaz, o.rabat_pct, o.uwagi, o.photo_ids, JSON.stringify(o.rozmowa)]);
+  // klient już jest w systemie i ma otwarte zlecenie (np. zapytanie z pomiarem): szkic od razu trafia pod nie
+  let dopiety: string | null = null;
+  if (!o.order_id && (o.klient.imie_nazwisko || o.klient.telefon)) {
+    const z = await przypnijDoZlecenia(ctx.org_id, actor(ctx), o.id);
+    if (z) { o.order_id = z.id; dopiety = `📁 Dopisuję do zlecenia nr ${z.nr}.`; }
+  }
   const wyl = await przelicz(pool, ctx.org_id, o);
   o.wyliczenie = wyl;
 
@@ -436,12 +442,12 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
     await q(`update offers set pytanie = $2, rozmowa = $3 where id = $1`, [o.id, pytanie, JSON.stringify(o.rozmowa)]);
     const ile = o.pozycje.length ? `Mam już ${o.pozycje.length} ${o.pozycje.length === 1 ? 'pozycję' : o.pozycje.length < 5 ? 'pozycje' : 'pozycji'}${o.klient.imie_nazwisko ? ` dla: ${esc(o.klient.imie_nazwisko)}` : ''}.` : '';
     const przyciskiMontaz: Button[][] | undefined = /montażem/.test(pytanie) ? [[{ text: '🔧 Z montażem', callback_data: `of:mz1:${o.id}` }, { text: 'Bez montażu', callback_data: `of:mz0:${o.id}` }]] : undefined;
-    await send(ctx.chat_id, [ile, uwagaWymiarow(w), `❓ ${esc(pytanie)}`, w.rodzaj === 'glos' ? `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 300))}”</i>` : null].filter(Boolean).join('\n'),
+    await send(ctx.chat_id, [ile, dopiety, uwagaWymiarow(w), `❓ ${esc(pytanie)}`, w.rodzaj === 'glos' ? `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 300))}”</i>` : null].filter(Boolean).join('\n'),
       { html: true, replyTo: w.messageId, buttons: przyciskiMontaz });
     return;
   }
   await q(`update offers set pytanie = null where id = $1`, [o.id]);
-  await pokazSzkic(ctx, o, w.messageId, w.rodzaj === 'glos' ? w.tekst : null, uwagaWymiarow(w));
+  await pokazSzkic(ctx, o, w.messageId, w.rodzaj === 'glos' ? w.tekst : null, [dopiety, uwagaWymiarow(w)].filter(Boolean).join('\n') || null);
 }
 
 const jednaLinia = (t: string) => t.replace(/\s*\n\s*/g, ' ');

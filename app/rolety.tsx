@@ -7,50 +7,19 @@ import { ZadaniaKarty } from './zadania.tsx';
 import { Btn, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
 
 // ======================= OFERTY =======================
-export function Oferty({ d, flash }: { d: Data; flash: Set<string> }) {
-  const { act, go, sel } = useP();
-  const [f, setF] = useState<'otwarte' | 'szkice' | 'wszystkie'>('otwarte');
-  const lista = d.oferty.filter(o => f === 'wszystkie' || (f === 'szkice' ? o.status === 'szkic' : ['szkic', 'gotowa', 'wyslana'].includes(o.status)));
-  const wybrana = d.oferty.find(o => o.id === sel) ?? null;
-  const ile = (s: string[]) => d.oferty.filter(o => s.includes(o.status)).length;
-  return (
-    <div className={'app' + (wybrana ? ' wide' : ' nosel')}>
-      <div className="main">
-        <div className="filters chips">
-          <button className="chip" aria-pressed={f === 'otwarte'} onClick={() => setF('otwarte')}>W toku<span className="ccount">{ile(['szkic', 'gotowa', 'wyslana'])}</span></button>
-          <button className="chip" aria-pressed={f === 'szkice'} onClick={() => setF('szkice')}>Szkice<span className="ccount">{ile(['szkic'])}</span></button>
-          <button className="chip" aria-pressed={f === 'wszystkie'} onClick={() => setF('wszystkie')}>Wszystkie (30 dni)</button>
-          <span className="sp" />
-          <Btn k="nowa-oferta" cls="pri" onClick={async () => { const r = await act('nowa-oferta', 'oferta-nowa', {}, { ok: 'Nowy szkic oferty' }); if (r?.id) go('oferty', r.id); }}>+ Nowa oferta</Btn>
-        </div>
-        {!d.cennik.products.length && <div className="note info">Nie ma jeszcze cennika, więc ceny się nie policzą. Wejdź w zakładkę <button className="lnk" onClick={() => go('cennik')}>Cennik</button> i wgraj przykładowy.</div>}
-        {!lista.length ? <div className="card"><div className="empty"><b>Brak ofert</b>Nagraj w Telegramie głosówkę z pomiaru (klient, produkty, wymiary) albo dodaj ofertę tutaj.</div></div> :
-          <div className="cards">{lista.map(o => <KartaOferty key={o.id} o={o} flash={flash.has(o.id)} on={o.id === sel} onClick={() => go('oferty', o.id === sel ? undefined : o.id)} />)}</div>}
-      </div>
-      {wybrana && <>
-        <div className="backdrop hide-l" onClick={() => go('oferty')} />
-        <aside className="side"><button className="close" aria-label="Zamknij" onClick={() => go('oferty')}>×</button><EdytorOferty key={wybrana.id} o={wybrana} d={d} /></aside>
-      </>}
-    </div>
-  );
-}
-
-function KartaOferty({ o, flash, on, onClick }: { o: Oferta; flash: boolean; on: boolean; onClick: () => void }) {
-  const w = o.wyliczenie;
-  const szt = o.pozycje.reduce((s, p) => s + (p.ilosc ?? 1), 0);
-  return (
-    <button className={'vcard ocard o-' + o.status + (flash ? ' flash' : '')} aria-current={on} onClick={onClick}>
-      <div className="who">
-        <div className="row nowrap"><b>{o.klient.imie_nazwisko || o.klient.telefon || 'Bez klienta'}</b>
-          <span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}{o.nr ? ` ${nrOferty(o)}` : ''}</span>
-          {o.z_telegrama && o.status === 'szkic' && <span className="pill tg">Telegram</span>}</div>
-        <small>{o.pozycje.length ? `${o.pozycje.length} poz., ${szt} szt. · ${[...new Set(o.pozycje.map(p => p.produkt).filter(Boolean))].join(', ')}` : 'jeszcze bez pozycji'}{o.klient.adres ? ` · ${o.klient.adres}` : ''}</small>
-        {o.status === 'szkic' && o.pytanie && <small className="warn">❓ {o.pytanie}</small>}
-        {o.status === 'szkic' && !o.pytanie && w?.kompletna && <small className="okc">✓ gotowa do zatwierdzenia</small>}
-      </div>
-      <div className="end"><b className="num">{w?.brutto ? zl(w.brutto, false) : '—'}</b><small>{temu(o.updated_at)}{o.autor ? ` · ${o.autor}` : ''}</small></div>
-    </button>
-  );
+/** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
+export function Oferty({ d }: { d: Data; flash: Set<string> }) {
+  const { go, sel } = useP();
+  useEffect(() => { if (!sel) go('zlecenia'); }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const o = d.oferty.find(x => x.id === sel) ?? null;
+  const z = o?.order_id ? d.zlecenia.find(x => x.id === o.order_id) : null;
+  const wroc = () => o?.order_id ? go('zlecenia', o.order_id) : go('dzis');
+  return <main className="main of-strona">
+    <button className="lnk wstecz" onClick={wroc}>← {z ? `Zlecenie nr ${z.nr}${z.client_name ? ', ' + z.client_name : ''}` : o?.order_id ? 'Zlecenie' : 'Dziś'}</button>
+    {!d.cennik.products.length && <div className="note info mt8">Nie ma jeszcze cennika, więc ceny się nie policzą. Wejdź w zakładkę <button className="lnk" onClick={() => go('cennik')}>Cennik</button> i wgraj przykładowy.</div>}
+    {!o ? <div className="card mt8"><div className="empty"><b>Nie ma tej oferty</b>Mogła zostać zamknięta dawno temu. Wróć do <button className="lnk" onClick={() => go('zlecenia')}>Zleceń</button>.</div></div>
+      : <div className="card pad mt8"><EdytorOferty key={o.id} o={o} d={d} /></div>}
+  </main>;
 }
 
 const PUSTA: Pozycja = { pomieszczenie: null, produkt: null, tkanina: null, szer_cm: null, wys_cm: null, ilosc: 1, dodatki: [], uwagi: null, cena_reczna: null };
@@ -146,7 +115,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
       {o.status === 'szkic' && <Btn k={'zatw' + o.id} cls="pri" disabled={dirty || !w?.kompletna && w?.braki?.some(b => !/montażem/.test(b))}
         onClick={() => act('zatw' + o.id, 'oferta-zatwierdz', { id: o.id }, { ok: 'Oferta zatwierdzona: klient i zlecenie dodane' })}>✓ Zatwierdź</Btn>}
       <a className="btn" href={`/api/oferta/${o.id}/pdf`} target="_blank" rel="noreferrer">PDF</a>
-      {o.status === 'szkic' && <button className="btn bad" onClick={() => ask({ title: 'Odrzucić ten szkic oferty?', text: 'Zniknie z listy w toku. W Telegramie znikną przyciski.', yes: 'Odrzuć', bad: true, onYes: () => act('odrz' + o.id, 'oferta-odrzuc', { id: o.id }, { ok: 'Odrzucone' }).then(() => go('oferty')) })}>Odrzuć</button>}
+      {o.status === 'szkic' && <button className="btn bad" onClick={() => ask({ title: 'Odrzucić ten szkic oferty?', text: 'Zniknie z listy w toku. W Telegramie znikną przyciski.', yes: 'Odrzuć', bad: true, onYes: () => act('odrz' + o.id, 'oferta-odrzuc', { id: o.id }, { ok: 'Odrzucone' }).then(() => o.order_id ? go('zlecenia', o.order_id) : go('dzis')) })}>Odrzuć</button>}
       {o.status === 'gotowa' && <Btn k={'wys' + o.id} onClick={() => act('wys' + o.id, 'oferta-status', { id: o.id, status: 'wyslana' }, { ok: 'Oznaczona jako wysłana' })}>Wysłana klientowi</Btn>}
       {['gotowa', 'wyslana'].includes(o.status) && <>
         <Btn k={'prz' + o.id} cls="ok" onClick={() => act('prz' + o.id, 'oferta-status', { id: o.id, status: 'przyjeta' }, { ok: 'Przyjęta: zlecenie przesunięte dalej' })}>Klient przyjął</Btn>
@@ -260,7 +229,36 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
   </div>;
 }
 
+/** Wszystkie oferty zlecenia po kolei (z korektami, odrzuconymi i zastąpionymi), wyróżniona ta, która obowiązuje. */
+function OfertyZlecenia({ z }: { z: Data['zlecenia'][number] }) {
+  const { act, go } = useP();
+  const h = z.historia_ofert ?? [];
+  const obow = h.find(o => o.status === 'przyjeta') ?? h.find(o => ['wyslana', 'gotowa'].includes(o.status));
+  const zastapione = new Set(h.map(o => o.zastepuje).filter(Boolean));
+  const nowa = async () => { const r = await act('of' + z.id, 'oferta-nowa', { order_id: z.id, client_id: z.client_id }, { ok: 'Nowy szkic oferty' }); if (r?.id) go('oferty', r.id); };
+  const korekta = async (id: string) => { const r = await act('kor' + id, 'oferta-korekta', { id }, { ok: 'Szkic korekty' }); if (r?.id) go('oferty', r.id); };
+  const status = (o: typeof h[number]) => o.status === 'anulowana' && o.nr && zastapione.has(o.nr) ? 'Zastąpiona korektą'
+    : o === obow ? (o.status === 'przyjeta' ? 'Przyjęta · obowiązuje' : `${STATUS_OFERTY[o.status]} · aktualna`) : STATUS_OFERTY[o.status];
+  return <div className="sec">
+    <div className="row between"><h3 className="mt0">Oferty{h.length > 1 ? <span className="ccount">{h.length}</span> : null}</h3>
+      <Btn k={'of' + z.id} cls="sm" onClick={nowa}>+ Oferta</Btn></div>
+    {!h.length ? <p className="meta">Jeszcze nie ma oferty. Zrób ją tutaj albo podyktuj wymiary botowi na Telegramie.</p> :
+      <ul className="of-hist">{h.map(o => <li key={o.id} className={(o === obow ? 'obow' : '') + (['anulowana', 'odrzucona'].includes(o.status) ? ' stara' : '')}>
+        <button className="of-h-main" onClick={() => go('oferty', o.id)}>
+          <b>{o.nr ? `Oferta ${nrOferty(o)}` : 'Szkic oferty'}</b>{o.zastepuje ? <span className="meta"> · korekta oferty {o.zastepuje}</span> : null}
+          <small>{dataPl(o.created_at)}{o.autor ? ` · ${o.autor.replace(/^telegram:/, '')}` : ''}{o.z_telegrama ? ' · z Telegrama' : ''}</small>
+        </button>
+        <span className="of-h-kw num">{o.brutto ? zl(o.brutto, false) : '—'}</span>
+        <span className={'pill os-' + o.status}>{status(o)}</span>
+        {['gotowa', 'wyslana'].includes(o.status) && <Btn k={'kor' + o.id} cls="xs" onClick={() => korekta(o.id)}>Korekta</Btn>}
+      </li>)}</ul>}
+  </div>;
+}
+
 const AKCJA_HIST: Record<string, (x: any) => string> = {
+  'Oferta dopięta do zlecenia': () => 'Szkic oferty dopięty do zlecenia',
+  'Korekta oferty (szkic)': x => `Korekta oferty${x?.nr ? ' nr ' + x.nr : ''} (szkic)`,
+  'Nowa oferta (szkic)': () => 'Nowy szkic oferty',
   'Zmieniono etap zlecenia': x => `Etap: ${ETAP_PL[x?.stage] ?? x?.stage}`,
   'Termin pomiaru': x => x?.at ? `Pomiar umówiony: ${kiedy(x.at)}` : 'Termin pomiaru usunięty',
   'Termin montażu': x => x?.at ? `Montaż umówiony: ${kiedy(x.at)}` : 'Termin montażu usunięty',
@@ -305,10 +303,7 @@ function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number
     {z.pozycje.length > 0 && <div className="sec"><h3>Do zrobienia</h3>
       <ul className="poz">{z.pozycje.map((p, i) => <li key={i}><b>{p.ilosc}×</b> {p.nazwa}{p.opis.includes(',') ? ' – ' + p.opis.replace(/^[^,]+, ?/, '') : ''}{p.dodatki.length ? `, ${p.dodatki.join(', ').toLowerCase()}` : ''}</li>)}</ul></div>}
 
-    {!ogr && <div className="sec"><h3>Oferty</h3>
-      {z.oferty?.length ? <div className="row">{z.oferty.map(o => <button key={o.id} className="chip sm" onClick={() => go('oferty', o.id)}>Oferta {o.nr ?? 'szkic'} · {STATUS_OFERTY[o.status]} · {zl(o.brutto, false)}</button>)}</div>
-        : <Btn k={'of' + z.id} cls="sm" onClick={async () => { const r = await act('of' + z.id, 'oferta-nowa', { client_id: z.client_id, order_id: z.id }); if (r?.id) go('oferty', r.id); }}>+ Zrób ofertę</Btn>}
-    </div>}
+    {!ogr && <OfertyZlecenia z={z} />}
 
     {!ogr && <ZadaniaKarty d={d} orderId={z.id} odswiez={z.updated_at} />}
 

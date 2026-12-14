@@ -2,7 +2,7 @@
 // „Dziś”: pierwsza zakładka, inna dla każdej roli.
 // Właściciel: najpierw pomiary (to on jeździ), potem reszta. Biuro: wszystko. Zakład: produkcja. Monter: montaże.
 import { useState } from 'react';
-import { Btn, TZ, dzis, godz, useP, ETAP_PL, type Data, type Zlecenie } from './ui.tsx';
+import { Btn, TZ, dzis, godz, useP, ETAP_PL, STATUS_OFERTY, nrOferty, zl as zlote, type Data, type Oferta, type Zlecenie } from './ui.tsx';
 
 const dzien = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: TZ });
 const jutro = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
@@ -47,6 +47,24 @@ function Wiersz({ z, kiedy, children, pozycje }: { z: Zlecenie; kiedy?: string |
       </div>
       {pozycje && z.pozycje.length > 0 && <ul className="poz">{z.pozycje.map((p, i) => <li key={i}><b>{p.ilosc}×</b> {p.nazwa}{p.opis.includes(',') ? ' – ' + p.opis.replace(/^[^,]+, ?/, '') : ''}{p.dodatki.length ? `, ${p.dodatki.join(', ').toLowerCase()}` : ''}</li>)}</ul>}
       {children}
+    </div>
+  </li>;
+}
+
+/** Oferta w „Dziś”: klient, zlecenie, kwota; klik otwiera ofertę. */
+function WierszOferty({ o, d }: { o: Oferta; d: Data }) {
+  const { go } = useP();
+  const z = o.order_id ? d.zlecenia.find(x => x.id === o.order_id) : null;
+  return <li className="dz-row">
+    <div className="grow">
+      <button className="lnk" onClick={() => go('oferty', o.id)}><b>{o.klient?.imie_nazwisko || z?.client_name || 'Klient nieznany'}</b></button>
+      <span className="meta"> · {o.nr ? `oferta ${nrOferty(o)}` : 'szkic'}{z ? ` · zlecenie nr ${z.nr}` : ''}{o.z_telegrama ? ' · z Telegrama' : ''}</span>
+      <div className="kv">
+        <span>{o.wyliczenie?.pozycje?.length ? `${o.wyliczenie.pozycje.length} poz.` : 'bez pozycji'}{o.wyliczenie?.brutto ? ` · ${zlote(o.wyliczenie.brutto, false)}` : ''}</span>
+        {o.status === 'szkic' && o.pytanie && <span className="meta">❓ {o.pytanie}</span>}
+      </div>
+      <div className="row mt6"><button className="btn sm pri" onClick={() => go('oferty', o.id)}>{o.status === 'szkic' ? 'Dokończ' : 'Otwórz'}</button>
+        {o.status !== 'szkic' && <span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span>}</div>
     </div>
   </li>;
 }
@@ -122,6 +140,13 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
     </Sekcja>
   </>;
 
+  const szkice = d.oferty.filter(o => o.status === 'szkic');
+  const doWyslania = d.oferty.filter(o => o.status === 'gotowa');
+  const sOferty = wszystko && <>
+    <Sekcja tytul="Szkice ofert" n={szkice.length} akcent="a-warn">{szkice.map(o => <WierszOferty key={o.id} o={o} d={d} />)}</Sekcja>
+    <Sekcja tytul="Oferty do wysłania klientowi" n={doWyslania.length}>{doWyslania.map(o => <WierszOferty key={o.id} o={o} d={d} />)}</Sekcja>
+  </>;
+
   const sMaterial = wszystko && <Sekcja tytul="Do zamówienia materiału" n={doZamowienia.length} akcent="a-warn">
     {doZamowienia.map(z => <Wiersz key={z.id} z={z} pozycje><div className="row mt6">
       {etap(z, 'material_zamowiony', '✓ Materiał zamówiony', 'pri')}
@@ -138,6 +163,6 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
   return <div className="dz">
     <div className="row between dz-top"><h2 className="mt0">Dziś</h2>
       <span className="meta">{new Date().toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
-    {rola === 'zaklad' ? <>{zadania}{sProdukcja}</> : rola === 'monter' ? <>{zadania}{sMontaze}</> : rola === 'wlasciciel' ? <>{sPomiary}{zadania}{sMaterial}{sMontaze}{sProdukcja}</> : <>{zadania}{sPomiary}{sMaterial}{sMontaze}{sProdukcja}</>}
+    {rola === 'zaklad' ? <>{zadania}{sProdukcja}</> : rola === 'monter' ? <>{zadania}{sMontaze}</> : rola === 'wlasciciel' ? <>{sPomiary}{sOferty}{zadania}{sMaterial}{sMontaze}{sProdukcja}</> : <>{zadania}{sPomiary}{sOferty}{sMaterial}{sMontaze}{sProdukcja}</>}
   </div>;
 }

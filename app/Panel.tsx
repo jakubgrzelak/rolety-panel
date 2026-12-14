@@ -136,11 +136,12 @@ export default function Panel() {
   const live = fresh.fails < 2;
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
   const tabs = (ogr ? [['dzis', 'Dziś', 0, ''], ['zlecenia', 'Zlecenia', 0, '']] : [
-    ['dzis', 'Dziś', dzisiaj.length, ''], ['zadania', 'Zadania', 0, ''], ['oferty', 'Oferty', szkice.length, 'w'], ['zlecenia', 'Zlecenia', 0, ''], ['klienci', 'Klienci', 0, ''],
+    ['dzis', 'Dziś', dzisiaj.length, ''], ['zadania', 'Zadania', 0, ''], ['zlecenia', 'Zlecenia', szkice.length, 'w'], ['klienci', 'Klienci', 0, ''],
     ['cennik', 'Cennik', 0, ''], ...(czeka.length || tab === 'propozycje' ? [['propozycje', 'Do zatwierdzenia', czeka.length, 'w']] : []),
     ...(data.owner ? [['zespol', 'Zespół', 0, '']] : []), ['ustawienia', 'Ustawienia', 0, ''],
   ]) as [Tab, string, number, string][];
-  const widoczna = tabs.some(([k]) => k === tab) ? tab : 'dzis';
+  // oferta nie ma już swojej zakładki: otwiera się jako strona w obrębie zleceń (#oferty/<id>)
+  const widoczna = tab === 'oferty' && !ogr ? 'oferty' : tabs.some(([k]) => k === tab) ? tab : 'dzis';
 
   return (
     <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel }}>
@@ -156,8 +157,8 @@ export default function Panel() {
           </div>
         </div>
         {!ogr && <div className="kpis">
-          <button className="kpi w" onClick={() => go('oferty')}><b className="num" key={'s' + szkice.length}>{szkice.length}</b><span>wycen w toku</span></button>
-          <button className="kpi hl" onClick={() => go('oferty')}><b className="num" key={'b' + bezOdp.length}>{bezOdp.length}</b><span>ofert bez odpowiedzi</span></button>
+          <button className="kpi w" onClick={() => go('dzis')}><b className="num" key={'s' + szkice.length}>{szkice.length}</b><span>wycen w toku</span></button>
+          <button className="kpi hl" onClick={() => go('dzis')}><b className="num" key={'b' + bezOdp.length}>{bezOdp.length}</b><span>ofert bez odpowiedzi</span></button>
           <div className="kpi"><b className="num">{zl(bezOdp.reduce((s, o) => s + (o.wyliczenie?.brutto ?? 0), 0), false)}</b><span>w ofertach czekających</span></div>
           <button className="kpi" onClick={() => go('zlecenia')}><b className="num" key={'z' + wToku.length}>{wToku.length}</b><span>zleceń w toku</span></button>
           <button className="kpi m" onClick={() => go('zlecenia')}><b className="num" key={'m' + doMontazu.length}>{doMontazu.length}</b><span>gotowe do montażu</span></button>
@@ -165,7 +166,7 @@ export default function Panel() {
         </div>}
       </header>
       <nav className="tabs" role="tablist">
-        {tabs.map(([k, l, n, c]) => <button key={k} className="tab" role="tab" aria-selected={widoczna === k} onClick={() => go(k)}>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
+        {tabs.map(([k, l, n, c]) => <button key={k} className="tab" role="tab" aria-selected={widoczna === k || (widoczna === 'oferty' && k === 'zlecenia')} onClick={() => go(k)}>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
       </nav>
       {widoczna === 'oferty' && <Oferty d={data} flash={flash} />}
       {widoczna === 'zlecenia' && <Zlecenia d={data} flash={flash} />}

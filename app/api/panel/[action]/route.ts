@@ -51,6 +51,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'demo-telegram': owner(); await demo.telegramDemo(org, u.id, who, !!b.naDemo); break;
       // oferty
       case 'oferta-nowa': return json({ ok: true, id: await rol.nowaOferta(org, who, u.id, b) });
+      case 'oferta-korekta': return json({ ok: true, id: await rol.korektaOferty(org, who, u.id, String(b.id)) });
       case 'oferta-zapisz': return json({ ok: true, wyliczenie: await rol.zapiszOferte(org, who, b) });
       case 'oferta-zatwierdz': return json({ ok: true, ...(await zatwierdzSzkic(org, who, String(b.id))) });
       case 'oferta-odrzuc': await odrzucSzkic(org, who, String(b.id)); break;
