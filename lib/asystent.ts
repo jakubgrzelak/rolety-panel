@@ -337,7 +337,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   const [pend] = await q<{ text: string; question: string; photo_ids: string[] }>(
     `select text, question, photo_ids from telegram_pending where chat_id = $1 and created_at > now() - interval '30 minutes'`, [ctx.chat_id]);
   // ostatnia zatwierdzona oferta z tego czatu: można ją jeszcze poprawić („pomyliłem się, są 3 okna”)
-  const [ostatnia] = szkic ? [] : await q<Oferta>(`select * from offers where org_id = $1 and user_id = $2 and status in ('gotowa','wyslana')
+  const [ostatnia] = szkic ? [] : await q<Oferta>(`select * from offers where org_id = $1 and user_id = $2 and status in ('gotowa','wyslana','przyjeta')
       and approved_at > now() - interval '3 days' order by approved_at desc limit 1`, [ctx.org_id, ctx.user_id]);
   const otwarte = await q<{ nr: number; status: string; klient: string; zl: number | null; etap: string | null }>(
     `select f.nr, f.status, coalesce(f.klient->>'imie_nazwisko', '') klient, z.nr zl, z.stage etap from offers f left join orders z on z.id = f.order_id

@@ -206,6 +206,13 @@ export async function ustawEtap(orgId: string, actor: string, id: string, stage:
   if (o) await audit(db, orgId, actor, 'Zmieniono etap zlecenia', { id, nr: o.nr, stage });
 }
 
+/** Przesuwa zlecenie tylko do przodu (np. przy korekcie oferty zlecenie w produkcji nie wraca na „wycena”). */
+export async function ustawEtapDalej(orgId: string, actor: string, id: string, stage: Etap, db: Db = pool) {
+  const { rows: [z] } = await db.query(`select stage from orders where id = $1 and org_id = $2`, [id, orgId]);
+  if (!z || z.stage === 'anulowane' || ETAPY.indexOf(z.stage) >= ETAPY.indexOf(stage)) return;
+  await ustawEtap(orgId, actor, id, stage, db);
+}
+
 export async function zapiszZlecenie(orgId: string, actor: string, d: { id: string; title?: string; address?: string; note?: string }) {
   const { rowCount } = await pool.query(`update orders set title = coalesce($3, title), address = coalesce($4, address), note = coalesce($5, note), updated_at = now()
                                          where id = $1 and org_id = $2`, [d.id, orgId, d.title ?? null, d.address ?? null, d.note ?? null]);
@@ -272,7 +279,7 @@ export async function nowaOferta(orgId: string, actor: string, userId: string | 
 export async function korektaOferty(orgId: string, actor: string, userId: string | null, id: string) {
   const k = await pobierzOferte(orgId, id);
   if (!k) throw new UserError('Nie ma takiej oferty.');
-  if (!['gotowa', 'wyslana'].includes(k.status)) throw new UserError('Korektę można zrobić dla oferty gotowej albo wysłanej.');
+  if (!['gotowa', 'wyslana', 'przyjeta'].includes(k.status)) throw new UserError('Korektę można zrobić dla oferty gotowej, wysłanej albo przyjętej.');
   const [jest] = await q(`select id from offers where org_id = $1 and status = 'szkic' and rozmowa @> $2::jsonb`, [orgId, JSON.stringify([{ rodzaj: 'korekta', zastepuje: k.id }])]);
   if (jest) return jest.id as string;
   const nr = `${k.nr}/${new Date(k.approved_at ?? Date.now()).getFullYear()}`;
@@ -327,7 +334,7 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
     if (!orderId) {
       const title = [...new Set(w.pozycje.map(p => p.nazwa.replace(/ \(.*\)$/, '')))].slice(0, 3).join(', ') || 'Oferta';
       orderId = (await noweZlecenie(c, orgId, actor, { client_id: klient.id, title, address: o.klient.adres ?? '', stage: 'wycena' })).id;
-    } else await ustawEtap(orgId, actor, orderId, 'wycena', c);
+    } else await ustawEtapDalej(orgId, actor, orderId, 'wycena', c);
     const nr = await nowyNumer(c, orgId, 'offers');
     await c.query(`update offers set status = 'gotowa', nr = $3, client_id = $4, order_id = $5, approved_by = $6, approved_at = now(), status_at = now(), pytanie = null
                    where id = $1 and org_id = $2`, [id, orgId, nr, klient.id, orderId, actor]);
@@ -336,7 +343,7 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
     // korekta: poprzednia wersja przestaje obowiązywać
     const zast = o.rozmowa.find(r => r.rodzaj === 'korekta')?.zastepuje;
     if (zast) {
-      const { rows: [s] } = await c.query(`update offers set status = 'anulowana', status_at = now() where id = $1 and org_id = $2 and status in ('gotowa','wyslana') returning nr`, [zast, orgId]);
+      const { rows: [s] } = await c.query(`update offers set status = 'anulowana', status_at = now() where id = $1 and org_id = $2 and status in ('gotowa','wyslana','przyjeta') returning nr`, [zast, orgId]);
       if (s) await audit(c, orgId, actor, 'Oferta zastąpiona korektą', { id: zast, nr: s.nr, przez: nr });
     }
     return { nr, order_id: orderId, client_id: klient.id, wyliczenie: w };
@@ -345,14 +352,15 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
 
 /** gotowa → wyslana → przyjeta / odrzucona; anulowana dla szkicu. Przyjęta przesuwa zlecenie na „zaakceptowana”. */
 export async function ustawStatusOferty(orgId: string, actor: string, id: string, status: string, db?: Tx) {
-  const dozwolone: Record<string, string[]> = { szkic: ['anulowana'], gotowa: ['wyslana', 'przyjeta', 'odrzucona', 'anulowana'], wyslana: ['przyjeta', 'odrzucona', 'gotowa'], przyjeta: ['wyslana'], odrzucona: ['wyslana'] };
+  const dozwolone: Record<string, string[]> = { szkic: ['anulowana'], gotowa: ['wyslana', 'przyjeta', 'odrzucona', 'anulowana'], wyslana: ['przyjeta', 'odrzucona', 'gotowa', 'anulowana'], przyjeta: ['wyslana', 'anulowana'], odrzucona: ['wyslana', 'anulowana'] };
   const run = async (c: Tx) => {
     const o = await pobierzOferte(orgId, id, c, true);
     if (!o) throw new UserError('Nie ma takiej oferty.');
     if (!dozwolone[o.status]?.includes(status)) throw new UserError('Nie można zmienić statusu tej oferty w ten sposób.');
     await c.query(`update offers set status = $3, status_at = now(), chat_id = case when $3 = 'anulowana' then null else chat_id end where id = $1 and org_id = $2`, [id, orgId, status]);
-    if (o.order_id && status === 'przyjeta') await ustawEtap(orgId, actor, o.order_id, 'zaakceptowana', c);
-    if (o.order_id && o.status === 'przyjeta') await ustawEtap(orgId, actor, o.order_id, 'wycena', c);
+    if (o.order_id && status === 'przyjeta') await ustawEtapDalej(orgId, actor, o.order_id, 'zaakceptowana', c);
+    // cofnięcie przyjęcia: zlecenie wraca na „wycena” tylko gdy nic jeszcze nie ruszyło (materiał, produkcja zostają)
+    if (o.order_id && o.status === 'przyjeta') await c.query(`update orders set stage = 'wycena', stage_changed_at = now(), updated_at = now() where id = $1 and org_id = $2 and stage = 'zaakceptowana'`, [o.order_id, orgId]);
     await audit(c, orgId, actor, 'Status oferty', { id, nr: o.nr, status });
     return o;
   };

@@ -121,6 +121,10 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         <Btn k={'prz' + o.id} cls="ok" onClick={() => act('prz' + o.id, 'oferta-status', { id: o.id, status: 'przyjeta' }, { ok: 'Przyjęta: zlecenie przesunięte dalej' })}>Klient przyjął</Btn>
         <Btn k={'odr' + o.id} cls="bad" onClick={() => act('odr' + o.id, 'oferta-status', { id: o.id, status: 'odrzucona' }, { ok: 'Oznaczona jako odrzucona' })}>Odrzucił</Btn>
       </>}
+      {['wyslana', 'przyjeta'].includes(o.status) && <Btn k={'kor' + o.id} onClick={async () => { const r = await act('kor' + o.id, 'oferta-korekta', { id: o.id }, { ok: 'Szkic korekty: popraw i zatwierdź' }); if (r?.id) go('oferty', r.id); }}>Korekta</Btn>}
+      {['gotowa', 'wyslana', 'przyjeta', 'odrzucona'].includes(o.status) && <button className="btn bad" onClick={() => ask({ title: `Anulować ofertę ${nrOferty(o)}?`,
+        text: o.status === 'przyjeta' ? 'Oferta przestanie obowiązywać. Zlecenie wróci na „wycena” tylko wtedy, gdy materiał nie jest jeszcze zamówiony. Jeśli chcesz coś zmienić, użyj raczej „Korekta”.' : 'Oferta przestanie obowiązywać i będzie w historii zlecenia na szaro.',
+        yes: 'Anuluj ofertę', bad: true, onYes: () => act('anul' + o.id, 'oferta-status', { id: o.id, status: 'anulowana' }, { ok: 'Oferta anulowana' }) })}>Anuluj ofertę</button>}
     </div>
 
     {o.status !== 'szkic' && <ZadaniaKarty d={d} offerId={o.id} odswiez={o.updated_at} />}
@@ -250,7 +254,7 @@ function OfertyZlecenia({ z }: { z: Data['zlecenia'][number] }) {
         </button>
         <span className="of-h-kw num">{o.brutto ? zl(o.brutto, false) : '—'}</span>
         <span className={'pill os-' + o.status}>{status(o)}</span>
-        {['gotowa', 'wyslana'].includes(o.status) && <Btn k={'kor' + o.id} cls="xs" onClick={() => korekta(o.id)}>Korekta</Btn>}
+        {['gotowa', 'wyslana', 'przyjeta'].includes(o.status) && <Btn k={'kor' + o.id} cls="xs" onClick={() => korekta(o.id)}>Korekta</Btn>}
       </li>)}</ul>}
   </div>;
 }
