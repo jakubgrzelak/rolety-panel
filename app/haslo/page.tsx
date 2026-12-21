@@ -16,7 +16,7 @@ export default function SetPassword() {
     const r = await fetch('/api/auth/haslo', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t, password }),
     });
-    if (r.ok) location.href = '/';
+    if (r.ok) location.replace('/');   // „wstecz” z panelu nie wraca na ten ekran
     else { setError((await r.json().catch(() => ({}))).blad ?? 'Nie udało się ustawić hasła.'); setBusy(false); }
   }
   return (

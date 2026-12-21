@@ -1,6 +1,6 @@
 'use client';
 // Wspólne elementy panelu: typy danych z /api/panel, kontekst akcji, przyciski z loaderem, formaty dat i kwot.
-import { createContext, useContext } from 'react';
+import { createContext, useContext, useEffect, useState, type RefObject } from 'react';
 
 // ---------- typy ----------
 export interface Task { id: string; title: string; note: string; day: string; starts_at: string | null; duration_min?: number | null; done_at: string | null; done_by: string | null; source: string; auto_key: string | null; assignee_name: string | null; assignee_id?: string | null; assignee_role?: string | null; done_name?: string | null; pilne?: boolean; order_id?: string | null; offer_id?: string | null; zl_nr?: number | null; zl_klient?: string; of_nr?: number | null; of_status?: string; of_klient?: string }
@@ -64,14 +64,38 @@ export async function api(action: string, payload: unknown) {
 }
 
 // ---------- kontekst i drobne komponenty ----------
-export interface Ask { title: string; text?: string; yes: string; bad?: boolean; word?: string; onYes: () => void }
-export const P = createContext<{ busy: Set<string>; act: Act; ask: (a: Ask) => void; toast: (t: string, bad?: boolean) => void; go: (t: Tab, id?: string) => void; sel: string | null }>(null!);
+export interface Ask { title: string; text?: string; yes: string; no?: string; bad?: boolean; word?: string; onYes: () => void }
+export const P = createContext<{ busy: Set<string>; act: Act; ask: (a: Ask) => void; toast: (t: string, bad?: boolean) => void; go: (t: Tab, id?: string) => void; sel: string | null; niezapisane: RefObject<boolean> }>(null!);
 export const useP = () => useContext(P);
 export const Spin = () => <span className="spin" aria-hidden />;
 export function Btn({ k, cls = '', children, disabled, onClick, title }: { k?: string; cls?: string; children: React.ReactNode; disabled?: boolean; onClick: () => void; title?: string }) {
   const { busy } = useP();
   const b = !!k && busy.has(k);
   return <button type="button" className={'btn ' + cls + (b ? ' busy' : '')} disabled={disabled || b} aria-busy={b} onClick={onClick} title={title}>{b && <Spin />}{children}</button>;
+}
+
+/** Pole liczbowe: przyjmuje przecinek i kropkę, a wpisany tekst („120,”) zostaje w polu, dopóki ktoś pisze. */
+const naLiczbe = (t: string) => t === '' || t === '.' || t === ',' ? null : Number(t.replace(',', '.'));
+const naTekst = (v: number | null | undefined) => v == null ? '' : String(v).replace('.', ',');
+export function PoleLiczba({ value, onChange, calkowita, ...r }: { value: number | null | undefined; onChange: (v: number | null) => void; calkowita?: boolean; disabled?: boolean; placeholder?: string; className?: string }) {
+  const [t, setT] = useState(naTekst(value));
+  useEffect(() => { if (naLiczbe(t) !== (value ?? null)) setT(naTekst(value)); }, [value]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return <input {...r} className={r.className ?? 'in'} inputMode={calkowita ? 'numeric' : 'decimal'} value={t} onChange={e => {
+    let n = e.target.value.replace(calkowita ? /\D/g : /[^\d.,]/g, '');
+    const i = n.search(/[.,]/);
+    if (i >= 0) n = n.slice(0, i + 1) + n.slice(i + 1).replace(/[.,]/g, '');
+    setT(n); onChange(naLiczbe(n));
+  }} />;
+}
+
+/** Zmiana etapu zlecenia. „Zamontowane” zamyka zlecenie, więc najpierw pytamy. */
+export function useZmienEtap() {
+  const { act, ask } = useP();
+  return (z: Pick<Zlecenie, 'id' | 'nr' | 'client_name'>, stage: string, klucz = 'et' + z.id) => {
+    const zmien = () => act(klucz, 'zlecenie-etap', { id: z.id, stage }, { ok: `Etap: ${ETAP_PL[stage]}` });
+    if (stage !== 'zamontowane') return void zmien();
+    ask({ title: `Zamontowane u: ${z.client_name ?? 'zlecenie nr ' + z.nr}?`, text: 'Zlecenie zniknie z listy do zrobienia. Pomyłkę można cofnąć.', yes: 'Tak, zamontowane', no: 'Jeszcze nie', onYes: zmien });
+  };
 }
 
 export const ETAPY: [string, string][] = [

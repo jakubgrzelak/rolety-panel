@@ -182,6 +182,14 @@ export const PRZYPADKI: Przypadek[] = [
     sprawdz: (d) => { const o: string[] = []; akcja(d, 'termin', o); jest(d.dane.rodzaj_terminu === 'montaz', 'nie montaż', o); jest(d.dane.nr_zlecenia === 11, 'złe zlecenie', o); jest(dzienGodz(d.dane.termin_iso) === '18.12 08:00', `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 18.12 08:00`, o); return o; },
   },
   {
+    id: 'odwolaj-montaz', tytul: 'Odwołanie montażu w trakcie wyceny', rodzaj: 'tekst',
+    opis: 'Trwa wycena Kowalskiego. „anuluj montaż u Mazura” nie może ruszyć tej wyceny.',
+    tekst: 'anuluj montaż u Mazura',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON], montaz: true }),
+      zlecenia: [{ nr: 8, stage: 'gotowe_do_montazu', name: 'Jan Mazur', title: 'Żaluzje do biura', pomiar: null, montaz: '15.12 13:00' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); jest(d.dane.nr_zlecenia === 8, `złe zlecenie (${d.dane.nr_zlecenia})`, o); return o; },
+  },
+  {
     id: 'kilka-zadan', tytul: 'Kilka zadań w jednej głosówce', rodzaj: 'glos',
     opis: 'Cztery niezależne sprawy – mają powstać cztery osobne zadania, nie jedno.',
     tekst: 'Jutro rano zamówić materiał, potem pojechać na firmę i zobaczyć, co się dzieje, odwiedzić biuro i zlecić wypłatę.',

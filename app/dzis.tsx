@@ -2,7 +2,7 @@
 // „Dziś”: pierwsza zakładka, inna dla każdej roli.
 // Właściciel: najpierw pomiary (to on jeździ), potem reszta. Biuro: wszystko. Zakład: produkcja. Monter: montaże.
 import { useState } from 'react';
-import { Btn, TZ, dzis, godz, useP, ETAP_PL, STATUS_OFERTY, nrOferty, zl as zlote, type Data, type Oferta, type Zlecenie } from './ui.tsx';
+import { useZmienEtap, Btn, TZ, dzis, godz, useP, ETAP_PL, STATUS_OFERTY, nrOferty, zl as zlote, type Data, type Oferta, type Zlecenie } from './ui.tsx';
 
 const dzien = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: TZ });
 const jutro = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
@@ -79,6 +79,7 @@ function Sekcja({ tytul, n, pusto, children, akcent }: { tytul: string; n: numbe
 
 export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
   const { act, go } = useP();
+  const zmienEtap = useZmienEtap();
   const [edyt, setEdyt] = useState<string | null>(null);
   const rola = d.user.role, ja = d.user.id;
   const wszystko = rola === 'biuro' || rola === 'wlasciciel';
@@ -97,6 +98,7 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
   const montaze = zl.filter(z => z.montaz_at && z.stage !== 'zamontowane' && z.stage !== 'anulowane' && (rola !== 'monter' || moje(z.montaz_user))).sort(po('montaz_at'));
   const montazeDzis = montaze.filter(z => dzien(z.montaz_at!) <= dzisiaj);
   const montazeDalej = montaze.filter(z => dzien(z.montaz_at!) > dzisiaj && dzien(z.montaz_at!) <= tydz);
+  const zamontowaneDzis = zl.filter(z => z.stage === 'zamontowane' && dzien(z.stage_changed_at) === dzisiaj && (rola !== 'monter' || moje(z.montaz_user)));
   const doUmowienia = zl.filter(z => z.stage === 'gotowe_do_montazu' && !z.montaz_at);
   // materiał: oferta przyjęta, trzeba zamówić u dostawcy
   const doZamowienia = zl.filter(z => z.stage === 'zaakceptowana').sort((a, b) => +new Date(a.stage_changed_at) - +new Date(b.stage_changed_at));
@@ -108,7 +110,7 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
     ? <TerminEdit z={z} rodzaj={rodzaj} d={d} onDone={() => setEdyt(null)} />
     : <button className="btn xs" onClick={() => setEdyt(rodzaj + z.id)}>{etykieta}</button>;
   const etap = (z: Zlecenie, stage: string, label: string, cls = '') =>
-    <Btn k={'e' + stage + z.id} cls={'sm ' + cls} onClick={() => act('e' + stage + z.id, 'zlecenie-etap', { id: z.id, stage }, { ok: `Etap: ${ETAP_PL[stage]}` })}>{label}</Btn>;
+    <Btn k={'e' + stage + z.id} cls={'sm ' + cls} onClick={() => zmienEtap(z, stage, 'e' + stage + z.id)}>{label}</Btn>;
 
   const sPomiary = wszystko && <>
     <Sekcja tytul="Pomiary dziś" n={pomiaryDzis.length} pusto="Na dziś nie ma umówionych pomiarów." akcent="a-pomiar">
@@ -137,6 +139,9 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
     </Sekcja>
     <Sekcja tytul="Najbliższe montaże (7 dni)" n={montazeDalej.length}>
       {montazeDalej.map(z => <Wiersz key={z.id} z={z} kiedy={z.montaz_at} pozycje={rola === 'monter'}>{termin(z, 'montaz', 'Przełóż')}</Wiersz>)}
+    </Sekcja>
+    <Sekcja tytul="Zamontowane dziś" n={zamontowaneDzis.length}>
+      {zamontowaneDzis.map(z => <Wiersz key={z.id} z={z}><div className="row mt6">{etap(z, 'gotowe_do_montazu', 'Cofnij, to pomyłka')}</div></Wiersz>)}
     </Sekcja>
   </>;
 

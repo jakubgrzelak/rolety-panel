@@ -14,7 +14,8 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     const { id } = await ctx.params;
     const o = await pobierzOferte(u.org_id, id);
     if (!o) return json({ blad: 'Nie ma takiej oferty.' }, 404);
-    const w = await przelicz(pool, u.org_id, o);
+    // zatwierdzona oferta ma kwoty z chwili zatwierdzenia: późniejsza zmiana cennika nie może ich zmienić
+    const w = o.status === 'szkic' ? await przelicz(pool, u.org_id, o) : o.wyliczenie;
     const pdf = await ofertaPdf(o, w, await getSettings(pool, u.org_id));
     return new Response(pdf as BodyInit, { headers: {
       'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',

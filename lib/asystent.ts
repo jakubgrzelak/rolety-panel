@@ -16,6 +16,7 @@ import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
 import { pobierzOferte, przelicz, przypnijDoZlecenia, zatwierdzOferte, ustawStatusOferty, type Oferta } from './rolety.ts';
 import { numerOferty, ofertaPdf, podgladSzkicu, tekstDlaKlienta } from './oferta-pdf.ts';
 import type { Pozycja } from './wycena.ts';
+import { KOMENDA } from './komendy.ts';
 import { odpowiedz, STATUSY_PYTANIA, TEMATY, type Zapytanie } from './odpowiedzi.ts';
 
 // ---------- branża i słownictwo ----------
@@ -33,6 +34,7 @@ Kilka niezależnych spraw do zrobienia w jednej wiadomości („zamówić materi
 Pytanie o dane („co…?”, „jakie…?”, „ile…?”, „kiedy…?”, „pokaż…”, „na jakim etapie…?”) to akcja odpowiedz, także gdy jest OTWARTA OFERTA. Daty w zapytanie: dziś/jutro/poniedziałek → konkretny dzień YYYY-MM-DD; „ten tydzień” = dziś do niedzieli; „przyszły tydzień” = pon–niedz; „ten miesiąc” = od 1. dnia do dziś. Dopytanie o coś z OSTATNICH SPRAW („a ta od Nowaka?”, „pokaż drugie”) = odpowiedz z klientem / numerem z tej listy i szczegoly=true.
 Polecenie dla kogoś z ZESPOŁU („Marek, zajmij się dziś priorytetowo zleceniem Kowalskiego”, „niech monter zadzwoni do Nowaka”): akcja zadanie, dla = imię z listy ZESPÓŁ (albo rola), tytuł bez imienia („Zająć się zleceniem Kowalskiego”), termin podany albo pusty (= dziś), pilne=true przy „priorytetowo / pilne / na już”, nr_zlecenia gdy chodzi o klienta z listy ZLECENIA. Polecenie dla całego działu („zakład ma…”, „niech monterzy…”, „wszyscy na zakładzie”) = dla: "zakład" / "monterzy" / "biuro" (jedno wspólne zadanie). Gdy imię pasuje do kilku osób z listy, wybierz akcję pytanie i dopytaj, o kogo chodzi. Przy kilku zadaniach dla różnych osób wpisz dla każdemu osobno.
 Nowy klient dzwoni / pyta o rolety / trzeba umówić pomiar u kogoś, kogo nie ma na liście ZLECENIA: akcja zapytanie (termin_iso = termin pomiaru). Umówienie lub przełożenie pomiaru albo montażu u klienta z listy ZLECENIA: akcja termin.
+Odwołanie pomiaru albo montażu u konkretnego klienta („anuluj montaż u Mazura”) to nie poprawka otwartej oferty: akcja zadanie, tytuł „Odwołać montaż: Mazur”, nr_zlecenia z listy ZLECENIA.
 Etapy zlecenia potocznie: „materiał na stanie / mamy towar / przyszedł materiał / zamówiłem materiał” = material_zamowiony; „robimy / w produkcji / szyjemy” = produkcja; „gotowe / można montować” = gotowe_do_montazu; „zamontowane / po montażu” = zamontowane; „umówiony pomiar” = pomiar.
 
 Zasady dla akcji „oferta”:
@@ -168,17 +170,17 @@ export async function obsluzUpdate(u: any) {
     return;
   }
   if (/^\/(start|pomoc|help)\b/i.test(tekst)) return void send(chatId, POMOC);
-  if (/^\/?(anuluj|stop)\b/i.test(tekst)) {
+  if (KOMENDA.anuluj.test(tekst)) {
     await q('delete from telegram_pending where chat_id = $1', [chatId]);
     const [o] = await q<{ id: string }>(`update offers set status = 'anulowana', status_at = now(), chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
     if (o) await audit(pool, ctx.org_id, actor(ctx), 'Anulowano szkic oferty', { id: o.id });
     return void send(chatId, o ? 'Dobrze, szkic oferty skasowany. Możesz zacząć nową wycenę.' : 'Dobrze, pomijam niedokończoną sprawę.', { replyTo: m.message_id });
   }
-  if (/^\/?nowa(\s+oferta)?\b/i.test(tekst) && tekst.length < 20) {
+  if (KOMENDA.nowa.test(tekst)) {
     const [o] = await q<{ id: string }>(`update offers set chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
     return void send(chatId, `Zaczynamy nową wycenę.${o ? ' Poprzedni szkic czeka w panelu (Dziś i w zleceniu).' : ''} Podaj klienta, produkty i wymiary.`, { replyTo: m.message_id });
   }
-  if (/^\/?oferta\b/i.test(tekst) && tekst.length < 12) {
+  if (KOMENDA.oferta.test(tekst)) {
     const s = await otwartySzkic(chatId);
     if (!s) return void send(chatId, 'Nie ma otwartej wyceny. Nagraj głosówkę z pomiaru, a zacznę.');
     return void pokazSzkic(ctx, s, m.message_id);

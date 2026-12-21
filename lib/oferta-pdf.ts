@@ -44,7 +44,7 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
 /** Gotowa oferta do przekazania klientowi (zwykły tekst, bez cen zakupu i marży). */
 export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
   const lines = [
-    `Dzień dobry${o.klient.imie_nazwisko ? `, ${o.klient.imie_nazwisko.split(' ')[0]}` : ''}!`,
+    'Dzień dobry!',
     '',
     `Przesyłam ${o.rozmowa?.some(r => r.rodzaj === 'korekta') ? 'poprawioną ' : ''}ofertę nr ${numerOferty(o)}${s.firm_name ? ` od ${s.firm_name}` : ''}${(t => t ? ` (zastępuje ${t.tekst.replace(/^Korekta oferty /, '')})` : '')(o.rozmowa?.find(r => r.rodzaj === 'korekta'))}:`,
     '',

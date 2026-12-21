@@ -5,6 +5,8 @@ import { zdecyduj, zatwierdzSzkic, odrzucSzkic } from '@/lib/asystent.ts';
 import * as rol from '@/lib/rolety.ts';
 import * as cen from '@/lib/cennik.ts';
 import { PRZYPADKI, sprawdzJeden } from '@/lib/sprawdzian.ts';
+import { tekstDlaKlienta } from '@/lib/oferta-pdf.ts';
+import { pool } from '@/lib/db.ts';
 import * as demo from '@/lib/demo.ts';
 
 export const maxDuration = 90;   // sprawdzian bota: jedno wywołanie AI ze zdjęciem
@@ -20,11 +22,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     const { action } = await ctx.params;
     const org = u.org_id, who = u.email;
     const owner = () => { if (u.role !== 'wlasciciel') throw new svc.UserError('Tylko właściciel może to zmienić.'); };
-    // zakład: produkcja → gotowe do montażu; monter: termin montażu i „zamontowane”. Nic więcej.
+    // zakład: produkcja → gotowe do montażu; monter: termin montażu, „zamontowane” i cofnięcie tej pomyłki. Nic więcej.
     if (svc.ograniczona(u.role)) {
       const ok = action === 'zlecenie-karta' || (action === 'zadanie-odhacz' && await svc.czyMojeZadanie(org, String(b.id), u.id, u.role)) || (u.role === 'zaklad'
         ? action === 'zlecenie-etap' && ['produkcja', 'gotowe_do_montazu'].includes(b.stage)
-        : (action === 'zlecenie-etap' && b.stage === 'zamontowane') || (action === 'zlecenie-termin' && b.rodzaj === 'montaz'));
+        : (action === 'zlecenie-etap' && ['zamontowane', 'gotowe_do_montazu'].includes(b.stage)) || (action === 'zlecenie-termin' && b.rodzaj === 'montaz'));
       if (!ok) return json({ blad: 'Brak uprawnień do tej zmiany.' }, 403);
     }
     switch (action) {
@@ -56,9 +58,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'oferta-zatwierdz': return json({ ok: true, ...(await zatwierdzSzkic(org, who, String(b.id))) });
       case 'oferta-odrzuc': await odrzucSzkic(org, who, String(b.id)); break;
       case 'oferta-status': await rol.ustawStatusOferty(org, who, String(b.id), String(b.status)); break;
+      case 'oferta-tekst': {
+        const o = await rol.pobierzOferte(org, String(b.id));
+        if (!o || !o.nr) throw new svc.UserError('Najpierw zatwierdź ofertę.');
+        return json({ tekst: tekstDlaKlienta(o, o.wyliczenie, await svc.getSettings(pool, org)) });
+      }
       // zlecenia i klienci
       case 'zlecenie-nowe': return json({ ok: true, ...(await rol.dodajZlecenie(org, who, b)) });
-      case 'zlecenie-etap': await rol.ustawEtap(org, who, String(b.id), String(b.stage)); break;
+      case 'zlecenie-etap':
+        if (u.role === 'monter' && b.stage === 'gotowe_do_montazu') { await rol.cofnijMontaz(org, who, String(b.id)); break; }
+        await rol.ustawEtap(org, who, String(b.id), String(b.stage)); break;
       case 'zlecenie-karta': {
         const k = await rol.kartaZlecenia(org, String(b.id));
         // zakład i monter nie widzą kwot w historii

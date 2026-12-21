@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { TerminEdit } from './dzis.tsx';
 import { Galeria } from './galeria.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
-import { Btn, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
+import { WyslijOferte } from './wyslij.tsx';
+import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
 
 // ======================= OFERTY =======================
 /** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
@@ -25,10 +26,14 @@ export function Oferty({ d }: { d: Data; flash: Set<string> }) {
 const PUSTA: Pozycja = { pomieszczenie: null, produkt: null, tkanina: null, szer_cm: null, wys_cm: null, ilosc: 1, dodatki: [], uwagi: null, cena_reczna: null };
 
 function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
-  const { act, ask, go } = useP();
+  const { act, ask, go, niezapisane } = useP();
   const edyt = ['szkic', 'gotowa'].includes(o.status);
   const [f, setF] = useState({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, vat_pct: o.vat_pct, uwagi: o.uwagi });
   const [dirty, setDirty] = useState(false);
+  const [marza, setMarza] = useState(false);
+  const [wyslij, setWyslij] = useState(false);
+  // wyjście z oferty z niezapisanymi zmianami: panel najpierw pyta
+  useEffect(() => { niezapisane.current = dirty; return () => { niezapisane.current = false; }; }, [dirty, niezapisane]);
   const [w, setW] = useState<Wyliczenie>(o.wyliczenie);
   // odświeżanie na żywo: gdy ktoś (np. bot) zmieni ofertę, a my nic nie edytujemy, bierzemy nową wersję
   useEffect(() => { if (!dirty) { setF({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, vat_pct: o.vat_pct, uwagi: o.uwagi }); setW(o.wyliczenie); } }, [o.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -67,11 +72,11 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
             {tk.map(t => <option key={t.code} value={t.code}>{t.name} · gr. {t.grupa}</option>)}
           </select>}
           <div className="dims mt6">
-            <label>szer. cm<input className="in" inputMode="decimal" value={p.szer_cm ?? ''} disabled={!edyt} onChange={e => setPoz(i, { szer_cm: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} /></label>
+            <label>szer. cm<PoleLiczba value={p.szer_cm} disabled={!edyt} onChange={v => setPoz(i, { szer_cm: v })} /></label>
             <span className="x">×</span>
-            <label>wys. cm<input className="in" inputMode="decimal" value={p.wys_cm ?? ''} disabled={!edyt} onChange={e => setPoz(i, { wys_cm: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} /></label>
-            <label>szt.<input className="in" inputMode="numeric" value={p.ilosc ?? ''} disabled={!edyt} onChange={e => setPoz(i, { ilosc: e.target.value === '' ? null : Number(e.target.value) })} /></label>
-            <label title="Wpisz, żeby nadpisać cenę z cennika (netto za sztukę)">cena ręczna<input className="in" inputMode="decimal" placeholder="z cennika" value={p.cena_reczna ?? ''} disabled={!edyt} onChange={e => setPoz(i, { cena_reczna: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })} /></label>
+            <label>wys. cm<PoleLiczba value={p.wys_cm} disabled={!edyt} onChange={v => setPoz(i, { wys_cm: v })} /></label>
+            <label>szt.<PoleLiczba calkowita value={p.ilosc} disabled={!edyt} onChange={v => setPoz(i, { ilosc: v })} /></label>
+            <label title="Wpisz, żeby nadpisać cenę z cennika (netto za sztukę)">cena ręczna<PoleLiczba placeholder="z cennika" value={p.cena_reczna} disabled={!edyt} onChange={v => setPoz(i, { cena_reczna: v })} /></label>
           </div>
           {dod.length > 0 && <div className="chips mt6">{dod.map(x => <button key={x.code} className="chip sm" disabled={!edyt} aria-pressed={p.dodatki.includes(x.code)}
             onClick={() => setPoz(i, { dodatki: p.dodatki.includes(x.code) ? p.dodatki.filter(c => c !== x.code) : [...p.dodatki, x.code] })}>{x.name}</button>)}</div>}
@@ -90,7 +95,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
       <div className="seg mini">{([[true, 'Z montażem'], [false, 'Bez montażu'], [null, 'Nie wiadomo']] as [boolean | null, string][]).map(([v, l]) =>
         <button key={String(v)} disabled={!edyt} aria-pressed={f.montaz === v} onClick={() => set({ montaz: v })}>{l}</button>)}</div>
       <div className="g2">
-        <div><label className="f">Rabat %</label><input className="in" inputMode="decimal" value={f.rabat_pct} disabled={!edyt} onChange={e => set({ rabat_pct: Number(e.target.value.replace(',', '.')) || 0 })} /></div>
+        <div><label className="f">Rabat %</label><PoleLiczba placeholder="0" value={f.rabat_pct || null} disabled={!edyt} onChange={v => set({ rabat_pct: v ?? 0 })} /></div>
         <div><label className="f">VAT</label><select className="in" value={f.vat_pct} disabled={!edyt} onChange={e => set({ vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option><option value={0}>0%</option></select></div>
       </div>
       <label className="f">Uwagi na ofercie</label>
@@ -104,19 +109,19 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         <div className="row between"><span>Netto</span><span>{zl(w?.netto)}</span></div>
         <div className="row between"><span>VAT {o.vat_pct}%</span><span>{zl(w?.vat)}</span></div>
         <div className="row between tot"><b>Razem brutto</b><b>{zl(w?.brutto)}</b></div>
-        {w?.marza != null && <div className="row between meta"><span>Marża (tylko w panelu)</span><span>{zl(w.marza)}</span></div>}
+        {w?.marza != null && <div className="row between meta"><button className="lnk marza" aria-expanded={marza} onClick={() => setMarza(!marza)}>{marza ? 'Ukryj marżę' : 'Pokaż marżę'}</button>{marza && <span>{zl(w.marza)}</span>}</div>}
         {w?.do_uzupelnienia > 0 && <p className="warn mt6">⚠️ Bez ceny: {w.do_uzupelnienia} poz. Wpisz cenę ręcznie albo popraw wymiar.</p>}
         {w?.braki?.length > 0 && <ul className="braki">{w.braki.map(b => <li key={b}>{b}</li>)}</ul>}
       </>}
     </div>
 
     <div className="row mt12 stickybar">
-      {edyt && <Btn k={'zapisz' + o.id} cls={dirty ? 'pri' : ''} disabled={!dirty} onClick={zapisz}>Zapisz i przelicz</Btn>}
+      {edyt && (dirty || o.status === 'szkic') && <Btn k={'zapisz' + o.id} cls={dirty ? 'pri' : ''} disabled={!dirty} onClick={zapisz}>Zapisz i przelicz</Btn>}
       {o.status === 'szkic' && <Btn k={'zatw' + o.id} cls="pri" disabled={dirty || !w?.kompletna && w?.braki?.some(b => !/montażem/.test(b))}
         onClick={() => act('zatw' + o.id, 'oferta-zatwierdz', { id: o.id }, { ok: 'Oferta zatwierdzona: klient i zlecenie dodane' })}>✓ Zatwierdź</Btn>}
+      {['gotowa', 'wyslana', 'przyjeta'].includes(o.status) && <button className="btn pri" disabled={dirty} onClick={() => setWyslij(true)}>Wyślij klientowi</button>}
       <a className="btn" href={`/api/oferta/${o.id}/pdf`} target="_blank" rel="noreferrer">PDF</a>
       {o.status === 'szkic' && <button className="btn bad" onClick={() => ask({ title: 'Odrzucić ten szkic oferty?', text: 'Zniknie z listy w toku. W Telegramie znikną przyciski.', yes: 'Odrzuć', bad: true, onYes: () => act('odrz' + o.id, 'oferta-odrzuc', { id: o.id }, { ok: 'Odrzucone' }).then(() => o.order_id ? go('zlecenia', o.order_id) : go('dzis')) })}>Odrzuć</button>}
-      {o.status === 'gotowa' && <Btn k={'wys' + o.id} onClick={() => act('wys' + o.id, 'oferta-status', { id: o.id, status: 'wyslana' }, { ok: 'Oznaczona jako wysłana' })}>Wysłana klientowi</Btn>}
       {['gotowa', 'wyslana'].includes(o.status) && <>
         <Btn k={'prz' + o.id} cls="ok" onClick={() => act('prz' + o.id, 'oferta-status', { id: o.id, status: 'przyjeta' }, { ok: 'Przyjęta: zlecenie przesunięte dalej' })}>Klient przyjął</Btn>
         <Btn k={'odr' + o.id} cls="bad" onClick={() => act('odr' + o.id, 'oferta-status', { id: o.id, status: 'odrzucona' }, { ok: 'Oznaczona jako odrzucona' })}>Odrzucił</Btn>
@@ -126,6 +131,8 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         text: o.status === 'przyjeta' ? 'Oferta przestanie obowiązywać. Zlecenie wróci na „wycena” tylko wtedy, gdy materiał nie jest jeszcze zamówiony. Jeśli chcesz coś zmienić, użyj raczej „Korekta”.' : 'Oferta przestanie obowiązywać i będzie w historii zlecenia na szaro.',
         yes: 'Anuluj ofertę', bad: true, onYes: () => act('anul' + o.id, 'oferta-status', { id: o.id, status: 'anulowana' }, { ok: 'Oferta anulowana' }) })}>Anuluj ofertę</button>}
     </div>
+
+    {wyslij && <WyslijOferte o={o} zamknij={() => setWyslij(false)} />}
 
     {o.status !== 'szkic' && <ZadaniaKarty d={d} offerId={o.id} odswiez={o.updated_at} />}
 
@@ -163,6 +170,7 @@ function WyborKlienta({ k, onChange, disabled }: { k: Klient; onChange: (k: Klie
 // ======================= ZLECENIA =======================
 export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
   const { act, go, sel } = useP();
+  const zmienEtap = useZmienEtap();
   const rola = d.user.role, ogr = rola === 'zaklad' || rola === 'monter';
   const [etap, setEtap] = useState<string>('w_toku');
   const [edyt, setEdyt] = useState<string | null>(null);
@@ -173,7 +181,7 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
   const imie = (id: string | null) => d.ludzie.find(l => l.id === id)?.name;
   // z „Dziś” (#zlecenia/<id>): pokaż i podświetl to zlecenie
   useEffect(() => { if (sel) { if (!lista.some(z => z.id === sel)) setEtap('w_toku'); setTimeout(() => document.getElementById('z-' + sel)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50); } }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
-  const dozwolone = (z: typeof d.zlecenia[number]) => rola === 'zaklad' ? [z.stage, 'produkcja', 'gotowe_do_montazu'] : rola === 'monter' ? [z.stage, 'zamontowane'] : ETAPY.map(([k]) => k);
+  const dozwolone = (z: typeof d.zlecenia[number]) => rola === 'zaklad' ? [z.stage, 'produkcja', 'gotowe_do_montazu'] : rola === 'monter' ? [z.stage, 'zamontowane', ...(z.stage === 'zamontowane' ? ['gotowe_do_montazu'] : [])] : ETAPY.map(([k]) => k);
   const termin = (z: typeof d.zlecenia[number], rodzaj: 'pomiar' | 'montaz') => {
     const at = rodzaj === 'pomiar' ? z.pomiar_at : z.montaz_at, kto = imie(rodzaj === 'pomiar' ? z.pomiar_user : z.montaz_user);
     const wolno = !ogr || (rola === 'monter' && rodzaj === 'montaz');
@@ -187,6 +195,7 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
   return <div className={'app' + (wybrane ? '' : ' nosel')}><div className="main">
     <div className="filters">
       <button className="chip" aria-pressed={etap === 'w_toku'} onClick={() => setEtap('w_toku')}>Wszystkie w toku<span className="ccount">{d.zlecenia.filter(z => !['zamontowane', 'anulowane'].includes(z.stage)).length}</span></button>
+      {rola === 'monter' && ile('zamontowane') > 0 && <button className="chip" aria-pressed={etap === 'zamontowane'} onClick={() => setEtap('zamontowane')}>Zamontowane<span className="ccount">{ile('zamontowane')}</span></button>}
       {ile('anulowane') > 0 && <button className="chip" aria-pressed={etap === 'anulowane'} onClick={() => setEtap('anulowane')}>Anulowane<span className="ccount">{ile('anulowane')}</span></button>}
       <span className="sp" />
       {!ogr && <button className="btn pri" onClick={() => setNowe(pusteZ)}>+ Nowe zapytanie</button>}
@@ -211,7 +220,7 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
       <div className="cards">{lista.map(z => <article key={z.id} id={'z-' + z.id} aria-current={z.id === sel} onClick={e => otworz(e, z.id)} className={'card pad zcard klik st-' + z.stage + (flash.has(z.id) ? ' flash' : '')}>
         <div className="zhead">
           <div className="grow"><span className="meta">nr {z.nr}</span> <b className="zt">{z.title || '—'}</b></div>
-          <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" disabled={dozwolone(z).length < 2} onChange={e => act('et' + z.id, 'zlecenie-etap', { id: z.id, stage: e.target.value }, { ok: `Etap: ${ETAP_PL[e.target.value]}` })}>
+          <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" disabled={dozwolone(z).length < 2} onChange={e => zmienEtap(z, e.target.value)}>
             {ETAPY.filter(([k]) => dozwolone(z).includes(k)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         </div>
         <div className="kv">
@@ -273,6 +282,7 @@ const AKCJA_HIST: Record<string, (x: any) => string> = {
 
 function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number]; d: Data; termin: (z: Data['zlecenia'][number], r: 'pomiar' | 'montaz') => React.ReactNode; dozwolone: string[] }) {
   const { act, go } = useP();
+  const zmienEtap = useZmienEtap();
   const ogr = d.user.role === 'zaklad' || d.user.role === 'monter';
   const [karta, setKarta] = useState<{ historia: { at: string; actor: string; action: string; details: any }[]; zdjecia: string[] } | null>(null);
   const [edit, setEdit] = useState<null | { title: string; address: string; note: string }>(null);
@@ -299,7 +309,7 @@ function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number
     </div>
 
     <div className="sec"><h3>Etap i terminy</h3>
-      <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" disabled={dozwolone.length < 2} onChange={e => act('et' + z.id, 'zlecenie-etap', { id: z.id, stage: e.target.value }, { ok: `Etap: ${ETAP_PL[e.target.value]}` })}>
+      <select className={'in sm auto stsel st-' + z.stage} value={z.stage} aria-label="Etap" disabled={dozwolone.length < 2} onChange={e => zmienEtap(z, e.target.value)}>
         {ETAPY.filter(([k]) => dozwolone.includes(k)).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       <div className="kv mt8" style={{ flexDirection: 'column', gap: 6 }}>{termin(z, 'pomiar')}{termin(z, 'montaz')}</div>
     </div>

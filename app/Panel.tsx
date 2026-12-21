@@ -20,7 +20,7 @@ function AskBox({ a, close }: { a: Ask; close: () => void }) {
       {a.word && <input className="in mt8" value={w} onChange={e => setW(e.target.value)} placeholder={`Wpisz ${a.word}`} autoFocus />}
       <div className="row chg-act">
         <button className={'btn ' + (a.bad ? 'bad' : 'pri')} disabled={!!a.word && w !== a.word} onClick={() => { close(); a.onYes(); }}>{a.yes}</button>
-        <button className="btn" onClick={close}>Anuluj</button>
+        <button className="btn" onClick={close}>{a.no ?? 'Anuluj'}</button>
       </div>
     </div>
   </>;
@@ -34,6 +34,8 @@ function Skeleton() {
     <main className="main"><div className="card pad"><span className="sk" style={{ height: 120 }} /></div></main>
   </div>;
 }
+
+const IKONA: Partial<Record<Tab, string>> = { dzis: '📅', zlecenia: '🪟', klienci: '👤', zadania: '✅', cennik: '💰', propozycje: '📥', zespol: '👥', ustawienia: '⚙️' };
 
 // ---------- panel ----------
 export default function Panel() {
@@ -49,12 +51,44 @@ export default function Panel() {
   const epoch = useRef(0);        // zmienia się przy każdej akcji: starsze odpowiedzi odpytywania są wyrzucane
   const inflight = useRef(0);
 
+  const [wiecej, setWiecej] = useState(false);
+  const niezapisane = useRef(false);
+  const tu = useRef('#dzis');       // aktualne miejsce; „skad” w historii = miejsce, z którego przyszliśmy
+
+  /** Przejście w panelu. Każde miejsce trafia do historii, więc „wstecz” w telefonie wraca do poprzedniego; powrót tam, skąd przyszliśmy, cofa historię. */
+  const go = useCallback((t: Tab, id?: string) => {
+    const cel = `#${t}${id ? '/' + id : ''}`;
+    const idz = () => {
+      setWiecej(false);
+      if (cel === tu.current) return;
+      const skad = tu.current;
+      tu.current = cel; setTab(t); setSel(id ?? null);
+      if (history.state?.skad === cel) history.back();
+      else { history.pushState({ skad }, '', cel); scrollTo(0, 0); }
+    };
+    if (niezapisane.current && cel !== tu.current) setAsk({ title: 'Masz niezapisane zmiany w ofercie', text: 'Jeśli wyjdziesz teraz, zmiany przepadną.', yes: 'Wyjdź bez zapisu', no: 'Zostań', bad: true, onYes: () => { niezapisane.current = false; idz(); } });
+    else idz();
+  }, []);
+
   // zakładka i wybrany element w adresie (#oferty/<id>): odświeżenie strony i „wstecz” działają
   useEffect(() => {
-    const read = () => { const [t, id] = location.hash.slice(1).split('/'); if (t) { setTab(t as Tab); setSel(id || null); } };
+    const read = () => {
+      const cel = location.hash || '#dzis';
+      if (cel === tu.current) return;
+      if (niezapisane.current) {   // „wstecz” z niezapisaną ofertą: zostajemy i pytamy
+        history.pushState({ skad: cel }, '', tu.current);
+        const [t, id] = cel.slice(1).split('/');
+        return go(t as Tab, id);
+      }
+      tu.current = cel; setWiecej(false); setAsk(null);
+      const [t, id] = cel.slice(1).split('/');
+      setTab(t as Tab); setSel(id || null);
+    };
     read(); addEventListener('hashchange', read);
-    return () => removeEventListener('hashchange', read);
-  }, []);
+    const zamykanie = (e: BeforeUnloadEvent) => { if (niezapisane.current) e.preventDefault(); };
+    addEventListener('beforeunload', zamykanie);
+    return () => { removeEventListener('hashchange', read); removeEventListener('beforeunload', zamykanie); };
+  }, [go]);
   // panel boczny (szczegóły) kończy się zawsze na dole ekranu: jego wysokość liczona od miejsca, gdzie się zaczyna
   useEffect(() => {
     let raf = 0;
@@ -66,7 +100,6 @@ export default function Panel() {
     const mo = new MutationObserver(fit); mo.observe(document.body, { childList: true, subtree: true });
     return () => { removeEventListener('scroll', fit); removeEventListener('resize', fit); mo.disconnect(); cancelAnimationFrame(raf); };
   }, []);
-  const go = useCallback((t: Tab, id?: string) => { setTab(t); setSel(id ?? null); history.replaceState(null, '', `#${t}${id ? '/' + id : ''}`); }, []);
 
   // podświetlenie tego, co zmieniło się od ostatniego odświeżenia (np. nowa wiadomość z Telegrama w szkicu oferty)
   const apply = useCallback((d: Data) => {
@@ -141,10 +174,13 @@ export default function Panel() {
     ...(data.owner ? [['zespol', 'Zespół', 0, '']] : []), ['ustawienia', 'Ustawienia', 0, ''],
   ]) as [Tab, string, number, string][];
   // oferta nie ma już swojej zakładki: otwiera się jako strona w obrębie zleceń (#oferty/<id>)
+  const wyloguj = async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; };
+  // telefon: na dole tylko to, czego używa się co chwilę; reszta pod „Więcej”
+  const naDole = tabs.filter(([k]) => ['dzis', 'zlecenia', 'klienci'].includes(k)), reszta = tabs.filter(([k]) => !['dzis', 'zlecenia', 'klienci'].includes(k));
   const widoczna = tab === 'oferty' && !ogr ? 'oferty' : tabs.some(([k]) => k === tab) ? tab : 'dzis';
 
   return (
-    <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel }}>
+    <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel, niezapisane }}>
       <header className="top">
         <div className="bar">
           <div className="wm"><Znak /><span className="nm">{data.settings.firm_name || data.user.org}<small>panel firmy</small></span></div>
@@ -153,7 +189,7 @@ export default function Panel() {
             <span className="ci live"><span className={'dot sm' + (live ? ' pulse' : ' off')} />{live ? 'na żywo' : 'brak połączenia'}</span>
             {alerty.length > 0 && <button className="hb" title={alerty[0].title} onClick={() => act('alerty', 'alert-widziane', {})}>🔔 {alerty.length}</button>}
             <span className="ci">{data.user.name || data.user.email}</span>
-            <button className="hb" onClick={async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; }}>Wyloguj</button>
+            <button className={'hb' + (ogr ? '' : ' hide-s')} onClick={wyloguj}>Wyloguj</button>
           </div>
         </div>
         {!ogr && <div className="kpis">
@@ -179,6 +215,15 @@ export default function Panel() {
         {widoczna === 'zespol' && data.owner && <Zespol data={data} />}
         {widoczna === 'ustawienia' && <Ustawienia data={data} />}
       </main>}
+      <nav className="dol" aria-label="Menu">
+        {naDole.map(([k, l, n, c]) => <button key={k} aria-current={!wiecej && (widoczna === k || (widoczna === 'oferty' && k === 'zlecenia'))} onClick={() => go(k)}><i aria-hidden>{IKONA[k]}</i>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
+        {!ogr && <button aria-expanded={wiecej} aria-current={wiecej || reszta.some(([k]) => k === widoczna)} onClick={() => setWiecej(!wiecej)}><i aria-hidden>☰</i>Więcej{czeka.length > 0 && <span className="n w">{czeka.length}</span>}</button>}
+      </nav>
+      {wiecej && <><div className="chg-back dol-tlo" onClick={() => setWiecej(false)} />
+        <div className="dol-wiecej" role="dialog" aria-label="Więcej">
+          {reszta.map(([k, l, n, c]) => <button key={k} aria-current={widoczna === k} onClick={() => go(k)}><i aria-hidden>{IKONA[k]}</i>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
+          <button onClick={wyloguj}><i aria-hidden>🚪</i>Wyloguj</button>
+        </div></>}
       {ask && <AskBox a={ask} close={() => setAsk(null)} />}
       <div className={'toast' + (toast ? ' on' : '') + (toast?.bad ? ' bad' : '')} role="status">{toast?.t}</div>
     </P.Provider>
@@ -375,7 +420,7 @@ function Zespol({ data }: { data: Data }) {
     <h3 className="mt0">Zespół</h3>
     {link && <div className="note info">Link do ustawienia hasła dla {link.who} (jednorazowy, 7 dni). Wyślij go tej osobie:<pre className="wrap">{link.url}</pre>
       <button className="btn sm" onClick={() => navigator.clipboard.writeText(link.url)}>Kopiuj</button></div>}
-    <table className="mt8"><thead><tr><th>Osoba</th><th>Rola</th><th>Ostatnio</th><th /></tr></thead><tbody>
+    <table className="mt8 zesp"><thead><tr><th>Osoba</th><th>Rola</th><th>Ostatnio</th><th /></tr></thead><tbody>
       {data.team.map(m => <tr key={m.id}>
         <td><b>{m.name || '—'}</b><small>{m.email}</small></td>
         <td><select className="in" value={m.role} disabled={m.id === data.user.id} onChange={e => act('r' + m.id, 'zespol-rola', { id: m.id, role: e.target.value }, { ok: 'Zmienione' })}>

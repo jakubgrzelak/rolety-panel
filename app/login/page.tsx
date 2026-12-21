@@ -13,7 +13,7 @@ export default function Login() {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: f.get('email'), password: f.get('password') }),
     });
-    if (r.ok) location.href = '/';
+    if (r.ok) location.replace('/');   // „wstecz” z panelu nie wraca na ten ekran
     else { setError((await r.json().catch(() => ({}))).blad ?? 'Nie udało się zalogować.'); setBusy(false); }
   }
   return (

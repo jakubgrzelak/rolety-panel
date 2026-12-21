@@ -40,8 +40,14 @@ export async function szukajKlientow(orgId: string, fraza: string, db: Db = pool
 export async function istniejacyKlient(db: Db, orgId: string, k: KlientDane) {
   const tel = telNorm(String(k.telefon ?? '')), name = String(k.imie_nazwisko ?? '').trim();
   if (tel) { const { rows: [c] } = await db.query('select id from clients where org_id = $1 and phone_norm = $2 order by created_at limit 1', [orgId, tel]); if (c) return c.id as string; }
-  if (name) { const { rows: [c] } = await db.query('select id from clients where org_id = $1 and lower(name) = lower($2) order by created_at limit 1', [orgId, name]); if (c) return c.id as string; }
-  return null;
+  return name ? klientPoNazwisku(db, orgId, name, tel, String(k.adres ?? '').trim()) : null;
+}
+
+/** To samo imię i nazwisko to ta sama osoba tylko wtedy, gdy telefony się nie kłócą (dwóch Janów Kowalskich z różnymi numerami = dwóch klientów). */
+async function klientPoNazwisku(db: Db, orgId: string, name: string, tel: string, adres: string) {
+  const { rows: [c] } = await db.query(`select id from clients where org_id = $1 and lower(name) = lower($2) and ($3 = '' or phone_norm = '')
+    order by ($4 <> '' and lower(address) = lower($4)) desc, created_at limit 1`, [orgId, name, tel, adres]);
+  return (c?.id as string | undefined) ?? null;
 }
 
 /** Otwarte zlecenie klienta (zapytanie / pomiar / wycena), do którego trafia nowa oferta. Pomija zlecenia, które mają już ważną ofertę. */
@@ -66,16 +72,15 @@ export async function przypnijDoZlecenia(orgId: string, actor: string, offerId: 
   return z;
 }
 
-/** Klient do oferty: najpierw ten sam telefon, potem dokładnie to samo imię i nazwisko; inaczej nowy. */
+/** Klient do oferty: najpierw ten sam telefon, potem to samo imię i nazwisko (jeśli telefon się nie kłóci); inaczej nowy. */
 export async function znajdzLubDodajKlienta(c: Tx, orgId: string, actor: string, k: KlientDane) {
   const name = String(k.imie_nazwisko ?? '').trim(), phone = String(k.telefon ?? '').trim(), address = String(k.adres ?? '').trim();
   const tel = telNorm(phone);
-  let { rows: [ist] } = tel ? await c.query('select id from clients where org_id = $1 and phone_norm = $2 order by created_at limit 1', [orgId, tel]) : { rows: [] as any[] };
-  if (!ist && name) ({ rows: [ist] } = await c.query('select id from clients where org_id = $1 and lower(name) = lower($2) order by created_at limit 1', [orgId, name]));
-  if (ist) {
+  const istId = await istniejacyKlient(c, orgId, k);
+  if (istId) {
     await c.query(`update clients set phone = case when phone = '' then $3 else phone end, phone_norm = case when phone_norm = '' then $4 else phone_norm end,
-                   address = case when address = '' then $5 else address end, updated_at = now() where id = $1 and org_id = $2`, [ist.id, orgId, phone, tel, address]);
-    return { id: ist.id as string, nowy: false };
+                   address = case when address = '' then $5 else address end, updated_at = now() where id = $1 and org_id = $2`, [istId, orgId, phone, tel, address]);
+    return { id: istId, nowy: false };
   }
   const { rows: [n] } = await c.query(`insert into clients (org_id, name, phone, phone_norm, address, created_by) values ($1,$2,$3,$4,$5,$6) returning id`,
     [orgId, name || phone, phone, tel, address, actor]);
@@ -204,6 +209,13 @@ export async function ustawEtap(orgId: string, actor: string, id: string, stage:
   if (!ETAPY.includes(stage as Etap)) throw new UserError('Zły etap.');
   const { rows: [o] } = await db.query(`update orders set stage = $3, stage_changed_at = now(), updated_at = now() where id = $1 and org_id = $2 and stage <> $3 returning nr`, [id, orgId, stage]);
   if (o) await audit(db, orgId, actor, 'Zmieniono etap zlecenia', { id, nr: o.nr, stage });
+}
+
+/** Monter może cofnąć tylko własną pomyłkę: „zamontowane” → „gotowe do montażu”. */
+export async function cofnijMontaz(orgId: string, actor: string, id: string) {
+  const [z] = await q<{ stage: string }>(`select stage from orders where id = $1 and org_id = $2`, [id, orgId]);
+  if (z?.stage !== 'zamontowane') throw new UserError('Cofnąć można tylko zlecenie oznaczone jako zamontowane.');
+  await ustawEtap(orgId, actor, id, 'gotowe_do_montazu');
 }
 
 /** Przesuwa zlecenie tylko do przodu (np. przy korekcie oferty zlecenie w produkcji nie wraca na „wycena”). */
