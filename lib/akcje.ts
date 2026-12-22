@@ -134,7 +134,7 @@ export const AKCJE: Record<string, Akcja> = {
   },
 
   notatka: {
-    opis: 'Informacja do zapamiętania bez konkretnego działania (np. opis sytuacji u klienta, zdjęcie do archiwum).',
+    opis: 'Ogólna informacja do zapamiętania, NIEZWIĄZANA z klientem ani zleceniem. O kliencie lub zleceniu = dokumentacja.',
     podglad: d => [`🗒 <b>Notatka</b>${d.tytul ? ': ' + esc(d.tytul) : ''}`, linia('Klient', klientTxt(d)), d.opis && esc(d.opis)].filter(Boolean).join('\n'),
     async wykonaj(c, k, d) {
       const body = [d.tytul, klientTxt(d) && `Klient: ${klientTxt(d)}`, d.opis].filter(Boolean).join('\n') || '(zdjęcie)';
@@ -143,6 +143,16 @@ export const AKCJE: Record<string, Akcja> = {
       if (k.photoIds.length) await c.query(`update files set linked_type = 'note', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [k.orgId, k.photoIds, n.id]);
       await audit(c, k.orgId, k.actor, 'Dodano notatkę', { id: n.id });
       return { id: n.id, tekst: 'Notatka zapisana.' };
+    },
+  },
+
+  dokumentacja: {
+    opis: 'Zdjęcie, plik albo opis do przypięcia do zlecenia klienta, nic do zrobienia i nic do wyceny („zdjęcie okna u Kowalskiego”, „u Nowaka nietypowy łuk, montaż na kątownikach”, „kod do bramy 1234”, zdjęcie po montażu). nr_zlecenia z listy ZLECENIA, a gdy klienta tam nie ma, samo klient.imie_nazwisko. opis = treść do zapisania, bez poleceń dla Ciebie; samo zdjęcie bez podpisu = opis pusty.',
+    podglad: d => ['📁 <b>Do dokumentacji zlecenia</b>', linia('Klient', klientTxt(d)), d.opis && esc(d.opis)].filter(Boolean).join('\n'),
+    // zapis robi lib/dokumentacja-bot.ts (od razu, z „Cofnij”); tu trafia tylko kliknięcie „Zatwierdź” bez wybranego zlecenia
+    async wykonaj() {
+      const { UserError } = await import('./service.ts');
+      throw new UserError('Wybierz zlecenie, do którego to zapisać.');
     },
   },
 

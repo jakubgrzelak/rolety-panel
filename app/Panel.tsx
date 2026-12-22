@@ -374,7 +374,7 @@ function ZadaniaTab({ data, flash }: { data: Data; flash: Set<string> }) {
 }
 
 // ---------- Do zatwierdzenia: propozycje z Telegrama ----------
-const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka', status: 'Zmiana statusu', zapytanie: 'Nowe zapytanie', termin: 'Termin', dane_klienta: 'Dane klienta', zadanie_zmien: 'Zmiana zadania', ustawienie: 'Ustawienia firmy' };
+const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka', status: 'Zmiana statusu', dokumentacja: 'Dokumentacja', zapytanie: 'Nowe zapytanie', termin: 'Termin', dane_klienta: 'Dane klienta', zadanie_zmien: 'Zmiana zadania', ustawienie: 'Ustawienia firmy' };
 const ZRODLO: Record<string, string> = { glos: '🎙 głosówka', tekst: '💬 tekst', zdjecie: '📷 zdjęcie', panel: 'panel' };
 const STATUS: Record<string, [string, string]> = { czeka: ['czeka', 's-oczekuje'], zatwierdzona: ['zatwierdzona', 's-potwierdzona'], odrzucona: ['odrzucona', 's-odwolana'], blad: ['błąd', 's-brak_odpowiedzi'] };
 
@@ -413,7 +413,7 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
               </div>
               {p.photo_ids.length > 0 && <Galeria className="thumbs mt8" alt="zdjęcie z Telegrama" urls={p.photo_ids.map(id => data.zdjecia[id])} />}
               {p.input_text && <details className="mt8"><summary className="meta">Oryginalna wiadomość</summary><p className="bubble pre">{p.input_text}</p></details>}
-              {p.status === 'czeka' ? <div className="row mt12">
+              {p.status === 'czeka' && p.action === 'dokumentacja' ? <WyborZlecenia p={p} data={data} /> : p.status === 'czeka' ? <div className="row mt12">
                 <Btn k={'ok' + p.id} cls="pri" onClick={() => act('ok' + p.id, 'propozycja', { id: p.id, zatwierdz: true }, { ok: 'Zatwierdzone' })}>✓ Zatwierdź</Btn>
                 <Btn k={'no' + p.id} onClick={() => act('no' + p.id, 'propozycja', { id: p.id, zatwierdz: false }, { ok: 'Odrzucone' })}>Odrzuć</Btn>
               </div> : <p className="meta mt8">{p.decided_by} · {p.decided_at && temu(p.decided_at)}{p.error && <span className="bad"> · {p.error}</span>}</p>}
@@ -422,6 +422,18 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
         })}
       </div>}
   </>;
+}
+
+/** Zdjęcie z bota, przy którym nie wiadomo było, którego zlecenia dotyczy. */
+function WyborZlecenia({ p, data }: { p: Proposal; data: Data }) {
+  const { act } = useP();
+  const [zl, setZl] = useState('');
+  return <div className="row mt12">
+    <select className="in auto" aria-label="Zlecenie" value={zl} onChange={e => setZl(e.target.value)}><option value="">Do którego zlecenia?</option>
+      {data.zlecenia.filter(z => z.stage !== 'anulowane').map(z => <option key={z.id} value={z.id}>{z.client_name ?? 'bez klienta'} · nr {z.nr} · {z.title}</option>)}</select>
+    <Btn k={'ok' + p.id} cls="pri" disabled={!zl} onClick={() => act('ok' + p.id, 'dok-przypisz', { id: p.id, order_id: zl }, { ok: 'Zapisane w zleceniu' })}>Zapisz</Btn>
+    <Btn k={'no' + p.id} onClick={() => act('no' + p.id, 'propozycja', { id: p.id, zatwierdz: false }, { ok: 'Pominięte' })}>Pomiń</Btn>
+  </div>;
 }
 
 // ---------- Zespół (tylko właściciel) ----------

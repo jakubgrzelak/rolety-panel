@@ -81,6 +81,14 @@ export async function sendDocument(chatId: number, buf: Uint8Array, filename: st
   return d.result as { message_id: number };
 }
 
+/** Zdjęcia (jako album) i PDF-y z podpisanych linków. Telegram pobiera je sam. */
+export async function sendPliki(chatId: number, pliki: { url: string; pdf: boolean }[]) {
+  const zdjecia = pliki.filter(p => !p.pdf);
+  if (zdjecia.length === 1) await tg('sendPhoto', { chat_id: chatId, photo: zdjecia[0].url });
+  else if (zdjecia.length) await tg('sendMediaGroup', { chat_id: chatId, media: zdjecia.slice(0, 10).map(p => ({ type: 'photo', media: p.url })) });
+  for (const p of pliki.filter(p => p.pdf).slice(0, 5)) await tg('sendDocument', { chat_id: chatId, document: p.url });
+}
+
 export const typing = (chatId: number) => tg('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
 export const answerCallback = (id: string, text?: string) => tg('answerCallbackQuery', { callback_query_id: id, text }).catch(() => {});
 

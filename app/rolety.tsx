@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { TerminEdit } from './dzis.tsx';
 import { Galeria } from './galeria.tsx';
+import { Dokumentacja, type Wpis } from './dokumentacja.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
@@ -251,7 +252,7 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
         <div className="kv">
           {z.client_name && <span>👤 {z.client_id && !ogr ? <button className="lnk" onClick={() => go('klienci', z.client_id!)}><b>{z.client_name}</b></button> : <b>{z.client_name}</b>}{z.client_phone ? <> · <a href={`tel:${z.client_phone}`}>{z.client_phone}</a></> : ''}</span>}
           {z.address && <span>📍 {z.address}</span>}
-          {z.zdjecia > 0 && <span>📷 {z.zdjecia}</span>}
+          {z.zdjecia > 0 && <span>📷 {z.zdjecia}</span>}{z.opisy > 0 && <span title="Opisy w dokumentacji">📝 {z.opisy}</span>}
           <span>etap od {temu(z.stage_changed_at)}</span>
         </div>
         <div className="kv mt6">{termin(z, 'pomiar')}{termin(z, 'montaz')}</div>
@@ -302,6 +303,7 @@ const AKCJA_HIST: Record<string, (x: any) => string> = {
   'Termin montażu': x => x?.at ? `Montaż umówiony: ${kiedy(x.at)}` : 'Termin montażu usunięty',
   'Nowe zlecenie': () => 'Zlecenie utworzone',
   'Zatwierdzono ofertę': x => `Oferta nr ${x?.nr} zatwierdzona${x?.brutto ? ` (${zl(x.brutto, false)})` : ''}`,
+  'Dodano do dokumentacji': x => `Dodano do dokumentacji${x?.pliki ? ` (pliki: ${x.pliki})` : ''}`,
   'Status oferty': x => `Oferta${x?.nr ? ' nr ' + x.nr : ''}: ${STATUS_OFERTY[x?.status] ?? x?.status}`,
 };
 
@@ -309,9 +311,9 @@ function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number
   const { act, go } = useP();
   const zmienEtap = useZmienEtap();
   const ogr = d.user.role === 'zaklad' || d.user.role === 'monter';
-  const [karta, setKarta] = useState<{ historia: { at: string; actor: string; action: string; details: any }[]; zdjecia: string[] } | null>(null);
+  const [karta, setKarta] = useState<{ historia: { at: string; actor: string; action: string; details: any }[]; zdjecia: string[]; zdjecia_ukryte?: boolean; dokumentacja: Wpis[] } | null>(null);
   const [edit, setEdit] = useState<null | { title: string; address: string; note: string }>(null);
-  useEffect(() => { setEdit(null); api('zlecenie-karta', { id: z.id }).then(setKarta).catch(() => setKarta({ historia: [], zdjecia: [] })); }, [z.id, z.stage, z.pomiar_at, z.montaz_at, z.updated_at]);
+  useEffect(() => { setEdit(null); api('zlecenie-karta', { id: z.id }).then(setKarta).catch(() => setKarta({ historia: [], zdjecia: [], dokumentacja: [] })); }, [z.id, z.stage, z.pomiar_at, z.montaz_at, z.updated_at]);
   return <>
     <span className={'pill stsel st-' + z.stage}>{ETAP_PL[z.stage]}</span>
     <h2>Zlecenie nr {z.nr}</h2>
@@ -347,7 +349,10 @@ function KartaZlecenia({ z, d, termin, dozwolone }: { z: Data['zlecenia'][number
     {!ogr && <ZadaniaKarty d={d} orderId={z.id} odswiez={z.updated_at} />}
 
     {karta?.zdjecia.length ? <div className="sec"><h3>Zdjęcia z pomiaru</h3>
-      <Galeria urls={karta.zdjecia} /></div> : null}
+      <Galeria urls={karta.zdjecia} />
+      {!ogr && <p className="meta mt6">{karta.zdjecia_ukryte ? '🔒 Zakład i monter nie widzą zdjęć z cenami.' : 'Zakład i monter widzą te zdjęcia.'} <button className="lnk sm" onClick={() => act('pc' + z.id, 'pomiar-ceny', { order_id: z.id, z_cenami: !karta.zdjecia_ukryte }, { ok: 'Zapisane' })}>{karta.zdjecia_ukryte ? 'Pokaż im' : 'Ukryj'}</button></p>}</div> : null}
+
+    <Dokumentacja key={z.id} z={z} wpisy={karta?.dokumentacja ?? null} ogr={ogr} />
 
     <div className="sec"><h3>Historia</h3>
       {!karta ? <span className="sk" style={{ height: 60 }} /> : !karta.historia.length ? <p className="meta">Brak wpisów.</p> :
