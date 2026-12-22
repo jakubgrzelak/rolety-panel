@@ -499,15 +499,20 @@ function Ustawienia({ data }: { data: Data }) {
 
 // ---------- sprawdzian bota: scenariusze na prawdziwym AI, bez zapisu danych ----------
 type Scen = { id: string; tytul: string; opis: string; rodzaj: string; tekst: string; zdjecie: boolean };
-type WynikScen = { ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[] } | 'trwa' | null;
+type WynikScen = { ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[]; koszt?: number | null } | 'trwa' | null;
+const MODELE_SPR = [['claude-opus-5-5', 'Opus (obecny)'], ['claude-sonnet-5-6', 'Sonnet (tańszy)']];
 function SprawdzianBota() {
   const [lista, setLista] = useState<Scen[] | null>(null);
-  const [wyn, setWyn] = useState<Record<string, WynikScen>>({});
+  // wyniki osobno dla każdego modelu, żeby dało się je porównać; przełącznik zablokowany w trakcie
+  const [model, setModel] = useState(MODELE_SPR[0][0]);
+  const [wyniki, setWyniki] = useState<Record<string, Record<string, WynikScen>>>({});
+  const wyn = wyniki[model] ?? {};
+  const setWyn = (f: (w: Record<string, WynikScen>) => Record<string, WynikScen>) => setWyniki(a => ({ ...a, [model]: f(a[model] ?? {}) }));
   const [otw, setOtw] = useState<string | null>(null);
   const [blad, setBlad] = useState('');
   const jeden = async (id: string) => {
     setWyn(w => ({ ...w, [id]: 'trwa' }));
-    try { const r = await api('bot-test', { id }); setWyn(w => ({ ...w, [id]: r })); }
+    try { const r = await api('bot-test', { id, model }); setWyn(w => ({ ...w, [id]: r })); }
     catch (e) { setWyn(w => ({ ...w, [id]: { ok: false, problemy: [(e as Error).message], podsumowanie: '', pytanie: null, sekundy: 0, pozycje: [] } })); }
   };
   const wszystkie = async (tylko?: string[]) => {
@@ -523,10 +528,16 @@ function SprawdzianBota() {
   const zrob = Object.values(wyn).filter(w => w && w !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
   const trwa = Object.values(wyn).some(w => w === 'trwa' || w === null) && zrob.length < (lista?.length ?? 0);
   const ok = zrob.filter(w => w.ok).length;
+  const suma = (m: string) => {
+    const w = Object.values(wyniki[m] ?? {}).filter(x => x && x !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
+    return w.length ? `${w.filter(x => x.ok).length}/${w.length} zaliczone, ${w.reduce((s, x) => s + (x.koszt ?? 0), 0).toFixed(2).replace('.', ',')} $, śr. ${(w.reduce((s, x) => s + x.sekundy, 0) / w.length).toFixed(1).replace('.', ',')} s` : 'jeszcze nie sprawdzony';
+  };
   const zle = Object.entries(wyn).filter(([, w]) => w && w !== 'trwa' && !w.ok).map(([id]) => id);
   return <div className="card pad">
     <h3 className="mt0">Sprawdzian bota</h3>
-    <p className="meta">Kilkanaście typowych wiadomości (głosówki z liczbami słowami, zdjęcie odręcznej kartki, wymiary w mm, poprawka po zatwierdzeniu, „materiał jest”, terminy) puszczonych przez prawdziwe AI. Nic nie zapisuje w danych firmy. Trwa ok. 1–2 minuty.</p>
+    <p className="meta">Kilkanaście typowych wiadomości (głosówki z liczbami słowami, zdjęcie odręcznej kartki, wymiary w mm, poprawka po zatwierdzeniu, „materiał jest”, terminy) puszczonych przez prawdziwe AI. Nic nie zapisuje w danych firmy. Trwa ok. 1–2 minuty. Wybór modelu działa tylko tutaj, bot na Telegramie się nie zmienia.</p>
+    <div className="zl-seg mt8" role="tablist">{MODELE_SPR.map(([m, n]) => <button key={m} type="button" role="tab" aria-selected={m === model} disabled={trwa} onClick={() => setModel(m)}>{n}</button>)}</div>
+    {Object.keys(wyniki).length > 0 && <p className="meta mt6">{MODELE_SPR.map(([m, n]) => <span key={m} style={{ display: 'block' }}>{n}: {suma(m)}</span>)}</p>}
     <div className="row mt8">
       <Btn k="spr" cls="pri" disabled={trwa} onClick={() => wszystkie()}>{trwa ? `Sprawdzam… ${zrob.length}/${lista?.length ?? '?'}` : zrob.length ? 'Sprawdź jeszcze raz' : 'Uruchom sprawdzian'}</Btn>
       {zle.length > 0 && !trwa && <button className="btn" onClick={() => wszystkie(zle)}>Powtórz tylko niezaliczone ({zle.length})</button>}
