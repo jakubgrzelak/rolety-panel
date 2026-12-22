@@ -52,6 +52,8 @@ export interface Montaz {
   razem_brutto?: number;                    // gdy jest procent albo inna stawka niż na ofercie: dokładna kwota dla klienta
   pct?: number[];                           // procenty ceny produktów, z których policzono montaż
 }
+/** Gwarancja z ustawień firmy. `kiedy`: przy jakiej ofercie ją pokazać. */
+export interface Gwarancja { nazwa: string; lata: number; kiedy: 'naped' | 'montaz' | 'zawsze' }
 export interface StawkaVat { stawka: number; netto: number; vat: number; brutto: number }
 export interface Wyliczenie {
   pozycje: WynikPozycji[];
@@ -61,6 +63,8 @@ export interface Wyliczenie {
   netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number;
   stawki?: StawkaVat[];                     // sumy po rabacie osobno dla każdej stawki VAT (rosnąco); brak w starszych wyliczeniach
   rabat_brutto?: number;
+  ma_naped?: boolean;                       // jest choć jeden napęd elektryczny
+  gwarancje?: Gwarancja[];                  // pokazywane klientowi; z ustawień firmy w chwili przeliczenia
   vat_wg_klienta?: boolean;                 // jest pozycja, której stawka zależy od tego, czy klient to firma
   koszt: number | null; marza: number | null;
   do_uzupelnienia: number;                  // ile pozycji bez ceny
@@ -336,12 +340,28 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   return {
     pozycje, montaz, montaz_w_cenie, m2: sumaM2(pozycje), netto_przed_rabatem: razem('przed'), rabat: razem('rabat'), netto, vat: razem('vat'), brutto: razem('brutto'),
     stawki: grupy.filter(g => g.przed > 0).map(({ stawka, netto, vat, brutto }) => ({ stawka, netto, vat, brutto })), rabat_brutto: zl(razem('przedBrutto') - razem('brutto')),
+    ma_naped: o.pozycje.some((x, i) => maNaped(k, produkty[i], x)),
     vat_wg_klienta: produkty.some(p => stawkaPozycji(p, true, vatOferty) !== stawkaPozycji(p, false, vatOferty)),
     koszt, marza: koszt == null ? null : zl(netto - (montaz?.razem ?? 0) - koszt),
     do_uzupelnienia: pozycje.filter(p => p.razem == null).length,
     braki, kompletna: braki.length === 0,
   };
 }
+
+/** Napęd z cennika (dodatek) albo produkt spoza cennika, który ma go w nazwie. Sam pilot czy zasilacz to nie silnik. */
+function maNaped(k: Katalog, p: Produkt | null, x: Pozycja) {
+  const slowo = /nap[eę]d|silnik/i;
+  if (!p) return (slowo.test(x.produkt ?? '') || /elektryczn/i.test(x.produkt ?? '')) && !/pilot|zasilacz|centralk/i.test(x.produkt ?? '');
+  return dodatkiDla(k, p).some(d => (d.wybor === 'naped' || slowo.test(d.code) || slowo.test(d.name)) && x.dodatki?.some(c => c.toLowerCase() === d.code.toLowerCase()));
+}
+
+/** Gwarancje, które pasują do tej oferty: na silniki tylko z napędem, na montaż tylko z montażem. */
+export const dobierzGwarancje = (w: Pick<Wyliczenie, 'montaz' | 'montaz_w_cenie' | 'ma_naped'>, lista: Gwarancja[]) =>
+  lista.filter(g => g.kiedy === 'naped' ? w.ma_naped : g.kiedy === 'montaz' ? !!w.montaz || w.montaz_w_cenie > 0 : true);
+/** „1 rok”, „2 lata”, „5 lat”. */
+export const ileLat = (n: number) => `${n} ${n === 1 ? 'rok' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'lata' : 'lat'}`;
+/** „Gwarancja: silniki elektryczne 5 lat, montaż 2 lata”; null = nie ma o czym pisać. */
+export const opisGwarancji = (w: { gwarancje?: Gwarancja[] }) => w.gwarancje?.length ? `Gwarancja: ${w.gwarancje.map(g => `${g.nazwa} ${ileLat(g.lata)}`).join(', ')}` : null;
 
 function sumaM2(pozycje: WynikPozycji[]) {
   const z = pozycje.filter(p => p.m2);

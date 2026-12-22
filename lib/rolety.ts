@@ -2,7 +2,7 @@
 import { pool, q, tx, type Tx } from './db.ts';
 import { audit, UserError } from './service.ts';
 import { wczytajKatalog } from './cennik.ts';
-import { policzOferte, telNorm, type Pozycja, type Wyliczenie } from './wycena.ts';
+import { dobierzGwarancje, policzOferte, telNorm, type Pozycja, type Wyliczenie } from './wycena.ts';
 
 type Db = Tx | typeof pool;
 
@@ -261,6 +261,8 @@ export async function przelicz(db: Db, orgId: string, o: Pick<Oferta, 'id' | 'po
     }
   }
   const w = policzOferte(await wczytajKatalog(orgId, db, o.pozycje.flatMap(p => p.produkt ?? [])), o);
+  const { rows: [s] } = await db.query('select gwarancje from settings where org_id = $1', [orgId]);
+  w.gwarancje = dobierzGwarancje(w, s?.gwarancje ?? []);
   await db.query('update offers set wyliczenie = $3, updated_at = now() where id = $1 and org_id = $2', [o.id, orgId, JSON.stringify(w)]);
   return w;
 }

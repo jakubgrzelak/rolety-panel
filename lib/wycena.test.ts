@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { kodProduktu, montazWCenie, opisM2, opisM2Pozycji, opisMontazu, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
+import { dobierzGwarancje, ileLat, kodProduktu, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Gwarancja, type Katalog, type Pozycja } from './wycena.ts';
 
 const K: Katalog = {
   produkty: [
@@ -275,4 +275,17 @@ test('cenniki w plikach mają stawki VAT dla osoby i firmy', async () => {
     const d = JSON.parse(await (await import('node:fs/promises')).readFile(new URL(`./cenniki/${plik}.json`, import.meta.url), 'utf8'));
     assert.deepEqual([d.vat_osoba, d.vat_firma], [osoba, firma]);
   }
+});
+
+test('gwarancja: silniki tylko z napędem, montaż tylko z montażem', () => {
+  const lista: Gwarancja[] = [{ nazwa: 'silniki elektryczne', lata: 5, kiedy: 'naped' }, { nazwa: 'montaż', lata: 2, kiedy: 'montaz' }, { nazwa: 'tkaniny', lata: 1, kiedy: 'zawsze' }];
+  const g = (pozycje: Pozycja[], montaz: boolean) => opisGwarancji({ gwarancje: dobierzGwarancje(policzOferte(K, { pozycje, montaz, rabat_pct: 0, vat_pct: 8, klient: { telefon: '600100200' } }), lista) });
+  assert.equal(g([poz({ dodatki: ['silnik'] }), poz({})], true), 'Gwarancja: silniki elektryczne 5 lat, montaż 2 lata, tkaniny 1 rok');
+  assert.equal(g([poz({})], true), 'Gwarancja: montaż 2 lata, tkaniny 1 rok');
+  assert.equal(g([poz({ dodatki: ['silnik'] })], false), 'Gwarancja: silniki elektryczne 5 lat, tkaniny 1 rok');
+  // spoza cennika, cena ręczna: decyduje nazwa; pilot to nie silnik
+  assert.match(g([poz({ produkt: 'Markiza elektryczna', cena_reczna: 900 })], false)!, /silniki/);
+  assert.doesNotMatch(g([poz({ produkt: 'Pilot do napędu', cena_reczna: 90 })], false)!, /silniki/);
+  assert.equal(opisGwarancji({}), null);
+  assert.deepEqual([1, 2, 5, 12, 22, 25].map(ileLat), ['1 rok', '2 lata', '5 lat', '12 lat', '22 lata', '25 lat']);
 });
