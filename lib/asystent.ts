@@ -5,15 +5,17 @@
 //     Po zatwierdzeniu: klient + zlecenie w panelu, tekst dla klienta i PDF w Telegramie. Ceny liczy kod (lib/wycena.ts), nie AI.
 //  2. Inne sprawy (zadanie, notatka) jak w szablonie: propozycja → zatwierdzenie.
 import { pool, q, tx } from './db.ts';
-import { audit, chatContext, raiseAlert, redeemTelegramCode, getSettings, type ChatCtx } from './service.ts';
-import { AKCJE, KLUCZE_AKCJI, NOWE_STATUSY, type Dane } from './akcje.ts';
+import { audit, chatContext, raiseAlert, redeemTelegramCode, getSettings, UserError, type ChatCtx } from './service.ts';
+import { AKCJE, KLUCZE_AKCJI, NOWE_STATUSY, OPERACJE, type Dane } from './akcje.ts';
 import { aiEnabled, AIBlad, obraz, zapytajJSON, type Tresc } from './ai.ts';
 import { transkrybuj, transkrypcjaDostepna } from './transkrypcja.ts';
 import { readFile, storageDostepny, upload } from './storage.ts';
-import { answerCallback, download, edit, esc, send, sendDocument, typing, type Button } from './telegram.ts';
+import { answerCallback, bezPrzyciskow, download, edit, esc, send, sendDocument, typing, type Button } from './telegram.ts';
 import { terazDlaAI } from './czas.ts';
 import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
-import { pobierzOferte, przelicz, przypnijDoZlecenia, zatwierdzOferte, ustawStatusOferty, type Oferta } from './rolety.ts';
+import { ETAP_PL, korektaOferty, kopiaOferty, pobierzOferte, przelicz, przypnijDoZlecenia, szkicDoRozmowy, ustawEtap, ustawStatusOferty, zatwierdzOferte, type Etap, type Oferta } from './rolety.ts';
+import { dopasujOferte } from './dopasuj.ts';
+import { USTAWIENIA } from './ustawienia-bota.ts';
 import { numerOferty, ofertaPdf, podgladSzkicu, tekstDlaKlienta } from './oferta-pdf.ts';
 import { kodProduktu, type Pozycja } from './wycena.ts';
 import { KOMENDA } from './komendy.ts';
@@ -27,6 +29,7 @@ const SYSTEM = (katalog: string) => `Jesteś asystentem w firmie (${BRANZA}). Pi
 Wybierz JEDNĄ akcję:
 - oferta: wszystko, co dotyczy wyceny dla klienta: wymiary okien, produkty, tkaniny, kolory, dane klienta, montaż, rabat, poprawki do otwartej oferty. Gdy jest OTWARTA OFERTA, nowa wiadomość prawie zawsze ją uzupełnia lub poprawia.
 ${KLUCZE_AKCJI.map(k => `- ${k}: ${AKCJE[k].opis}`).join('\n')}
+- otworz_oferte: sięgnięcie po ofertę, która JUŻ JEST w systemie, a nie jest otwarta w rozmowie. dane.operacja: popraw = zmiana w ofercie konkretnego klienta („w ofercie Kowalskiego dodaj rabat 5%”), dokoncz = powrót do szkicu („wróć do wyceny Nowaka”), kopia = nowa oferta na wzór innej („zrób Nowakowi taką samą jak Kowalskiemu”), pdf = przysłanie pliku jeszcze raz („wyślij mi ofertę Kowalskiego”). Podaj nr_oferty albo kogo (przy kopii: czyja oferta jest wzorem). Samych zmian nie wpisuj: zapytam o nie w następnym kroku.
 - odpowiedz: PYTANIE o dane firmy, nic do zmiany („co mamy dziś”, „jakie mam pomiary jutro”, „zadania na poniedziałek”, „co mają monterzy w tym tygodniu”, „ile wyszła oferta Kowalskiego”, „na jakim etapie Nowak”, „telefon do Wiśniewskiej”, „które oferty czekają”, „ile zleceń w tym miesiącu”). Wypełnij pole zapytanie; dane i oferta zostaw puste. Nie odpowiadaj sam: liczby i listy poda kod z bazy.
 - pytanie: gdy naprawdę nie wiadomo, o co chodzi.
 Gdy szef mówi, że klient przyjął / odrzucił ofertę, albo że materiał zamówiony, w produkcji, gotowe do montażu, zamontowane: wybierz akcję status (nie notatkę) i wpisz numer z list poniżej (dopasuj po kliencie; gdy nie ma ani klienta, ani numeru, weź najnowszą sprawę z OSTATNICH SPRAW i nie dopytuj).
@@ -34,7 +37,8 @@ Kilka niezależnych spraw do zrobienia w jednej wiadomości („zamówić materi
 Pytanie o dane („co…?”, „jakie…?”, „ile…?”, „kiedy…?”, „pokaż…”, „na jakim etapie…?”) to akcja odpowiedz, także gdy jest OTWARTA OFERTA. Daty w zapytanie: dziś/jutro/poniedziałek → konkretny dzień YYYY-MM-DD; „ten tydzień” = dziś do niedzieli; „przyszły tydzień” = pon–niedz; „ten miesiąc” = od 1. dnia do dziś. Dopytanie o coś z OSTATNICH SPRAW („a ta od Nowaka?”, „pokaż drugie”) = odpowiedz z klientem / numerem z tej listy i szczegoly=true.
 Polecenie dla kogoś z ZESPOŁU („Marek, zajmij się dziś priorytetowo zleceniem Kowalskiego”, „niech monter zadzwoni do Nowaka”): akcja zadanie, dla = imię z listy ZESPÓŁ (albo rola), tytuł bez imienia („Zająć się zleceniem Kowalskiego”), termin podany albo pusty (= dziś), pilne=true przy „priorytetowo / pilne / na już”, nr_zlecenia gdy chodzi o klienta z listy ZLECENIA. Polecenie dla całego działu („zakład ma…”, „niech monterzy…”, „wszyscy na zakładzie”) = dla: "zakład" / "monterzy" / "biuro" (jedno wspólne zadanie). Gdy imię pasuje do kilku osób z listy, wybierz akcję pytanie i dopytaj, o kogo chodzi. Przy kilku zadaniach dla różnych osób wpisz dla każdemu osobno.
 Nowy klient dzwoni / pyta o rolety / trzeba umówić pomiar u kogoś, kogo nie ma na liście ZLECENIA: akcja zapytanie (termin_iso = termin pomiaru). Umówienie lub przełożenie pomiaru albo montażu u klienta z listy ZLECENIA: akcja termin.
-Odwołanie pomiaru albo montażu u konkretnego klienta („anuluj montaż u Mazura”) to nie poprawka otwartej oferty: akcja zadanie, tytuł „Odwołać montaż: Mazur”, nr_zlecenia z listy ZLECENIA.
+Odwołanie pomiaru albo montażu u konkretnego klienta („anuluj montaż u Mazura”) to nie poprawka otwartej oferty: akcja termin, operacja=odwolaj.
+Klient spoza list poniżej: wpisz kogo (nazwisko w mianowniku) i zostaw numery puste, znajdzie go kod. Nie pytaj o numer.
 Etapy zlecenia potocznie: „materiał na stanie / mamy towar / przyszedł materiał / zamówiłem materiał” = material_zamowiony; „robimy / w produkcji / szyjemy” = produkcja; „gotowe / można montować” = gotowe_do_montazu; „zamontowane / po montażu” = zamontowane; „umówiony pomiar” = pomiar.
 
 Zasady dla akcji „oferta”:
@@ -48,8 +52,11 @@ Zasady dla akcji „oferta”:
 - „Roleta dzień-noc” bez dopowiedzenia: w kasecie (z prowadnicami), jeśli mowa o kasecie/prowadnicach, inaczej wolnowisząca. Gdy naprawdę niejasne, zostaw puste.
 - Wymiary w centymetrach (liczby). „120 na 150” = szerokość 120, wysokość 150. Milimetry przelicz na cm, metry też. Zawsze najpierw szerokość.
 - dodatki: kody dodatków z katalogu, tylko jeśli wymienione (np. napęd elektryczny, kolor profilu antracyt).
+- cena_zl w pozycji: tylko gdy szef sam podał cenę („ta żaluzja za 500 zł”): kwota brutto za JEDNĄ sztukę (cenę za kilka sztuk podziel). Produkt spoza katalogu z podaną ceną też tak zapisz. 0 = cena z cennika.
+- rabat_zl: rabat kwotowy („opuść mu 200 zł” = 200; kolejne „jeszcze 100” = suma). razem_zl: cena końcowa za całość, tylko w wiadomości, w której padła („zrób mu za 3000”, „zaokrąglij do 2500”); rabat policzy kod.
+- vat_pct w ofercie: tylko gdy szef wprost poda stawkę dla tej oferty („na tej ofercie VAT 23”), "auto" = powrót do stawki dobieranej samodzielnie. wazna_dni: gdy poda ważność tej oferty.
 - montaz: "tak" / "nie" tylko, gdy padło wprost; inaczej zostaw jak w otwartej ofercie ("", jeśli nie było).
-- klient.firma: "tak", gdy klient to firma lub instytucja (nazwa firmy, sp. z o.o., NIP, hotel, szkoła, wspólnota, „faktura na firmę”); "nie" tylko, gdy padło, że to osoba prywatna; inaczej zostaw jak w otwartej ofercie ("", jeśli nie było). Od tego zależy VAT, stawki dobiera kod: nie pytaj o to i nie pisz o stawkach.
+- klient.firma: "tak", gdy klient to firma lub instytucja (nazwa firmy, sp. z o.o., NIP, hotel, szkoła, wspólnota, „faktura na firmę”); "nie" tylko, gdy padło, że to osoba prywatna; inaczej zostaw jak w otwartej ofercie ("", jeśli nie było). Od tego zależy VAT, stawki dobiera kod: nie pytaj o to.
 - rabat_pct: tylko, gdy szef poda rabat (inaczej jak w otwartej ofercie, 0 = bez rabatu). uwagi: rzeczy ważne dla oferty, które nie pasują do pól (np. termin, piętro, parapet).
 - Gdy NIE MA otwartej oferty, a jest OSTATNIA ZATWIERDZONA OFERTA i wiadomość ją poprawia („pomyliłem się”, „jednak trzy okna”, „zmień tkaninę”, „dodaj montaż”, „klient chce jeszcze żaluzje”), ustaw korekta=true, akcja=oferta i zwróć PEŁNY poprawiony stan tej oferty (wszystkie pozycje, z poprawką). Nie pytaj, której oferty to dotyczy. W pozostałych przypadkach korekta=false.
 - nowa=true tylko, gdy szef wyraźnie zaczyna wycenę dla INNEGO klienta, a otwarta oferta jest dla kogoś innego.
@@ -85,7 +92,7 @@ const SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'korekta', 'dane', 'oferta', 'zapytanie'],
   properties: {
-    akcja: { type: 'string', enum: ['oferta', ...KLUCZE_AKCJI, 'odpowiedz', 'pytanie'] },
+    akcja: { type: 'string', enum: ['oferta', ...KLUCZE_AKCJI, 'otworz_oferte', 'odpowiedz', 'pytanie'] },
     zapytanie: {
       type: 'object', additionalProperties: false, description: 'Tylko dla akcji odpowiedz (pytanie o dane firmy). Inaczej puste ("", 0, false).',
       required: ['temat', 'od', 'do', 'kto', 'klient', 'nr', 'status', 'szczegoly'],
@@ -106,8 +113,18 @@ const SCHEMA = {
     korekta: { type: 'boolean', description: 'true, gdy wiadomość poprawia OSTATNIĄ ZATWIERDZONĄ OFERTĘ (wtedy akcja=oferta i pełny poprawiony stan w polu oferta).' },
     dane: {
       type: 'object', additionalProperties: false, description: 'Dla akcji zadanie/notatka. Dla oferty zostaw puste ("", 0, pusta lista).',
-      required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje', 'nr_oferty', 'nr_zlecenia', 'nowy_status', 'rodzaj_terminu', 'zadania', 'dla', 'pilne'],
+      required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje', 'nr_oferty', 'nr_zlecenia', 'nowy_status', 'rodzaj_terminu', 'zadania', 'dla', 'pilne', 'operacja', 'kogo', 'email', 'nry_zadan', 'ustawienie'],
       properties: {
+        operacja: { type: 'string', enum: [...OPERACJE], description: 'Dla akcji otworz_oferte, termin (odwolaj) i zadanie_zmien' },
+        kogo: { type: 'string', description: 'Czyjej sprawy dotyczy: nazwisko klienta w mianowniku, gdy nie ma numeru na listach; przy dane_klienta zawsze' },
+        email: { type: 'string' },
+        nry_zadan: { type: 'array', items: { type: 'integer' }, description: 'Dla akcji zadanie_zmien: numery z listy OTWARTE ZADANIA' },
+        ustawienie: { type: 'object', additionalProperties: false, required: ['co', 'czego', 'wartosc'], description: 'Dla akcji ustawienie',
+          properties: {
+            co: { type: 'string', enum: ['', ...USTAWIENIA], description: 'vat (dla firm / osób prywatnych: klient.firma tak / nie), narzut, rabat_dostawcy (nasz u dostawcy), cena (stała cena rolety zewnętrznej za m² albo napędu)…' },
+            czego: { type: 'string', description: 'Produkt, dostawca, „wszystkie” albo KOD koloru / napędu przy cenie. "" gdy nie padło' },
+            wartosc: { type: 'string', description: 'Nowa wartość: liczba albo tekst' },
+          } },
         tytul: NUL('string'), opis: NUL('string'), klient: KLIENT,
         termin_iso: { ...NUL('string'), description: 'ISO 8601 z przesunięciem strefy, np. 2026-12-17T10:00:00+01:00' },
         nr_oferty: { type: 'integer', description: 'Dla akcji status i zadanie: numer oferty (0 = brak)' },
@@ -115,7 +132,7 @@ const SCHEMA = {
         nowy_status: { type: 'string', enum: ['', ...NOWE_STATUSY], description: 'Dla akcji status' },
         rodzaj_terminu: { type: 'string', enum: ['', 'pomiar', 'montaz'], description: 'Dla akcji termin' },
         termin_dokladny: { type: 'boolean' }, czas_min: NUL('integer'), kwota_zl: NUL('number'),
-        dla: { type: 'string', description: 'Dla akcji zadanie: dla kogo. Imię dokładnie jak na liście ZESPÓŁ albo nazwa działu (zakład / monterzy / biuro) = wspólne zadanie dla wszystkich w dziale. "" = bez przypisania.' },
+        dla: { type: 'string', description: 'Dla akcji zadanie (dla kogo), termin (kto jedzie), zadanie_zmien (komu przekazać). Imię dokładnie jak na liście ZESPÓŁ albo nazwa działu (zakład / monterzy / biuro) = wspólne zadanie dla wszystkich w dziale. "" = bez przypisania.' },
         pilne: { type: 'boolean', description: 'Dla akcji zadanie: true, gdy „priorytetowo”, „pilne”, „na już”, „w pierwszej kolejności”.' },
         zadania: {
           type: 'array', description: 'Dla akcji zadanie, gdy wiadomość ma KILKA niezależnych rzeczy do zrobienia: każda osobno (krótki tytuł, własny termin albo ""). Jedna rzecz = pusta lista.',
@@ -131,32 +148,45 @@ const SCHEMA = {
     },
     oferta: {
       type: 'object', additionalProperties: false, description: 'Dla akcji oferta: pełny stan oferty. Dla innych akcji: pusta lista pozycji i puste pola ("", 0).',
-      required: ['nowa', 'klient', 'pozycje', 'montaz', 'rabat_pct', 'uwagi'],
+      required: ['nowa', 'klient', 'pozycje', 'montaz', 'rabat_pct', 'rabat_zl', 'razem_zl', 'vat_pct', 'wazna_dni', 'uwagi'],
       properties: {
         nowa: { type: 'boolean' }, klient: KLIENT,
         pozycje: {
           type: 'array',
           items: {
-            type: 'object', additionalProperties: false, required: ['pomieszczenie', 'produkt', 'tkanina', 'szer_cm', 'wys_cm', 'ilosc', 'dodatki', 'uwagi'],
+            type: 'object', additionalProperties: false, required: ['pomieszczenie', 'produkt', 'tkanina', 'szer_cm', 'wys_cm', 'ilosc', 'dodatki', 'cena_zl', 'uwagi'],
             properties: {
               pomieszczenie: NUL('string'), produkt: { ...NUL('string'), description: 'kod produktu z katalogu' }, tkanina: { ...NUL('string'), description: 'kod tkaniny z katalogu' },
               szer_cm: NUL('number'), wys_cm: NUL('number'), ilosc: NUL('integer'),
-              dodatki: { type: 'array', items: { type: 'string' } }, uwagi: NUL('string'),
+              dodatki: { type: 'array', items: { type: 'string' } }, cena_zl: { type: 'number', description: 'Brutto za sztukę, 0 = z cennika' }, uwagi: NUL('string'),
             },
           },
         },
-        montaz: { type: 'string', enum: ['tak', 'nie', ''], description: 'tak / nie / "" gdy nie wiadomo' }, rabat_pct: { type: 'number', description: '0 = bez rabatu' }, uwagi: NUL('string'),
+        montaz: { type: 'string', enum: ['tak', 'nie', ''], description: 'tak / nie / "" gdy nie wiadomo' }, rabat_pct: { type: 'number', description: '0 = bez rabatu' },
+        rabat_zl: { type: 'number', description: '0 = brak' }, razem_zl: { type: 'number', description: '0 = nie padła' },
+        vat_pct: { type: 'string', enum: ['', 'auto', '0', '5', '8', '23'], description: '"" = jak w otwartej ofercie' }, wazna_dni: { type: 'integer', description: '0 = jak dotąd' }, uwagi: NUL('string'),
       },
     },
   },
 };
-interface StanOferty { nowa: boolean; klient: Oferta['klient']; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number | null; uwagi: string | null }
+interface StanOferty { nowa: boolean; klient: Oferta['klient']; pozycje: (Pozycja & { cena_zl?: number | null })[]; montaz: boolean | null; rabat_pct: number | null; rabat_zl?: number | null; razem_zl?: number | null; vat_pct?: string | null; wazna_dni?: number | null; uwagi: string | null }
 interface OdpAI { akcja: string; podsumowanie: string; pytanie: string | null; polaczono_z_poprzednia: boolean; korekta: boolean; dane: Dane; oferta: StanOferty; zapytanie?: Zapytanie }
 
 const POMOC = `Jestem asystentem do wycen i spraw firmy. Na pomiarze nagraj głosówkę albo napisz, np.:
-„Kowalski, Lipowa 5, tel. 600 100 200. Salon dwa okna 120 na 150, dzień-noc w kasecie, bambus. Kuchnia 80 na 120, plisa biała. Z montażem.”
+„Kowalski, Lipowa 5, tel. 600 100 200. Salon dwie rolety zewnętrzne 120 na 150, antracyt, na klawisz. Kuchnia moskitiera okienna LUX 80 na 120, biała.”
 Możesz dosyłać kolejne głosówki i zdjęcia (np. kartkę z wymiarami): wszystko trafi do jednej oferty. Dopytam o brakujące rzeczy, a potem pokażę wycenę do zatwierdzenia.
-Komendy: „nowa oferta” zaczyna wycenę od nowa (poprzednia zostaje w panelu), „anuluj” kasuje bieżący szkic, „oferta” pokazuje, co już mam.`;
+Zmiany w wycenie po prostu mów: „opuść mu 200 zł”, „zrób za 3000”, „ta moskitiera za 250”, „to na firmę”, „VAT 23 na tej ofercie”.
+
+Inne przykłady:
+• „W ofercie Kowalskiego dodaj rabat 5%”, „wyślij mi ofertę Nowaka”, „zrób Nowakowi taką samą jak Kowalskiemu”
+• „Kowalski bierze”, „materiał zamówiony”, „zamontowane”
+• „Montaż u Kowalskiego w piątek o ósmej, pojedzie Tomek”, „odwołaj montaż u Mazura”
+• „Kowalski ma nowy telefon 700 200 300”
+• „Hurtownia załatwiona”, „przełóż wypłatę na jutro”
+• „Co mamy dziś?”, „ile wyszła oferta Kowalskiego?”
+• Na stałe, dla wszystkich ofert: „od teraz oferty ważne 30 dni”, „od teraz montaż rolet zewnętrznych 25%”
+
+Komendy: „zatwierdź” zatwierdza to, co właśnie pokazałem, „nowa oferta” zaczyna wycenę od nowa (poprzednia czeka jako szkic), „anuluj” kasuje bieżący szkic, „oferta” pokazuje, co już mam.`;
 
 // ---------- wejście z webhooka ----------
 export async function obsluzUpdate(u: any) {
@@ -175,21 +205,7 @@ export async function obsluzUpdate(u: any) {
     return;
   }
   if (/^\/(start|pomoc|help)\b/i.test(tekst)) return void send(chatId, POMOC);
-  if (KOMENDA.anuluj.test(tekst)) {
-    await q('delete from telegram_pending where chat_id = $1', [chatId]);
-    const [o] = await q<{ id: string }>(`update offers set status = 'anulowana', status_at = now(), chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
-    if (o) await audit(pool, ctx.org_id, actor(ctx), 'Anulowano szkic oferty', { id: o.id });
-    return void send(chatId, o ? 'Dobrze, szkic oferty skasowany. Możesz zacząć nową wycenę.' : 'Dobrze, pomijam niedokończoną sprawę.', { replyTo: m.message_id });
-  }
-  if (KOMENDA.nowa.test(tekst)) {
-    const [o] = await q<{ id: string }>(`update offers set chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
-    return void send(chatId, `Zaczynamy nową wycenę.${o ? ' Poprzedni szkic czeka w panelu (Dziś i w zleceniu).' : ''} Podaj klienta, produkty i wymiary.`, { replyTo: m.message_id });
-  }
-  if (KOMENDA.oferta.test(tekst)) {
-    const s = await otwartySzkic(chatId);
-    if (!s) return void send(chatId, 'Nie ma otwartej wyceny. Nagraj głosówkę z pomiaru, a zacznę.');
-    return void pokazSzkic(ctx, s, m.message_id);
-  }
+  if (await komenda(ctx, tekst, m.message_id)) return;
 
   const audio = m.voice ?? m.audio;
   const foto = m.photo?.length ? m.photo[m.photo.length - 1] : (m.document?.mime_type?.startsWith('image/') ? m.document : null);
@@ -216,6 +232,7 @@ export async function obsluzUpdate(u: any) {
       rodzaj = 'glos';
       if (!wejscie) return void send(chatId, 'Nie udało się odczytać głosówki. Nagraj ją jeszcze raz.', { replyTo: m.message_id });
     }
+    if (audio && await komenda(ctx, wejscie, m.message_id)) return;
     // 3. kolejka na czat: wiadomości z jednego czatu przetwarzamy po kolei (głosówka + zdjęcie wysłane naraz nie nadpiszą się)
     await poKolei(chatId, async () => {
       const zdjecia: Zdjecie[] = zdjecie ? [zdjecie] : [];
@@ -239,6 +256,46 @@ export async function obsluzUpdate(u: any) {
   } finally {
     stop();
   }
+}
+
+/** Krótkie komendy (tylko jako cała wiadomość, także z głosówki). true = obsłużone, AI niepotrzebne. */
+async function komenda(ctx: ChatCtx, tekst: string, replyTo: number): Promise<boolean> {
+  const chatId = ctx.chat_id;
+  if (KOMENDA.pomoc.test(tekst)) { await send(chatId, POMOC); return true; }
+  if (KOMENDA.zatwierdz.test(tekst)) { await zatwierdzOstatnie(ctx, replyTo); return true; }
+  if (KOMENDA.anuluj.test(tekst)) {
+    await q('delete from telegram_pending where chat_id = $1', [chatId]);
+    const [o] = await q<{ id: string }>(`update offers set status = 'anulowana', status_at = now(), chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
+    if (o) await audit(pool, ctx.org_id, actor(ctx), 'Anulowano szkic oferty', { id: o.id });
+    await send(chatId, o ? 'Dobrze, szkic oferty skasowany. Możesz zacząć nową wycenę.' : 'Dobrze, pomijam niedokończoną sprawę.', { replyTo });
+    return true;
+  }
+  if (KOMENDA.nowa.test(tekst)) {
+    const [o] = await q<{ id: string }>(`update offers set chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
+    await send(chatId, `Zaczynamy nową wycenę.${o ? ' Poprzedni szkic czeka w panelu (Dziś i w zleceniu).' : ''} Podaj klienta, produkty i wymiary.`, { replyTo });
+    return true;
+  }
+  if (KOMENDA.oferta.test(tekst)) {
+    const s = await otwartySzkic(chatId);
+    if (!s) await send(chatId, 'Nie ma otwartej wyceny. Nagraj głosówkę z pomiaru, a zacznę.');
+    else await pokazSzkic(ctx, s, replyTo);
+    return true;
+  }
+  return false;
+}
+
+/** „Zatwierdź” słowem: to, co bot pokazał ostatnio (propozycja z ostatniej godziny albo otwarta wycena). */
+async function zatwierdzOstatnie(ctx: ChatCtx, replyTo: number) {
+  const [p] = await q<{ id: string; created_at: Date }>(`select id, created_at from proposals where org_id = $1 and chat_id = $2 and status = 'czeka' and created_at > now() - interval '1 hour' order by created_at desc limit 1`, [ctx.org_id, ctx.chat_id]);
+  const s = await otwartySzkic(ctx.chat_id);
+  if (p && (!s || new Date(p.created_at) > new Date(s.updated_at))) return void await rozstrzygnij(ctx, p.id, true);
+  if (!s) return void send(ctx.chat_id, 'Nie mam nic do zatwierdzenia.', { replyTo });
+  // cennik mógł się zmienić od ostatniego podglądu: nie zatwierdzamy kwoty, której szef nie widział
+  const przed = s.wyliczenie?.brutto;
+  s.wyliczenie = await przelicz(pool, ctx.org_id, s);
+  if (!s.tg_message_id || s.pytanie || s.wyliczenie.braki.length || s.wyliczenie.brutto !== przed) return void pokazSzkic(ctx, s, replyTo);
+  try { await zatwierdzSzkic(ctx.org_id, actor(ctx), s.id); }
+  catch (e) { if (!(e instanceof UserError)) throw e; await send(ctx.chat_id, `⚠️ Nie udało się: ${e.message}`, { replyTo }); }
 }
 
 /** „pisze…” w Telegramie przez cały czas pracy (Telegram gasi je po ~5 s). */
@@ -289,10 +346,15 @@ export interface KontekstAI {
   zlecenia: { nr: number; stage: string; name: string | null; title: string; pomiar: string | null; montaz: string | null }[];
   ostatnieSprawy: { kiedy: string; co: string }[];
   zespol?: { name: string; role: string }[];
+  zadania?: { title: string; dzien: string; kto: string | null }[];
 }
 const ROLA_AI: Record<string, string> = { wlasciciel: 'szef', biuro: 'biuro', zaklad: 'zakład', monter: 'monter' };
 const montazAI = (m: boolean | null | undefined) => m === true ? 'tak' : m === false ? 'nie' : '';
 const klientAI = (k: Oferta['klient']) => ({ ...k, firma: montazAI(k.firma) });
+const stanAI = (o: Oferta) => JSON.stringify({
+  klient: klientAI(o.klient), pozycje: o.pozycje.map(({ cena_reczna, cena_brutto, ...p }) => ({ ...p, cena_zl: cena_brutto ?? 0 })), montaz: montazAI(o.montaz),
+  rabat_pct: Number(o.rabat_pct), rabat_zl: Number(o.rabat_zl ?? 0), ...(o.cena_koncowa != null && { razem_zl: Number(o.cena_koncowa) }), ...(o.vat_reczny != null && { vat_pct: String(Number(o.vat_reczny)) }), ...(o.wazna_dni && { wazna_dni: o.wazna_dni }), uwagi: o.uwagi,
+});
 export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, teraz = terazDlaAI()) {
   const { szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, klienci } = k;
   return [
@@ -300,12 +362,13 @@ export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, 
     `Od: ${k.od}`,
     k.zespol?.length ? `ZESPÓŁ (do pola dla):\n${k.zespol.map(u => `- ${u.name} (${ROLA_AI[u.role] ?? u.role})`).join('\n')}` : null,
     klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address, k.firma && 'firma'].filter(Boolean).join(', ')}`).join('\n')}` : null,
-    szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: klientAI(szkic.klient), pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(szkic.montaz), rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
+    szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${stanAI(szkic)}`,
     szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
     ostatnieSprawy.length && `OSTATNIE SPRAWY W TEJ ROZMOWIE (najnowsza pierwsza). Wiadomość bez nazwiska i numeru dotyczy najnowszej z nich:\n${ostatnieSprawy.map(r => `- ${r.kiedy} ${r.co}`).join('\n')}`,
     otwarte.length && `OTWARTE OFERTY (do akcji status):\n${otwarte.map(o => `- oferta nr ${o.nr}: ${o.klient || 'bez klienta'}, status ${o.status}${o.zl ? `, zlecenie nr ${o.zl} (${o.etap})` : ''}`).join('\n')}`,
     zlecenia.length && `ZLECENIA W TOKU:\n${zlecenia.map(z => `- zlecenie nr ${z.nr}: ${z.name ?? ''} ${z.title}, etap ${z.stage}${z.pomiar ? `, pomiar ${z.pomiar}` : ''}${z.montaz ? `, montaż ${z.montaz}` : ''}`).join('\n')}`,
-    ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: klientAI(ostatnia.klient), pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(ostatnia.montaz), rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
+    k.zadania?.length && `OTWARTE ZADANIA (do akcji zadanie_zmien):\n${k.zadania.map((z, i) => `${i + 1}. ${z.title} (${z.dzien}${z.kto ? `, dla: ${z.kto}` : ''})`).join('\n')}`,
+    ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${stanAI(ostatnia)}`,
     !szkic && pend && `NIEDOKOŃCZONA NOTATKA:\n${pend.text}\n\nTwoje pytanie: ${pend.question}`,
     `${szkic || pend ? 'NOWA WIADOMOŚĆ' : 'Wiadomość'} (${w.rodzaj === 'glos' ? 'transkrypcja głosówki' : w.rodzaj}):\n${w.tekst || '(samo zdjęcie, bez podpisu)'}`,
   ].filter(Boolean).join('\n\n');
@@ -339,7 +402,7 @@ export function naCentymetry(pozycje: { szer_cm: number | null; wys_cm: number |
   return zmiany;
 }
 
-async function przetworz(ctx: ChatCtx, w: Wejscie) {
+async function przetworz(ctx: ChatCtx, w: Wejscie, poOtwarciu = false): Promise<void> {
   const szkic = await otwartySzkic(ctx.chat_id);
   // pamięć rozmowy dla zadań/notatek: niedokończona sprawa sprzed max 30 min
   const [pend] = await q<{ text: string; question: string; photo_ids: string[] }>(
@@ -349,10 +412,10 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
       and approved_at > now() - interval '3 days' order by approved_at desc limit 1`, [ctx.org_id, ctx.user_id]);
   const otwarte = await q<{ nr: number; status: string; klient: string; zl: number | null; etap: string | null }>(
     `select f.nr, f.status, coalesce(f.klient->>'imie_nazwisko', '') klient, z.nr zl, z.stage etap from offers f left join orders z on z.id = f.order_id
-      where f.org_id = $1 and f.status in ('gotowa','wyslana','przyjeta') order by f.approved_at desc limit 15`, [ctx.org_id]);
+      where f.org_id = $1 and f.status in ('gotowa','wyslana','przyjeta') order by f.approved_at desc limit 30`, [ctx.org_id]);
   const zlecenia = await q<{ nr: number; stage: string; name: string | null; title: string; pomiar: string | null; montaz: string | null }>(
     `select z.nr, z.stage, c.name, z.title, to_char(z.pomiar_at at time zone 'Europe/Warsaw', 'DD.MM HH24:MI') pomiar, to_char(z.montaz_at at time zone 'Europe/Warsaw', 'DD.MM HH24:MI') montaz from orders z left join clients c on c.id = z.client_id
-      where z.org_id = $1 and z.stage not in ('zamontowane','anulowane') order by z.updated_at desc limit 15`, [ctx.org_id]);
+      where z.org_id = $1 and z.stage not in ('zamontowane','anulowane') order by z.updated_at desc limit 30`, [ctx.org_id]);
   // pamięć rozmowy: ostatnie sprawy z tego czatu (krótkie „już jest na stanie” dotyczy najnowszej)
   const ostatnieSprawy = await q<{ kiedy: string; co: string }>(`
     select to_char(t at time zone 'Europe/Warsaw', 'HH24:MI') kiedy, co from (
@@ -376,23 +439,117 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   }
   for (const z of w.zdjecia) tresc.push(obraz(z.buf, z.mime));
   const zespol = await q<{ name: string; role: string }>(`select coalesce(nullif(name, ''), email) as name, role from users where org_id = $1 order by name`, [ctx.org_id]);
-  tresc.push({ type: 'text', text: tekstDlaAI({ od: ctx.name || ctx.tg_name, klienci, szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, zespol }, w) });
+  const zadania = await q<{ id: string; title: string; dzien: string; kto: string | null }>(`select t.id, t.title, to_char(t.day, 'YYYY-MM-DD') dzien, coalesce(nullif(u.name, ''), u.email, t.assignee_role) kto
+      from tasks t left join users u on u.id = t.assignee_id where t.org_id = $1 and t.done_at is null and t.dismissed_at is null order by t.day, t.created_at limit 30`, [ctx.org_id]);
+  tresc.push({ type: 'text', text: tekstDlaAI({ od: ctx.name || ctx.tg_name, klienci, szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, zespol, zadania }, w) });
 
   const { dane: d, model, przeliczone } = await zapytajAI(katalogDlaAI(katalog), tresc);
   w.uwagaWymiary = przeliczone;
   for (const p of d.oferta?.pozycje ?? []) p.produkt = kodProduktu(katalog, p.produkt);
 
   if (d.akcja === 'odpowiedz' && d.zapytanie?.temat) return odpowiedzNaPytanie(ctx, d.zapytanie, w);
+  if (d.akcja === 'otworz_oferte') {
+    // oferta już otwarta, a AI nadal nie widzi, co w niej zmienić: pokazujemy ją i pytamy
+    if (poOtwarciu) { if (szkic) await pokazSzkic(ctx, szkic, w.messageId, null, '✏️ Napisz albo nagraj, co zmienić.'); return; }
+    return otworzOferte(ctx, d, w);
+  }
   if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);
-  return obsluzAkcje(ctx, pend, d, w, model);
+  return obsluzAkcje(ctx, pend, d, w, model, zadania);
 }
 
 // ---------- pytanie o dane: odpowiedź od razu, z bazy ----------
 async function odpowiedzNaPytanie(ctx: ChatCtx, z: Zapytanie, w: Wejscie) {
   const r = await odpowiedz(ctx.org_id, z, { userId: ctx.user_id, name: ctx.name || ctx.tg_name });
-  await send(ctx.chat_id, [r.tekst, w.rodzaj === 'glos' && `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 200))}”</i>`].filter(Boolean).join('\n'), { html: true, replyTo: w.messageId });
+  const buttons = r.oferta ? await przyciskiGotowej(ctx.org_id, r.oferta) : r.zlecenie ? await przyciskEtapu(ctx.org_id, r.zlecenie) : [];
+  await send(ctx.chat_id, [r.tekst, w.rodzaj === 'glos' && `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 200))}”</i>`].filter(Boolean).join('\n'), { html: true, replyTo: w.messageId, ...(buttons.length && { buttons }) });
   // do pamięci rozmowy: następne „a ta od Nowaka?” odnosi się do tego, co pokazaliśmy
   await audit(pool, ctx.org_id, actor(ctx), 'Bot: odpowiedź', { chat_id: ctx.chat_id, temat: z.temat, skrot: r.skrot.slice(0, 400) });
+}
+
+// ---------- oferta, która już jest w systemie: popraw / dokończ szkic / kopia / PDF ----------
+async function otworzOferte(ctx: ChatCtx, d: OdpAI, w: Wejscie) {
+  const op = ['dokoncz', 'kopia', 'pdf'].includes(d.dane.operacja ?? '') ? d.dane.operacja! : 'popraw';
+  const gotowe = ['gotowa', 'wyslana', 'przyjeta', 'odrzucona'];
+  try {
+    const r = await dopasujOferte(ctx.org_id, { nr: d.dane.nr_oferty, klient: d.dane.kogo || d.dane.klient.imie_nazwisko },
+      op === 'dokoncz' ? ['szkic'] : op === 'pdf' ? gotowe : ['szkic', ...gotowe], op === 'popraw' ? ['szkic', 'gotowa', 'wyslana', 'przyjeta'] : op === 'kopia' ? gotowe : []);
+    if (!r.jest) return dopytaj(ctx, w, r.pytanie, w.tekst, w.zdjecia.map(z => z.id));
+    await q('delete from telegram_pending where chat_id = $1', [ctx.chat_id]);
+    if (op === 'pdf') return wyslijPdf(ctx.org_id, ctx.chat_id, r.jest.id);
+    await wezDoRozmowy(ctx, r.jest.id, op === 'kopia');
+  } catch (e) {
+    if (!(e instanceof UserError)) throw e;
+    return void send(ctx.chat_id, `❓ ${e.message}`, { replyTo: w.messageId });
+  }
+  const s = (await otwartySzkic(ctx.chat_id))!;
+  if (op === 'dokoncz') return pokazSzkic(ctx, s, w.messageId);
+  // ta sama wiadomość jeszcze raz, już z otwartą ofertą: teraz AI widzi jej pozycje i wprowadza zmianę
+  return przetworz(ctx, w, true);
+}
+
+/** Szkic: wraca do rozmowy. Oferta zatwierdzona: nowy szkic poprawki (albo kopia dla innego klienta). */
+async function wezDoRozmowy(ctx: ChatCtx, id: string, kopia = false) {
+  const o = await pobierzOferte(ctx.org_id, id);
+  if (!o) throw new UserError('Nie ma takiej oferty.');
+  const poprzedni = await otwartySzkic(ctx.chat_id);
+  const nowy = kopia ? await kopiaOferty(ctx.org_id, actor(ctx), ctx.user_id, id) : o.status === 'szkic' ? id : await korektaOferty(ctx.org_id, actor(ctx), ctx.user_id, id);
+  await szkicDoRozmowy(ctx.org_id, nowy, ctx.chat_id);
+  const odlozony = poprzedni && poprzedni.id !== nowy ? ` Wycena${poprzedni.klient.imie_nazwisko ? ` dla: ${poprzedni.klient.imie_nazwisko}` : ''} czeka jako szkic.` : '';
+  const co = kopia ? `📄 Robię nową ofertę na wzór: ${o.klient.imie_nazwisko ?? `nr ${numerOferty(o)}`}.` : o.status === 'szkic' ? '' : `✏️ Poprawiam ofertę nr ${numerOferty(o)}${o.klient.imie_nazwisko ? ` (${o.klient.imie_nazwisko})` : ''}. ${o.status === 'odrzucona' ? 'Po zatwierdzeniu powstanie nowa oferta.' : 'Po zatwierdzeniu nowa wersja zastąpi poprzednią.'}`;
+  if (co || odlozony) await send(ctx.chat_id, (co + odlozony).trim());
+}
+
+/** Tekst dla klienta i PDF do rozmowy, z przyciskami następnego kroku. Kwoty z chwili zatwierdzenia. */
+async function wyslijPdf(orgId: string, chatId: number, id: string) {
+  const o = (await pobierzOferte(orgId, id))!, s = await getSettings(pool, orgId);
+  await send(chatId, `📨 Tekst dla klienta (przytrzymaj i przekaż dalej):\n\n${tekstDlaKlienta(o, o.wyliczenie, s)}`);
+  await sendDocument(chatId, await ofertaPdf(o, o.wyliczenie, s), `Oferta-${numerOferty(o).replace('/', '-')}.pdf`, { caption: `Oferta nr ${numerOferty(o)} (PDF)`, buttons: await przyciskiGotowej(orgId, id, false) });
+}
+
+// ---------- następny krok jednym kliknięciem ----------
+const DALEJ: Partial<Record<Etap, [Etap, string]>> = {
+  zaakceptowana: ['material_zamowiony', '📦 Materiał zamówiony'], material_zamowiony: ['produkcja', '🏭 W produkcji'], produkcja: ['gotowe_do_montazu', '✅ Gotowe do montażu'], gotowe_do_montazu: ['zamontowane', '🔧 Zamontowane'],
+};
+async function przyciskEtapu(orgId: string, orderId: string | null): Promise<Button[][]> {
+  const [z] = orderId ? await q<{ stage: Etap }>('select stage from orders where id = $1 and org_id = $2', [orderId, orgId]) : [];
+  const n = z && DALEJ[z.stage];
+  return n ? [[{ text: n[1], callback_data: `et:${n[0]}:${orderId}` }]] : [];
+}
+async function przyciskiGotowej(orgId: string, id: string, zPdf = true): Promise<Button[][]> {
+  const o = await pobierzOferte(orgId, id);
+  if (!o || o.status === 'anulowana') return [];
+  if (o.status === 'szkic') return [[{ text: '✏️ Dokończ wycenę', callback_data: `of:kor:${id}` }]];
+  return [
+    ...(['gotowa', 'wyslana'].includes(o.status) ? [[{ text: '✅ Klient przyjął', callback_data: `st:przyjeta:${id}` }, { text: '✖️ Odrzucił', callback_data: `st:odrzucona:${id}` }]] : []),
+    ...(o.status === 'gotowa' ? [[{ text: '📤 Wysłałem klientowi', callback_data: `st:wyslana:${id}` }]] : []),
+    ...(o.status === 'przyjeta' ? await przyciskEtapu(orgId, o.order_id) : []),
+    [...(zPdf ? [{ text: '📄 PDF', callback_data: `of:pdf:${id}` }] : []), { text: '✏️ Popraw', callback_data: `of:kor:${id}` }],
+  ];
+}
+
+async function przyciskKroku(ctx: ChatCtx, cb: any, rodzaj: string, na: string, id: string) {
+  const messageId = Number(cb.message?.message_id);
+  try {
+    if (rodzaj === 'st') {
+      if (!['wyslana', 'przyjeta', 'odrzucona'].includes(na)) return answerCallback(cb.id, 'Nieznana akcja');
+      const o = await ustawStatusOferty(ctx.org_id, actor(ctx), id, na);
+      const co = { wyslana: '📤 wysłana do klienta', przyjeta: '✅ przyjęta przez klienta', odrzucona: '✖️ odrzucona przez klienta' }[na];
+      await answerCallback(cb.id, 'Zapisane');
+      await bezPrzyciskow(ctx.chat_id, messageId);
+      await send(ctx.chat_id, `Oferta nr ${numerOferty(o)}${o.klient.imie_nazwisko ? ` (${o.klient.imie_nazwisko})` : ''}: ${co}.${na === 'przyjeta' ? ' Następny krok: zamówienie materiału.' : ''}`, { replyTo: messageId, buttons: await przyciskiGotowej(ctx.org_id, id) });
+    } else {
+      const [z] = await q<{ nr: number; stage: Etap; montaz_at: string | null; name: string | null }>('select z.nr, z.stage, z.montaz_at, c.name from orders z left join clients c on c.id = z.client_id where z.id = $1 and z.org_id = $2', [id, ctx.org_id]);
+      await bezPrzyciskow(ctx.chat_id, messageId);
+      if (!z || DALEJ[z.stage]?.[0] !== na) return answerCallback(cb.id, z ? `Już nieaktualne. Etap: ${ETAP_PL[z.stage]}` : 'Nie ma takiego zlecenia');
+      await ustawEtap(ctx.org_id, actor(ctx), id, na);
+      await answerCallback(cb.id, 'Zapisane');
+      await send(ctx.chat_id, `Zlecenie nr ${z.nr}${z.name ? ` (${z.name})` : ''}: ${ETAP_PL[na as Etap]}.${na === 'gotowe_do_montazu' && !z.montaz_at ? ' Kiedy montaż? Napisz np. „montaż w piątek o ósmej”.' : ''}`, { replyTo: messageId, buttons: await przyciskEtapu(ctx.org_id, id) });
+    }
+  } catch (e) {
+    if (!(e instanceof UserError)) throw e;
+    await answerCallback(cb.id, 'Już nieaktualne');
+    await bezPrzyciskow(ctx.chat_id, messageId);
+  }
 }
 
 // ---------- tryb oferty ----------
@@ -405,14 +562,9 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
   }
   let id = szkic?.id;
   if (!id && korygowana) {
-    // korekta zatwierdzonej oferty: nowy szkic z jej danymi; po zatwierdzeniu zastąpi poprzednią (ta sama sprawa, nowy numer)
-    const k = korygowana, nr = `${k.nr}/${new Date(k.approved_at ?? Date.now()).getFullYear()}`;
-    const start = [{ kto: 'bot', rodzaj: 'korekta', tekst: `Korekta oferty nr ${nr}`, at: new Date().toISOString(), zastepuje: k.id }];
-    [{ id }] = await q<{ id: string }>(`insert into offers (org_id, chat_id, user_id, client_id, order_id, klient, pozycje, montaz, rabat_pct, vat_pct, uwagi, photo_ids, rozmowa, created_by)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
-      [ctx.org_id, ctx.chat_id, ctx.user_id, k.client_id, k.order_id, JSON.stringify(k.klient), JSON.stringify(k.pozycje), k.montaz, k.rabat_pct, k.vat_pct, k.uwagi, k.photo_ids, JSON.stringify(start), actor(ctx)]);
-    await audit(pool, ctx.org_id, actor(ctx), 'Korekta oferty (szkic)', { id, zastepuje: k.id, nr: k.nr });
-    await send(ctx.chat_id, `✏️ Poprawiam ofertę nr ${nr}. Po zatwierdzeniu nowa wersja zastąpi poprzednią.`);
+    // poprawka zatwierdzonej oferty: nowy szkic z jej danymi; po zatwierdzeniu zastąpi poprzednią (ta sama sprawa, nowy numer)
+    await wezDoRozmowy(ctx, korygowana.id);
+    id = (await otwartySzkic(ctx.chat_id))!.id;
   }
   if (!id) {
     const s = await getSettings(pool, ctx.org_id);
@@ -424,17 +576,22 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
   if (d.akcja === 'oferta') {
     const st = d.oferta;
     // ręczne ceny wpisane w panelu zostają przy pozycjach o tych samych wymiarach i produkcie
+    const poDopytaniu = o.cena_koncowa;
     const reczne = new Map(o.pozycje.filter(p => p.cena_reczna != null).map(p => [`${p.produkt}|${p.szer_cm}|${p.wys_cm}`, p.cena_reczna]));
-    o.pozycje = st.pozycje.map(p => ({ ...p, dodatki: p.dodatki ?? [], cena_reczna: reczne.get(`${p.produkt}|${p.szer_cm}|${p.wys_cm}`) ?? null }));
+    o.pozycje = st.pozycje.map(({ cena_zl, ...p }) => ({ ...p, dodatki: p.dodatki ?? [], ...(cena_zl && cena_zl > 0 ? { cena_brutto: cena_zl } : {}), cena_reczna: reczne.get(`${p.produkt}|${p.szer_cm}|${p.wys_cm}`) ?? null }));
     o.klient = { imie_nazwisko: st.klient.imie_nazwisko ?? o.klient.imie_nazwisko ?? null, telefon: st.klient.telefon ?? o.klient.telefon ?? null, adres: st.klient.adres ?? o.klient.adres ?? null, firma: st.klient.firma ?? o.klient.firma ?? null };
     o.montaz = st.montaz ?? o.montaz;
     if (st.rabat_pct != null && st.rabat_pct >= 0 && st.rabat_pct <= 50) o.rabat_pct = st.rabat_pct;
+    if (st.rabat_zl !== undefined) o.rabat_zl = Math.max(0, st.rabat_zl ?? 0);
+    o.cena_koncowa = st.razem_zl && st.razem_zl > 0 ? st.razem_zl : poDopytaniu;
+    if (st.vat_pct) o.vat_reczny = st.vat_pct === 'auto' ? null : Number(st.vat_pct);
+    if (st.wazna_dni && st.wazna_dni > 0) o.wazna_dni = Math.min(365, st.wazna_dni);
     if (st.uwagi) o.uwagi = st.uwagi;
   }
   for (const z of w.zdjecia) if (!o.photo_ids.includes(z.id)) o.photo_ids = [...o.photo_ids, z.id];
   o.rozmowa = [...o.rozmowa, wpis].slice(-40);
-  await q(`update offers set klient = $2, pozycje = $3, montaz = $4, rabat_pct = $5, uwagi = $6, photo_ids = $7, rozmowa = $8, updated_at = now() where id = $1`,
-    [o.id, JSON.stringify(o.klient), JSON.stringify(o.pozycje), o.montaz, o.rabat_pct, o.uwagi, o.photo_ids, JSON.stringify(o.rozmowa)]);
+  await q(`update offers set klient = $2, pozycje = $3, montaz = $4, rabat_pct = $5, uwagi = $6, photo_ids = $7, rozmowa = $8, rabat_zl = $9, cena_koncowa = $10, vat_reczny = $11, wazna_dni = $12, updated_at = now() where id = $1`,
+    [o.id, JSON.stringify(o.klient), JSON.stringify(o.pozycje), o.montaz, o.rabat_pct, o.uwagi, o.photo_ids, JSON.stringify(o.rozmowa), o.rabat_zl, o.cena_koncowa, o.vat_reczny, o.wazna_dni]);
   // klient już jest w systemie i ma otwarte zlecenie (np. zapytanie z pomiarem): szkic od razu trafia pod nie
   let dopiety: string | null = null;
   if (!o.order_id && (o.klient.imie_nazwisko || o.klient.telefon)) {
@@ -487,12 +644,9 @@ export async function zatwierdzSzkic(orgId: string, who: string, id: string) {
   const r = await zatwierdzOferte(orgId, who, id);
   const o = (await pobierzOferte(orgId, id))!;
   if (o.chat_id) {
-    const s = await getSettings(pool, orgId);
     if (o.tg_message_id) await edit(Number(o.chat_id), Number(o.tg_message_id), `${podgladSzkicu(o, r.wyliczenie)}\n\n✅ <b>Zatwierdzone</b> (${esc(who)}): oferta nr ${numerOferty(o)}. Klient i zlecenie są w panelu.`, { html: true });
     try {
-      await send(Number(o.chat_id), `📨 Tekst dla klienta (przytrzymaj i przekaż dalej):\n\n${tekstDlaKlienta(o, r.wyliczenie, s)}`);
-      const pdf = await ofertaPdf(o, r.wyliczenie, s);
-      await sendDocument(Number(o.chat_id), pdf, `Oferta-${numerOferty(o).replace('/', '-')}.pdf`, { caption: `Oferta nr ${numerOferty(o)} (PDF)` });
+      await wyslijPdf(orgId, Number(o.chat_id), id);
     } catch (e) {
       console.error('Wysyłka oferty do Telegrama:', e);
       await raiseAlert(pool, orgId, 'blad_bota', `oferta-pdf:${id}`, `Nie wysłano PDF oferty nr ${numerOferty(o)} do Telegrama`, {});
@@ -502,8 +656,16 @@ export async function zatwierdzSzkic(orgId: string, who: string, id: string) {
   return r;
 }
 
+/** Pytanie bota; odpowiedź z następnych 30 minut łączy się z tą sprawą. */
+async function dopytaj(ctx: ChatCtx, w: Wejscie, pytanie: string, tekst: string, zdjecia: string[]) {
+  await q(`insert into telegram_pending (chat_id, text, question, photo_ids) values ($1,$2,$3,$4)
+           on conflict (chat_id) do update set text = excluded.text, question = excluded.question, photo_ids = excluded.photo_ids, created_at = now()`,
+    [ctx.chat_id, tekst, pytanie, zdjecia]);
+  await send(ctx.chat_id, `❓ ${pytanie}\nOdpowiedz głosem albo tekstem. „anuluj” pomija tę sprawę.`, { replyTo: w.messageId });
+}
+
 // ---------- inne sprawy: zadanie / notatka (jak w szablonie) ----------
-async function obsluzAkcje(ctx: ChatCtx, pend: { text: string; question: string; photo_ids: string[] } | undefined, d: OdpAI, w: Wejscie, model: string) {
+async function obsluzAkcje(ctx: ChatCtx, pend: { text: string; question: string; photo_ids: string[] } | undefined, d: OdpAI, w: Wejscie, model: string, zadania: { id: string; title: string }[] = []) {
   const photoIds = [...(pend?.photo_ids ?? []), ...w.zdjecia.map(z => z.id)];
   const polaczona = !!(pend && d.polaczono_z_poprzednia);
   const pelny = polaczona ? `${pend!.text}\n\nUzupełnienie: ${w.tekst}` : w.tekst;
@@ -511,13 +673,15 @@ async function obsluzAkcje(ctx: ChatCtx, pend: { text: string; question: string;
   await q('delete from telegram_pending where chat_id = $1', [ctx.chat_id]);
 
   const akcja = AKCJE[d.akcja];
-  const pytanie = d.pytanie || (!akcja ? 'Nie wiem, co z tym zrobić. Napisz krócej, o co chodzi?' : akcja.brakuje?.(d.dane) ?? null);
-  if (pytanie) {
-    await q(`insert into telegram_pending (chat_id, text, question, photo_ids) values ($1,$2,$3,$4)
-             on conflict (chat_id) do update set text = excluded.text, question = excluded.question, photo_ids = excluded.photo_ids, created_at = now()`,
-      [ctx.chat_id, pelny, pytanie, zdjecia]);
-    return void send(ctx.chat_id, `❓ ${pytanie}\nOdpowiedz głosem albo tekstem. „anuluj” pomija tę sprawę.`, { replyTo: w.messageId });
+  let pytanie = d.pytanie || (!akcja ? 'Nie wiem, co z tym zrobić. Napisz krócej, o co chodzi?' : akcja.brakuje?.(d.dane) ?? null);
+  if (!pytanie && akcja?.przygotuj) {
+    try { pytanie = await akcja.przygotuj({ orgId: ctx.org_id, actor: actor(ctx), userId: ctx.user_id, photoIds: zdjecia, zadania }, d.dane); }
+    catch (e) {
+      if (!(e instanceof UserError)) throw e;
+      return void send(ctx.chat_id, `⚠️ ${e.message}`, { replyTo: w.messageId });
+    }
   }
+  if (pytanie) return dopytaj(ctx, w, pytanie, pelny, zdjecia);
 
   const [p] = await q<{ id: string }>(`insert into proposals (org_id, chat_id, user_id, input_kind, input_text, photo_ids, media_group, action, data, summary, model)
                                        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id`,
@@ -528,11 +692,11 @@ async function obsluzAkcje(ctx: ChatCtx, pend: { text: string; question: string;
     zdjecia.length ? `📷 zdjęcia: ${zdjecia.length}` : null,
     w.rodzaj === 'glos' && `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 400))}”</i>`,
   ].filter(Boolean).join('\n');
-  const msg = await send(ctx.chat_id, tekst, { html: true, replyTo: w.messageId, buttons: przyciski(p.id) });
+  const msg = await send(ctx.chat_id, tekst, { html: true, replyTo: w.messageId, buttons: przyciski(p.id, akcja!.przyciski) });
   await q('update proposals set tg_message_id = $2 where id = $1', [p.id, msg.message_id]);
 }
 
-const przyciski = (id: string): Button[][] => [[{ text: '✅ Zatwierdź', callback_data: `ok:${id}` }, { text: '✖️ Odrzuć', callback_data: `no:${id}` }]];
+const przyciski = (id: string, [tak, nie] = ['✅ Zatwierdź', '✖️ Odrzuć']): Button[][] => [[{ text: tak, callback_data: `ok:${id}` }, { text: nie, callback_data: `no:${id}` }]];
 
 // ---------- przyciski ----------
 async function obsluzPrzycisk(cb: any) {
@@ -541,15 +705,36 @@ async function obsluzPrzycisk(cb: any) {
   const parts = String(cb.data ?? '').split(':');
   if (!ctx) return answerCallback(cb.id, 'Nieznana akcja');
   if (parts[0] === 'of') return przyciskOferty(ctx, cb, parts[1], parts[2]);
+  if (parts[0] === 'st' || parts[0] === 'et') return przyciskKroku(ctx, cb, parts[0], parts[1], parts[2]);
   const [op, id] = parts;
   if (!id || !['ok', 'no'].includes(op)) return answerCallback(cb.id, 'Nieznana akcja');
-  const r = await zdecyduj(ctx.org_id, actor(ctx), ctx.user_id, id, op === 'ok');
-  await answerCallback(cb.id, r.krotko);
+  await rozstrzygnij(ctx, id, op === 'ok', cb.id);
+}
+
+/** Decyzja z Telegrama (przycisk albo słowo „zatwierdź”) i to, co z niej wynika w rozmowie. */
+async function rozstrzygnij(ctx: ChatCtx, id: string, tak: boolean, cbId?: string) {
+  const r = await zdecyduj(ctx.org_id, actor(ctx), ctx.user_id, id, tak);
+  if (cbId) await answerCallback(cbId, r.krotko);
+  if (r.status !== 'zatwierdzona') return;
+  // otwarta wycena w tej rozmowie: nowe ustawienia i dane klienta od razu w niej widać
+  if (r.akcja === 'ustawienie' || r.akcja === 'dane_klienta') {
+    const s = await otwartySzkic(ctx.chat_id);
+    if (s?.pozycje.length) { const przed = JSON.stringify([s.wyliczenie, s.klient]); s.wyliczenie = await przelicz(pool, ctx.org_id, s); if (r.akcja === 'dane_klienta' || JSON.stringify([s.wyliczenie, s.klient]) !== przed) await pokazSzkic(ctx, s); }
+  }
 }
 
 async function przyciskOferty(ctx: ChatCtx, cb: any, op: string, id: string) {
   const o = id ? await pobierzOferte(ctx.org_id, id) : null;
   if (!o) return answerCallback(cb.id, 'Nie ma takiej oferty');
+  if (op === 'pdf' || op === 'kor') {
+    await answerCallback(cb.id);
+    try {
+      if (op === 'pdf') return void await wyslijPdf(ctx.org_id, ctx.chat_id, id);
+      await wezDoRozmowy(ctx, id);
+      await pokazSzkic(ctx, (await otwartySzkic(ctx.chat_id))!, undefined, null, '✏️ Napisz albo nagraj, co zmienić.');
+    } catch (e) { if (!(e instanceof UserError)) throw e; await send(ctx.chat_id, `⚠️ ${e.message}`); }
+    return;
+  }
   if (o.status !== 'szkic') return answerCallback(cb.id, 'Ta oferta jest już zamknięta');
   const who = actor(ctx);
   try {
@@ -563,7 +748,7 @@ async function przyciskOferty(ctx: ChatCtx, cb: any, op: string, id: string) {
       await edit(ctx.chat_id, Number(cb.message.message_id), `${podgladSzkicu(o, o.wyliczenie)}\n\n✖️ <b>Odrzucone</b> (${esc(who)})`, { html: true });
     } else if (op === 'fix') {
       await answerCallback(cb.id);
-      await send(ctx.chat_id, '✏️ Napisz albo nagraj, co zmienić (np. „w kuchni jednak antracyt”, „dodaj rabat 5%”, „sypialnia 3 sztuki”). Potem pokażę nową wycenę.');
+      await send(ctx.chat_id, '✏️ Napisz albo nagraj, co zmienić (np. „w kuchni jednak antracyt”, „opuść 200 zł”, „sypialnia 3 sztuki”). Potem pokażę nową wycenę.');
     } else if (op === 'fi1' || op === 'fi0') {
       await answerCallback(cb.id, op === 'fi1' ? 'Firma' : 'Osoba prywatna');
       await q(`update offers set klient = klient || $2::jsonb, rozmowa = rozmowa || $3::jsonb, updated_at = now() where id = $1`,
@@ -608,7 +793,7 @@ export async function zdecyduj(orgId: string, who: string, userId: string | null
       const w = await akcja.wykonaj(c, { orgId, actor: who, userId, photoIds: p.photo_ids ?? [] }, p.data as Dane);
       await c.query(`update proposals set status = 'zatwierdzona', decided_by = $2, decided_at = now(), result = $3 where id = $1`, [id, who, JSON.stringify(w)]);
       await audit(c, orgId, who, 'Zatwierdzono propozycję', { id, akcja: p.action, wynik: w.id });
-      return { krotko: 'Zrobione', p: { ...p, status: 'zatwierdzona' }, wynik: w.tekst };
+      return { krotko: 'Zrobione', p: { ...p, status: 'zatwierdzona' }, wynik: w.tekst, id: w.id };
     } catch (e) {
       await c.query('rollback to savepoint akcja');
       const blad = e instanceof Error ? e.message : String(e);
@@ -620,9 +805,12 @@ export async function zdecyduj(orgId: string, who: string, userId: string | null
     const akcja = AKCJE[out.p.action];
     const stopka = out.p.status === 'zatwierdzona' ? `✅ <b>Zatwierdzone</b> (${esc(who)}). ${esc(out.wynik ?? '')}`
       : out.p.status === 'odrzucona' ? `✖️ <b>Odrzucone</b> (${esc(who)})` : `⚠️ <b>Nie udało się:</b> ${esc(out.krotko)}`;
-    await edit(Number(out.p.chat_id), Number(out.p.tg_message_id), `${akcja ? akcja.podglad(out.p.data) : esc(out.p.summary)}\n\n${stopka}`, { html: true });
+    // po zmianie statusu od razu przycisk następnego kroku
+    const id = out.p.status === 'zatwierdzona' && out.p.action === 'status' ? out.id : null;
+    const buttons = id ? out.p.data.nowy_status && ['wyslana', 'przyjeta', 'odrzucona'].includes(out.p.data.nowy_status) ? await przyciskiGotowej(orgId, id) : await przyciskEtapu(orgId, id) : [];
+    await edit(Number(out.p.chat_id), Number(out.p.tg_message_id), `${akcja ? akcja.podglad(out.p.data) : esc(out.p.summary)}\n\n${stopka}`, { html: true, buttons });
   }
-  return { krotko: out.krotko, status: out.p?.status ?? null };
+  return { krotko: out.krotko, status: (out.p?.status ?? null) as string | null, akcja: (out.p?.action ?? null) as string | null };
 }
 
 /** Odrzucenie szkicu z panelu: zdejmujemy przyciski w Telegramie. */

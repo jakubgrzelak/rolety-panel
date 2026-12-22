@@ -88,17 +88,17 @@ export async function siatkaProduktu(orgId: string, productId: string) {
 }
 
 /** Ręczna korekta komórki cennika (null = wróć do ceny z cennika). */
-export async function ustawCeneReczna(orgId: string, actor: string, cellId: string, cena: unknown) {
+export async function ustawCeneReczna(orgId: string, actor: string, cellId: string, cena: unknown, db: Db = pool) {
   const v = cena === null || cena === '' ? null : Number(String(cena).replace(',', '.'));
   if (v != null && (!isFinite(v) || v < 0 || v > 1e6)) throw new UserError('Zła cena.');
-  const [c] = await q(`update price_cells set cena_reczna = $3, updated_by = $4, updated_at = now() where id = $1 and org_id = $2
+  const { rows: [c] } = await db.query(`update price_cells set cena_reczna = $3, updated_by = $4, updated_at = now() where id = $1 and org_id = $2
                        returning grupa, szer_do, wys_do, cena::float`, [cellId, orgId, v, actor]);
   if (!c) throw new UserError('Nie ma takiej komórki cennika.');
-  await audit(pool, orgId, actor, v == null ? 'Cofnięto ręczną cenę' : 'Ręczna cena w cenniku', { cellId, ...c, cena_reczna: v });
+  await audit(db, orgId, actor, v == null ? 'Cofnięto ręczną cenę' : 'Ręczna cena w cenniku', { cellId, ...c, cena_reczna: v });
 }
 
 const STAWKI_VAT = [0, 5, 8, 23];
-export async function ustawCennik(orgId: string, actor: string, id: string, d: { narzut_pct?: unknown; rabat_pct?: unknown; ceny_z_vat?: unknown; montaz_w_cenie?: unknown; klient_brutto?: unknown; montaz_pct?: unknown; vat_osoba?: unknown; vat_firma?: unknown; active?: unknown }) {
+export async function ustawCennik(orgId: string, actor: string, id: string, d: { narzut_pct?: unknown; rabat_pct?: unknown; ceny_z_vat?: unknown; montaz_w_cenie?: unknown; klient_brutto?: unknown; montaz_pct?: unknown; vat_osoba?: unknown; vat_firma?: unknown; active?: unknown }, db: Db = pool) {
   const pct = (v: unknown) => { const n = Number(String(v).replace(',', '.')); if (!isFinite(n) || n < -50 || n > 500) throw new UserError('Zły procent.'); return n; };
   const sets: string[] = [], vals: unknown[] = [id, orgId];
   if (d.narzut_pct !== undefined) { vals.push(pct(d.narzut_pct)); sets.push(`narzut_pct = $${vals.length}`); }
@@ -122,17 +122,17 @@ export async function ustawCennik(orgId: string, actor: string, id: string, d: {
   }
   if (d.active !== undefined) { vals.push(!!d.active); sets.push(`active = $${vals.length}`); }
   if (!sets.length) return;
-  const { rowCount } = await pool.query(`update price_lists set ${sets.join(', ')} where id = $1 and org_id = $2`, vals);
+  const { rowCount } = await db.query(`update price_lists set ${sets.join(', ')} where id = $1 and org_id = $2`, vals);
   if (!rowCount) throw new UserError('Nie ma takiego cennika.');
-  await audit(pool, orgId, actor, 'Zmieniono cennik', { id, ...d });
+  await audit(db, orgId, actor, 'Zmieniono cennik', { id, ...d });
 }
 
-export async function ustawDodatek(orgId: string, actor: string, id: string, wartosc: unknown) {
+export async function ustawDodatek(orgId: string, actor: string, id: string, wartosc: unknown, db: Db = pool) {
   const v = wartosc === null || wartosc === '' ? null : Number(String(wartosc).replace(',', '.'));
   if (v != null && (!isFinite(v) || v < 0 || v > 1e5)) throw new UserError('Zła kwota.');
-  const [e] = await q(`update extras set wartosc_reczna = $3 where id = $1 and org_id = $2 returning code, name`, [id, orgId, v]);
+  const { rows: [e] } = await db.query(`update extras set wartosc_reczna = $3 where id = $1 and org_id = $2 returning code, name`, [id, orgId, v]);
   if (!e) throw new UserError('Nie ma takiego dodatku.');
-  await audit(pool, orgId, actor, 'Zmieniono cenę dodatku', { id, ...e, wartosc_reczna: v });
+  await audit(db, orgId, actor, 'Zmieniono cenę dodatku', { id, ...e, wartosc_reczna: v });
 }
 
 // ---------- przykładowy cennik (wymyślony, do testów i pokazu) ----------

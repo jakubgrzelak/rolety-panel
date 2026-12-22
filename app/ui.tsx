@@ -8,7 +8,7 @@ export interface Proposal { id: string; input_kind: string; input_text: string; 
 export interface Alert { id: string; kind: string; title: string; created_at: string; seen_at: string | null }
 export interface Member { id: string; email: string; name: string; role: string; last_login: string | null; link_valid_to: string | null; z_innej_firmy: boolean }
 export interface Chat { chat_id: string; tg_name: string; name: string; email: string; created_at: string }
-export interface Pozycja { pomieszczenie: string | null; produkt: string | null; tkanina: string | null; szer_cm: number | null; wys_cm: number | null; ilosc: number | null; dodatki: string[]; uwagi: string | null; cena_reczna?: number | null }
+export interface Pozycja { pomieszczenie: string | null; produkt: string | null; tkanina: string | null; szer_cm: number | null; wys_cm: number | null; ilosc: number | null; dodatki: string[]; uwagi: string | null; cena_reczna?: number | null; cena_brutto?: number | null }
 export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null; vat?: number }
 export interface WynikPoz { napedy?: (Kwoty & { code: string; name: string })[]; bez_napedu?: Kwoty; m2?: { liczone: number; z_wymiarow: number }; nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; vat?: number; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
 export interface Montaz { ilosc: number; cena: number | null; razem: number; razem_brutto?: number; pct?: number[] }
@@ -16,7 +16,7 @@ export interface Wyliczenie { pozycje: WynikPoz[]; montaz: Montaz | null; montaz
 export interface Klient { imie_nazwisko: string | null; telefon: string | null; adres: string | null; firma?: boolean | null }
 export interface Oferta {
   id: string; nr: number | null; status: 'szkic' | 'gotowa' | 'wyslana' | 'przyjeta' | 'odrzucona' | 'anulowana'; order_id: string | null; client_id: string | null;
-  klient: Klient; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number; uwagi: string; wyliczenie: Wyliczenie;
+  klient: Klient; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; rabat_zl: number; vat_pct: number; vat_reczny: number | null; wazna_dni: number | null; uwagi: string; wyliczenie: Wyliczenie;
   pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string }[]; photo_ids: string[]; z_telegrama: boolean;
   created_at: string; updated_at: string; approved_at: string | null; approved_by: string | null; status_at: string; autor: string | null; zlecenie_nr: number | null;
 }

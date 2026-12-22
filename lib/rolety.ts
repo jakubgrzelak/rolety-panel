@@ -2,7 +2,7 @@
 import { pool, q, tx, type Tx } from './db.ts';
 import { audit, UserError } from './service.ts';
 import { wczytajKatalog } from './cennik.ts';
-import { policzOferte, telNorm, type Pozycja, type Wyliczenie } from './wycena.ts';
+import { kwota, policzOferte, telNorm, zl, type Pozycja, type Wyliczenie } from './wycena.ts';
 
 type Db = Tx | typeof pool;
 
@@ -88,18 +88,18 @@ export async function znajdzLubDodajKlienta(c: Tx, orgId: string, actor: string,
   return { id: n.id as string, nowy: true };
 }
 
-export async function zapiszKlienta(orgId: string, actor: string, d: { id?: string; name?: string; phone?: string; email?: string; address?: string; note?: string; firma?: boolean }) {
+export async function zapiszKlienta(orgId: string, actor: string, d: { id?: string; name?: string; phone?: string; email?: string; address?: string; note?: string; firma?: boolean }, db: Db = pool) {
   const name = String(d.name ?? '').trim().slice(0, 120);
   if (!name) throw new UserError('Wpisz imię i nazwisko albo nazwę klienta.');
   const v = [name, String(d.phone ?? '').trim(), telNorm(d.phone), String(d.email ?? '').trim(), String(d.address ?? '').trim(), String(d.note ?? ''), d.firma ?? null];
   if (d.id) {
-    const { rowCount } = await pool.query(`update clients set name=$3, phone=$4, phone_norm=$5, email=$6, address=$7, note=$8, firma=coalesce($9, firma), updated_at=now() where id=$1 and org_id=$2`, [d.id, orgId, ...v]);
+    const { rowCount } = await db.query(`update clients set name=$3, phone=$4, phone_norm=$5, email=$6, address=$7, note=$8, firma=coalesce($9, firma), updated_at=now() where id=$1 and org_id=$2`, [d.id, orgId, ...v]);
     if (!rowCount) throw new UserError('Nie ma takiego klienta.');
-    await audit(pool, orgId, actor, 'Zmieniono klienta', { id: d.id, name });
+    await audit(db, orgId, actor, 'Zmieniono klienta', { id: d.id, name });
     return d.id;
   }
-  const [n] = await q(`insert into clients (org_id, name, phone, phone_norm, email, address, note, firma, created_by) values ($1,$2,$3,$4,$5,$6,$7,coalesce($8,false),$9) returning id`, [orgId, ...v, actor]);
-  await audit(pool, orgId, actor, 'Dodano klienta', { id: n.id, name });
+  const { rows: [n] } = await db.query(`insert into clients (org_id, name, phone, phone_norm, email, address, note, firma, created_by) values ($1,$2,$3,$4,$5,$6,$7,coalesce($8,false),$9) returning id`, [orgId, ...v, actor]);
+  await audit(db, orgId, actor, 'Dodano klienta', { id: n.id, name });
   return n.id as string;
 }
 
@@ -236,10 +236,12 @@ export async function zapiszZlecenie(orgId: string, actor: string, d: { id: stri
 export interface Oferta {
   id: string; org_id: string; nr: number | null; status: typeof STATUSY_OFERTY[number]; order_id: string | null; client_id: string | null;
   klient: KlientDane; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number; uwagi: string;
+  rabat_zl: number; cena_koncowa: number | null; vat_reczny: number | null; wazna_dni: number | null;
   wyliczenie: Wyliczenie; pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string; zastepuje?: string }[];
   photo_ids: string[]; chat_id: string | null; tg_message_id: string | null; created_at: string; updated_at: string; approved_at: string | null; status_at: string;
 }
-const OF = (o: any): Oferta => ({ ...o, rabat_pct: Number(o.rabat_pct), vat_pct: Number(o.vat_pct) });
+const liczba = (v: unknown) => v == null ? null : Number(v);
+const OF = (o: any): Oferta => ({ ...o, rabat_pct: Number(o.rabat_pct), vat_pct: Number(o.vat_pct), rabat_zl: Number(o.rabat_zl ?? 0), cena_koncowa: liczba(o.cena_koncowa), vat_reczny: liczba(o.vat_reczny) });
 
 export async function pobierzOferte(orgId: string, id: string, db: Db = pool, lock = false) {
   const { rows: [o] } = await db.query(`select * from offers where id = $1 and org_id = $2${lock ? ' for update' : ''}`, [id, orgId]);
@@ -247,7 +249,7 @@ export async function pobierzOferte(orgId: string, id: string, db: Db = pool, lo
 }
 
 /** Przeliczenie z aktualnym cennikiem i zapis wyniku. Gdy na ofercie nie podano, czy klient to firma, bierzemy to z bazy klientów (stawka VAT). */
-export async function przelicz(db: Db, orgId: string, o: Pick<Oferta, 'id' | 'pozycje' | 'montaz' | 'rabat_pct' | 'vat_pct' | 'klient'>) {
+export async function przelicz(db: Db, orgId: string, o: Pick<Oferta, 'id' | 'pozycje' | 'montaz' | 'rabat_pct' | 'rabat_zl' | 'cena_koncowa' | 'vat_pct' | 'vat_reczny' | 'klient'>) {
   if (o.klient.firma == null && (o.klient.imie_nazwisko || o.klient.telefon)) {
     const klientId = await istniejacyKlient(db, orgId, o.klient);
     const { rows: [c] } = klientId ? await db.query('select firma from clients where id = $1', [klientId]) : { rows: [] };
@@ -256,7 +258,16 @@ export async function przelicz(db: Db, orgId: string, o: Pick<Oferta, 'id' | 'po
       await db.query('update offers set klient = $3 where id = $1 and org_id = $2', [o.id, orgId, JSON.stringify(o.klient)]);
     }
   }
-  const w = policzOferte(await wczytajKatalog(orgId, db, o.pozycje.flatMap(p => p.produkt ?? [])), o);
+  const k = await wczytajKatalog(orgId, db, o.pozycje.flatMap(p => p.produkt ?? []));
+  let w = policzOferte(k, o);
+  // „zrób za 3000”: gdy wszystkie ceny są już znane, zamieniamy cenę końcową na rabat kwotowy
+  if (o.cena_koncowa != null && !w.braki.some(b => b.startsWith('Pozycja') || /montażem|Co wyceniamy/.test(b)) && !w.do_uzupelnienia) {
+    const cena = o.cena_koncowa, pelna = policzOferte(k, { ...o, rabat_pct: 0, rabat_zl: 0 }).brutto;
+    if (cena <= pelna) { o.rabat_pct = 0; o.rabat_zl = zl(pelna - cena); w = policzOferte(k, o); }
+    else w.uwagi_oferty = [`Cena ${kwota(cena)} jest wyższa niż z cennika (${kwota(pelna)}), więc jej nie wpisałem. Możesz podać wyższą cenę przy konkretnej pozycji.`];
+    o.cena_koncowa = null;
+    await db.query('update offers set rabat_pct = $3, rabat_zl = $4, cena_koncowa = null where id = $1 and org_id = $2', [o.id, orgId, o.rabat_pct, o.rabat_zl]);
+  }
   await db.query('update offers set wyliczenie = $3, updated_at = now() where id = $1 and org_id = $2', [o.id, orgId, JSON.stringify(w)]);
   return w;
 }
@@ -267,6 +278,7 @@ const czyscPozycje = (p: any[]): Pozycja[] => (Array.isArray(p) ? p : []).slice(
     pomieszczenie: x?.pomieszczenie ? String(x.pomieszczenie).slice(0, 60) : null, produkt: x?.produkt ? String(x.produkt).slice(0, 40) : null,
     tkanina: x?.tkanina ? String(x.tkanina).slice(0, 60) : null, szer_cm: n(x?.szer_cm), wys_cm: n(x?.wys_cm), ilosc: n(x?.ilosc),
     dodatki: Array.isArray(x?.dodatki) ? x.dodatki.map(String).slice(0, 10) : [], uwagi: x?.uwagi ? String(x.uwagi).slice(0, 300) : null, cena_reczna: n(x?.cena_reczna),
+    ...(n(x?.cena_brutto) != null && { cena_brutto: n(x.cena_brutto) }),
   };
 });
 
@@ -295,18 +307,38 @@ export async function nowaOferta(orgId: string, actor: string, userId: string | 
   return o.id as string;
 }
 
-/** Korekta zatwierdzonej oferty z panelu: nowy szkic z tymi samymi danymi, w tym samym zleceniu; po zatwierdzeniu zastąpi poprzednią. */
+/** Szkic staje się bieżącą wyceną w rozmowie Telegram (chatId = null odpina). Poprzedni szkic rozmowy zostaje w panelu. */
+export async function szkicDoRozmowy(orgId: string, id: string, chatId: number) {
+  await tx(async c => {
+    await c.query(`update offers set chat_id = null where chat_id = $1 and status = 'szkic' and id <> $2`, [chatId, id]);
+    await c.query(`update offers set chat_id = $3, tg_message_id = case when chat_id is distinct from $3 then null else tg_message_id end, updated_at = now() where id = $1 and org_id = $2 and status = 'szkic'`, [id, orgId, chatId]);
+  });
+}
+
+/** Nowy szkic z tymi samymi produktami i warunkami, ale bez klienta („taka sama jak dla Kowalskiego”). */
+export async function kopiaOferty(orgId: string, actor: string, userId: string | null, id: string) {
+  const k = await pobierzOferte(orgId, id);
+  if (!k) throw new UserError('Nie ma takiej oferty.');
+  const start = [{ kto: 'bot', rodzaj: 'kopia', tekst: `Kopia oferty${k.nr ? ` nr ${k.nr}` : ''} (${k.klient.imie_nazwisko ?? 'bez klienta'}). Trzeba podać nowego klienta.`, at: new Date().toISOString() }];
+  const [{ id: nowy }] = await q<{ id: string }>(`insert into offers (org_id, user_id, pozycje, montaz, rabat_pct, rabat_zl, vat_pct, rozmowa, created_by)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`, [orgId, userId, JSON.stringify(k.pozycje), k.montaz, k.rabat_pct, k.rabat_zl, k.vat_pct, JSON.stringify(start), actor]);
+  await przelicz(pool, orgId, (await pobierzOferte(orgId, nowy))!);
+  await audit(pool, orgId, actor, 'Kopia oferty (szkic)', { id: nowy, z: k.id, nr: k.nr });
+  return nowy;
+}
+
+/** Korekta zatwierdzonej oferty (panel i bot): nowy szkic z tymi samymi danymi, w tym samym zleceniu; po zatwierdzeniu zastąpi poprzednią. Odrzucona zostaje w historii jako odrzucona. */
 export async function korektaOferty(orgId: string, actor: string, userId: string | null, id: string) {
   const k = await pobierzOferte(orgId, id);
   if (!k) throw new UserError('Nie ma takiej oferty.');
-  if (!['gotowa', 'wyslana', 'przyjeta'].includes(k.status)) throw new UserError('Korektę można zrobić dla oferty gotowej, wysłanej albo przyjętej.');
+  if (!['gotowa', 'wyslana', 'przyjeta', 'odrzucona'].includes(k.status)) throw new UserError('Tej oferty nie można poprawić: jest anulowana albo to jeszcze szkic.');
   const [jest] = await q(`select id from offers where org_id = $1 and status = 'szkic' and rozmowa @> $2::jsonb`, [orgId, JSON.stringify([{ rodzaj: 'korekta', zastepuje: k.id }])]);
   if (jest) return jest.id as string;
   const nr = `${k.nr}/${new Date(k.approved_at ?? Date.now()).getFullYear()}`;
   const start = [{ kto: 'szef', rodzaj: 'korekta', tekst: `Korekta oferty nr ${nr}`, at: new Date().toISOString(), zastepuje: k.id }];
-  const [{ id: nowy }] = await q<{ id: string }>(`insert into offers (org_id, user_id, client_id, order_id, klient, pozycje, montaz, rabat_pct, vat_pct, uwagi, photo_ids, rozmowa, created_by)
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
-    [orgId, userId, k.client_id, k.order_id, JSON.stringify(k.klient), JSON.stringify(k.pozycje), k.montaz, k.rabat_pct, k.vat_pct, k.uwagi, k.photo_ids, JSON.stringify(start), actor]);
+  const [{ id: nowy }] = await q<{ id: string }>(`insert into offers (org_id, user_id, client_id, order_id, klient, pozycje, montaz, rabat_pct, vat_pct, uwagi, photo_ids, rozmowa, created_by, rabat_zl, vat_reczny, wazna_dni)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning id`,
+    [orgId, userId, k.client_id, k.order_id, JSON.stringify(k.klient), JSON.stringify(k.pozycje), k.montaz, k.rabat_pct, k.vat_pct, k.uwagi, k.photo_ids, JSON.stringify(start), actor, k.rabat_zl, k.vat_reczny, k.wazna_dni]);
   const o = (await pobierzOferte(orgId, nowy))!;
   await przelicz(pool, orgId, o);
   await audit(pool, orgId, actor, 'Korekta oferty (szkic)', { id: nowy, zastepuje: k.id, nr: k.nr });
@@ -314,22 +346,25 @@ export async function korektaOferty(orgId: string, actor: string, userId: string
 }
 
 /** Zmiany w ofercie z panelu: klient, pozycje, montaż, rabat, VAT, uwagi. Tylko szkic i gotowa (przed wysłaniem). */
-export async function zapiszOferte(orgId: string, actor: string, d: { id: string; klient?: KlientDane; pozycje?: unknown[]; montaz?: boolean | null; rabat_pct?: unknown; vat_pct?: unknown; uwagi?: string }) {
+export async function zapiszOferte(orgId: string, actor: string, d: { id: string; klient?: KlientDane; pozycje?: unknown[]; montaz?: boolean | null; rabat_pct?: unknown; vat_pct?: unknown; uwagi?: string; rabat_zl?: unknown; vat_reczny?: number | null; wazna_dni?: number | null }) {
   return tx(async c => {
     const o = await pobierzOferte(orgId, d.id, c, true);
     if (!o) throw new UserError('Nie ma takiej oferty.');
     if (!['szkic', 'gotowa'].includes(o.status)) throw new UserError('Tej oferty nie można już zmieniać (jest wysłana albo zamknięta).');
     const pct = (v: unknown, def: number, max: number) => { if (v === undefined) return def; const n = Number(String(v).replace(',', '.')); if (!isFinite(n) || n < 0 || n > max) throw new UserError('Zły procent.'); return n; };
+    const kwotaZ = (v: unknown) => { const n = Number(String(v ?? 0).replace(',', '.')); if (!isFinite(n) || n < 0 || n > 1e6) throw new UserError('Zła kwota rabatu.'); return zl(n); };
     const n: Oferta = {
       ...o,
       klient: d.klient ? { imie_nazwisko: d.klient.imie_nazwisko?.trim() || null, telefon: d.klient.telefon?.trim() || null, adres: d.klient.adres?.trim() || null, firma: d.klient.firma ?? null } : o.klient,
       pozycje: d.pozycje ? czyscPozycje(d.pozycje) : o.pozycje,
       montaz: d.montaz === undefined ? o.montaz : d.montaz,
       rabat_pct: pct(d.rabat_pct, o.rabat_pct, 50), vat_pct: pct(d.vat_pct, o.vat_pct, 23),
+      rabat_zl: d.rabat_zl === undefined ? o.rabat_zl : kwotaZ(d.rabat_zl), vat_reczny: d.vat_reczny === undefined ? o.vat_reczny : d.vat_reczny == null || ![0, 5, 8, 23].includes(Number(d.vat_reczny)) ? null : Number(d.vat_reczny),
+      wazna_dni: d.wazna_dni === undefined ? o.wazna_dni : d.wazna_dni ? Math.min(365, Math.max(1, Math.round(Number(d.wazna_dni)) || 14)) : null,
       uwagi: d.uwagi === undefined ? o.uwagi : String(d.uwagi).slice(0, 2000),
     };
-    await c.query(`update offers set klient = $3, pozycje = $4, montaz = $5, rabat_pct = $6, vat_pct = $7, uwagi = $8 where id = $1 and org_id = $2`,
-      [o.id, orgId, JSON.stringify(n.klient), JSON.stringify(n.pozycje), n.montaz, n.rabat_pct, n.vat_pct, n.uwagi]);
+    await c.query(`update offers set klient = $3, pozycje = $4, montaz = $5, rabat_pct = $6, vat_pct = $7, uwagi = $8, rabat_zl = $9, vat_reczny = $10, wazna_dni = $11 where id = $1 and org_id = $2`,
+      [o.id, orgId, JSON.stringify(n.klient), JSON.stringify(n.pozycje), n.montaz, n.rabat_pct, n.vat_pct, n.uwagi, n.rabat_zl, n.vat_reczny, n.wazna_dni]);
     const w = await przelicz(c, orgId, n);
     await audit(c, orgId, actor, 'Zmieniono ofertę', { id: o.id });
     return w;
@@ -357,7 +392,7 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
       orderId = (await noweZlecenie(c, orgId, actor, { client_id: klient.id, title, address: o.klient.adres ?? '', stage: 'wycena' })).id;
     } else await ustawEtapDalej(orgId, actor, orderId, 'wycena', c);
     const nr = await nowyNumer(c, orgId, 'offers');
-    await c.query(`update offers set status = 'gotowa', nr = $3, client_id = $4, order_id = $5, approved_by = $6, approved_at = now(), status_at = now(), pytanie = null
+    await c.query(`update offers set status = 'gotowa', nr = $3, client_id = $4, order_id = $5, approved_by = $6, approved_at = now(), status_at = now(), pytanie = null, wazna_dni = coalesce(wazna_dni, (select oferta_wazna_dni from settings where org_id = $2))
                    where id = $1 and org_id = $2`, [id, orgId, nr, klient.id, orderId, actor]);
     if (o.photo_ids.length) await c.query(`update files set linked_type = 'zlecenie', linked_id = $3 where org_id = $1 and id = any($2::uuid[])`, [orgId, o.photo_ids, orderId]);
     await audit(c, orgId, actor, 'Zatwierdzono ofertę', { id, nr, brutto: w.brutto });
@@ -389,7 +424,7 @@ export async function ustawStatusOferty(orgId: string, actor: string, id: string
 }
 
 export async function listOferty(orgId: string) {
-  return q(`select f.id, f.nr, f.status, f.order_id, f.client_id, f.klient, f.pozycje, f.montaz, f.rabat_pct::float, f.vat_pct::float, f.uwagi, f.wyliczenie,
+  return q(`select f.id, f.nr, f.status, f.order_id, f.client_id, f.klient, f.pozycje, f.montaz, f.rabat_pct::float, f.vat_pct::float, f.rabat_zl::float, f.vat_reczny::float, f.wazna_dni, f.uwagi, f.wyliczenie,
                    f.pytanie, f.rozmowa, f.photo_ids, f.chat_id is not null as z_telegrama, f.created_at, f.updated_at, f.approved_at, f.approved_by, f.status_at,
                    u.name as autor, o.nr as zlecenie_nr
             from offers f left join users u on u.id = f.user_id left join orders o on o.id = f.order_id

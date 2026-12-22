@@ -205,7 +205,7 @@ export const PRZYPADKI: Przypadek[] = [
     tekst: 'anuluj montaż u Mazura',
     kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON], montaz: true }),
       zlecenia: [{ nr: 8, stage: 'gotowe_do_montazu', name: 'Jan Mazur', title: 'Żaluzje do biura', pomiar: null, montaz: '15.12 13:00' }] },
-    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); jest(d.dane.nr_zlecenia === 8, `złe zlecenie (${d.dane.nr_zlecenia})`, o); return o; },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'termin', o); jest(d.dane.operacja === 'odwolaj', `operacja „${d.dane.operacja ?? ''}” zamiast odwołania`, o); jest(d.dane.nr_zlecenia === 8, `złe zlecenie (${d.dane.nr_zlecenia})`, o); return o; },
   },
   {
     id: 'kilka-zadan', tytul: 'Kilka zadań w jednej głosówce', rodzaj: 'glos',
@@ -246,6 +246,90 @@ export const PRZYPADKI: Przypadek[] = [
       jest(d.dane.nr_zlecenia === 12, `zlecenie ${d.dane.nr_zlecenia ?? 'brak'} zamiast 12`, o);
       return o;
     },
+  },
+  // ---------- zmiany w ofertach, ustawieniach, danych klienta i zadaniach ----------
+  {
+    id: 'rabat-kwotowy', tytul: 'Rabat w złotych', rodzaj: 'glos',
+    opis: '„Opuść mu dwieście złotych” – rabat kwotowy, nie procent.',
+    tekst: 'Opuść mu dwieście złotych.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON, KUCHNIA], montaz: true }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); jest(d.oferta.rabat_zl === 200, `rabat ${d.oferta.rabat_zl ?? 0} zł zamiast 200`, o); jest(!d.oferta.rabat_pct, 'wpisał też rabat w procentach', o); ile(d, 2, o); return o; },
+  },
+  {
+    id: 'cena-koncowa', tytul: 'Cena na gotowo', rodzaj: 'glos',
+    opis: '„Zrób mu to za trzy tysiące” – cena końcowa całości.',
+    tekst: 'Zrób mu to wszystko za trzy tysiące.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON, KUCHNIA], montaz: true }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); jest(d.oferta.razem_zl === 3000, `cena końcowa ${d.oferta.razem_zl ?? 'brak'} zamiast 3000`, o); ile(d, 2, o); return o; },
+  },
+  {
+    id: 'cena-pozycji', tytul: 'Własna cena jednej pozycji', rodzaj: 'glos',
+    opis: '„Plisy w kuchni policz po dwieście pięćdziesiąt” – cena za sztukę, salon bez zmian.',
+    tekst: 'Te plisy w kuchni policz mu po dwieście pięćdziesiąt złotych.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON, KUCHNIA], montaz: true }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); jest(pokoj(d, 'kuch')?.cena_zl === 250, `kuchnia: cena ${pokoj(d, 'kuch')?.cena_zl ?? 'z cennika'} zamiast 250`, o); jest(!pokoj(d, 'salon')?.cena_zl, 'zmienił cenę salonu', o); return o; },
+  },
+  {
+    id: 'vat-oferty', tytul: 'Inny VAT tylko w tej ofercie', rodzaj: 'glos',
+    opis: 'Bez „od teraz” zmiana dotyczy otwartej oferty, a nie ustawień firmy.',
+    tekst: 'Daj tu dwadzieścia trzy procent VAT.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON], montaz: true }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); jest(d.oferta.vat_pct === '23', `VAT „${d.oferta.vat_pct ?? 'bez zmian'}” zamiast 23`, o); return o; },
+  },
+  {
+    id: 'stara-oferta', tytul: 'Poprawka starszej oferty po nazwisku', rodzaj: 'glos',
+    opis: 'Trwa wycena Kowalskiego, a zmiana dotyczy oferty Nowak – bot ma sięgnąć po tamtą ofertę.',
+    tekst: 'W ofercie dla Anny Nowak dodaj pięć procent rabatu.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON] }), otwarte: [{ nr: 7, status: 'wyslana', klient: 'Anna Nowak', zl: 10, etap: 'wycena' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'otworz_oferte', o); jest(d.dane.operacja === 'popraw', `operacja „${d.dane.operacja ?? ''}”`, o); jest(d.dane.nr_oferty === 7 || /nowak/i.test(d.dane.kogo ?? ''), 'zła oferta', o); return o; },
+  },
+  {
+    id: 'kopia-oferty', tytul: 'Taka sama oferta dla innego klienta', rodzaj: 'glos',
+    opis: '„Zrób Zielińskiej taką samą jak Nowak” – wzorem jest oferta Nowak.',
+    tekst: 'Zrób pani Zielińskiej taką samą ofertę jak dla Anny Nowak.',
+    kontekst: { otwarte: [{ nr: 7, status: 'wyslana', klient: 'Anna Nowak', zl: 10, etap: 'wycena' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'otworz_oferte', o); jest(d.dane.operacja === 'kopia', `operacja „${d.dane.operacja ?? ''}” zamiast kopii`, o); jest(d.dane.nr_oferty === 7 || /nowak/i.test(d.dane.kogo ?? ''), 'zły wzór', o); return o; },
+  },
+  {
+    id: 'pdf-ponownie', tytul: 'Przysłanie oferty jeszcze raz', rodzaj: 'glos',
+    opis: '„Wyślij mi jeszcze raz ofertę Nowak” – PDF, nie zmiana statusu.',
+    tekst: 'Wyślij mi jeszcze raz ofertę Anny Nowak.',
+    kontekst: { otwarte: [{ nr: 7, status: 'gotowa', klient: 'Anna Nowak', zl: 10, etap: 'wycena' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'otworz_oferte', o); jest(d.dane.operacja === 'pdf', `operacja „${d.dane.operacja ?? ''}” zamiast pdf`, o); return o; },
+  },
+  {
+    id: 'ustawienie-stale', tytul: 'Zmiana na stałe w ustawieniach', rodzaj: 'glos',
+    opis: 'Trwa wycena, ale „od teraz” znaczy: dla wszystkich ofert.',
+    tekst: 'Od teraz montaż rolet zewnętrznych liczymy dwadzieścia pięć procent.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON] }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'ustawienie', o); const u = d.dane.ustawienie; jest(u?.co === 'montaz_procent', `ustawienie „${u?.co ?? 'brak'}”`, o); jest(/25/.test(u?.wartosc ?? ''), `wartość „${u?.wartosc ?? ''}”`, o); jest(/zewn|rz/i.test(u?.czego ?? ''), `produkt „${u?.czego ?? 'brak'}”`, o); return o; },
+  },
+  {
+    id: 'ustawienie-cena', tytul: 'Nowa cena napędu na stałe', rodzaj: 'glos',
+    opis: '„Napęd radiowy od teraz kosztuje 520 zł” – kod napędu i kwota.',
+    tekst: 'Napęd radiowy do rolet od teraz kosztuje pięćset dwadzieścia złotych.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'ustawienie', o); const u = d.dane.ustawienie; jest(u?.co === 'cena', `ustawienie „${u?.co ?? 'brak'}”`, o); jest(/naped-radio/i.test(u?.czego ?? ''), `czego: „${u?.czego ?? 'brak'}”`, o); jest(/520/.test(u?.wartosc ?? ''), `wartość „${u?.wartosc ?? ''}”`, o); return o; },
+  },
+  {
+    id: 'dane-klienta', tytul: 'Nowy telefon klienta', rodzaj: 'glos',
+    opis: 'Zmiana danych w kartotece, bez zakładania nowego klienta.',
+    tekst: 'Kowalski ma nowy numer, siedemset, dwieście, trzysta.',
+    kontekst: { klienci: [{ name: 'Jan Kowalski', phone: '600 100 200', address: 'Lipowa 5, Kraków' }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'dane_klienta', o); jest(/kowalsk/i.test(d.dane.kogo ?? ''), `klient „${d.dane.kogo ?? 'brak'}”`, o); jest(String(d.dane.klient.telefon ?? '').replace(/\D/g, '').includes('700200300'), `telefon „${d.dane.klient.telefon ?? ''}”`, o); return o; },
+  },
+  {
+    id: 'montaz-osoba', tytul: 'Montaż z osobą', rodzaj: 'glos',
+    opis: '„Pojedzie Tomek” – termin i kto jedzie.',
+    tekst: 'Montaż u Kowalskiego w piątek na ósmą, pojedzie Tomek.',
+    kontekst: { zespol: ZESPOL, zlecenia: [{ nr: 11, stage: 'gotowe_do_montazu', name: 'Jan Kowalski', title: 'Rolety', pomiar: null, montaz: null }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'termin', o); jest(/tomek/i.test(d.dane.dla ?? ''), `jedzie „${d.dane.dla ?? 'nikt'}” zamiast Tomka`, o); jest(dzienGodz(d.dane.termin_iso) === '18.12 08:00', `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 18.12 08:00`, o); return o; },
+  },
+  {
+    id: 'zadanie-zrobione', tytul: 'Odhaczenie zadania', rodzaj: 'glos',
+    opis: '„Hurtownia załatwiona” – odhacza istniejące zadanie, nie dodaje nowego.',
+    tekst: 'Hurtownia załatwiona.',
+    kontekst: { zadania: [{ title: 'Zlecić wypłatę', dzien: '2026-12-14', kto: null }, { title: 'Zadzwonić do hurtowni w sprawie prowadnic', dzien: '2026-12-14', kto: null }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie_zmien', o); jest(d.dane.operacja === 'zrobione', `operacja „${d.dane.operacja ?? ''}”`, o); jest((d.dane.nry_zadan ?? []).join() === '2', `zadania ${(d.dane.nry_zadan ?? []).join(', ') || 'brak'} zamiast 2`, o); return o; },
   },
   // ---------- pytania o dane (bot odpowiada z bazy, nic nie zmienia) ----------
   {
