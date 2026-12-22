@@ -8,8 +8,10 @@ import { UserError } from './service.ts';
 import { ETAP_PL } from './rolety.ts';
 import { numerOferty } from './oferta-pdf.ts';
 import { montazWCenie, opisM2 } from './wycena.ts';
+import { listaWpisow } from './dokumentacja.ts';
+import { signedUrls } from './storage.ts';
 
-export const TEMATY = ['plan', 'pomiary', 'montaze', 'zadania', 'oferty', 'zlecenia', 'klient', 'podsumowanie'] as const;
+export const TEMATY = ['plan', 'pomiary', 'montaze', 'zadania', 'oferty', 'zlecenia', 'klient', 'podsumowanie', 'dokumentacja'] as const;
 export const STATUSY_PYTANIA = ['', 'pilne', 'zalegle', 'otwarte', 'zrobione', 'czeka_na_odpowiedz', 'przyjete', 'odrzucone', 'szkic',
   'zapytanie', 'pomiar', 'wycena', 'zaakceptowana', 'material_zamowiony', 'produkcja', 'gotowe_do_montazu', 'zamontowane'] as const;
 
@@ -66,7 +68,7 @@ async function osoba(orgId: string, kto: string | null, ja: Ja) {
   return znajdzOsobe(pool as any, orgId, kto);
 }
 
-type Wynik = { tekst: string; skrot: string };
+type Wynik = { tekst: string; skrot: string; pliki?: { url: string; pdf: boolean }[] };
 
 export async function odpowiedz(orgId: string, z: Zapytanie, ja: Ja): Promise<Wynik> {
   try {
@@ -80,6 +82,7 @@ export async function odpowiedz(orgId: string, z: Zapytanie, ja: Ja): Promise<Wy
       case 'zlecenia': return await zlecenia(orgId, z);
       case 'klient': return await klient(orgId, z);
       case 'podsumowanie': return await podsumowanie(orgId, z);
+      case 'dokumentacja': return await dokumentacja(orgId, z);
       default: return { tekst: 'Nie wiem, o co pytasz. Spróbuj np. „co mamy dziś”, „oferta Kowalskiego”, „na jakim etapie Nowak”.', skrot: 'nie zrozumiałem pytania' };
     }
   } catch (e: any) {
@@ -256,6 +259,7 @@ async function szczegolyZlecenia(orgId: string, r: ZlRow, ile: number): Promise<
   const of = await q<{ nr: number | null; status: string; approved_at: string | null; brutto: number | null; pozycje: any[] | null }>(
     `select nr, status, approved_at, (wyliczenie->>'brutto')::float as brutto, wyliczenie->'pozycje' as pozycje from offers where order_id = $1 and status <> 'anulowana' order by status = 'przyjeta' desc, created_at desc`, [r.id]);
   const zad = await q<{ title: string; day: string; pilne: boolean }>(`select title, to_char(day, 'YYYY-MM-DD') as day, pilne from tasks where org_id = $1 and order_id = $2 and done_at is null and dismissed_at is null order by day`, [orgId, r.id]);
+  const [dok] = await q<{ n: number }>(`select (select count(*) from order_docs where order_id = $2 and org_id = $1)::int + (select count(*) from files where org_id = $1 and linked_type = 'zlecenie' and linked_id = $2)::int as n`, [orgId, r.id]);
   const glowna = of.find(o => o.status === 'przyjeta') ?? of[0];
   return {
     tekst: [
@@ -267,9 +271,40 @@ async function szczegolyZlecenia(orgId: string, r: ZlRow, ile: number): Promise<
       of.length ? `Oferty: ${of.map(o => `nr ${o.nr ?? 'szkic'} (${STATUS_OFERTY[o.status] ?? o.status}, ${zl(o.brutto)})`).join(', ')}` : null,
       zad.length ? `Otwarte zadania:\n${zad.map(t => `• ${t.pilne ? '🔴 ' : ''}${esc(dzienPl(t.day))}: ${esc(t.title)}`).join('\n')}` : null,
       r.note ? `Notatka: ${esc(r.note)}` : null,
+      dok.n ? `📁 Dokumentacja: ${dok.n} (napisz „pokaż zdjęcia”)` : null,
       ile > 1 ? `<i>(pasuje jeszcze ${ile - 1}; podaj numer zlecenia, żeby zobaczyć inne)</i>` : null,
     ].filter(Boolean).join('\n'),
     skrot: `szczegóły zlecenia nr ${r.nr} ${r.klient ?? ''}`,
+  };
+}
+
+// ---------- dokumentacja: opisy tekstem, zdjęcia i PDF-y jako pliki ----------
+async function dokumentacja(orgId: string, z: Zapytanie): Promise<Wynik> {
+  if (!z.klient && !z.nr) return { tekst: '❓ Czyje zdjęcia pokazać? Podaj nazwisko albo numer zlecenia.', skrot: 'pytanie o dokumentację' };
+  const rows = (await q<{ id: string; nr: number; klient: string | null; n: number }>(`select z.id, z.nr, c.name as klient,
+      (select count(*) from order_docs w where w.order_id = z.id)::int + (select count(*) from files f where f.org_id = z.org_id and f.linked_type = 'zlecenie' and f.linked_id = z.id)::int as n
+    from orders z left join clients c on c.id = z.client_id where z.org_id = $1 order by z.updated_at desc limit 500`, [orgId]))
+    .filter(r => (z.nr ? r.nr === z.nr : true) && pasujeKlient(z.klient, r.klient));
+  const kto = z.klient ? `„${esc(z.klient)}”` : `zlecenia nr ${z.nr}`;
+  if (!rows.length) return { tekst: `📁 Nie znalazłem zlecenia dla ${kto}.`, skrot: 'dokumentacja: brak zlecenia' };
+  const zDok = rows.filter(r => r.n);
+  if (!zDok.length) return { tekst: `📁 Dla ${kto} nie ma jeszcze zdjęć ani opisów. Wyślij mi zdjęcie z nazwiskiem klienta, a je zapiszę.`, skrot: 'dokumentacja: brak' };
+  if (zDok.length > 1 && !z.nr && new Set(zDok.map(r => r.klient)).size > 1) return {
+    tekst: ['📁 Pasuje kilka zleceń. Podaj numer:', ...zDok.slice(0, MAX).map(r => `• nr ${r.nr} · ${esc(r.klient ?? 'bez klienta')}`)].join('\n'),
+    skrot: `dokumentacja, do wyboru: ${zDok.slice(0, 8).map(r => `zlecenie nr ${r.nr} ${r.klient ?? ''}`).join('; ')}`,
+  };
+  const r = zDok[0];
+  const wpisy = await listaWpisow(orgId, r.id, true);
+  const pomiar = await q<{ id: string; mime: string }>(`select id, mime from files where org_id = $1 and linked_type = 'zlecenie' and linked_id = $2 order by created_at desc`, [orgId, r.id]);
+  const urls = await signedUrls(orgId, pomiar.map(p => p.id));
+  const pliki = [...wpisy.flatMap(w => w.pliki), ...pomiar.map(p => ({ url: urls[p.id] ?? null, pdf: p.mime === 'application/pdf' }))].flatMap(p => p.url ? [{ url: p.url, pdf: p.pdf }] : []);
+  const zdjec = pliki.filter(p => !p.pdf).length;
+  return {
+    tekst: [`📁 <b>Dokumentacja: zlecenie nr ${r.nr}</b>${r.klient ? ` · ${esc(r.klient)}` : ''}`,
+      ...wpisy.filter(w => w.opis).slice(0, MAX).map(w => `• <i>${esc(dzienPl(new Date(w.created_at).toLocaleDateString('sv-SE', { timeZone: STREFA })))}</i>: ${esc(w.opis)}`),
+      zdjec > 10 ? `Pokazuję 10 najnowszych zdjęć z ${zdjec}. Reszta jest w panelu.` : null,
+      zDok.length > 1 ? `<i>(ten klient ma jeszcze zdjęcia w: ${zDok.slice(1, 6).map(x => `nr ${x.nr}`).join(', ')})</i>` : null].filter(Boolean).join('\n'),
+    skrot: `dokumentacja zlecenia nr ${r.nr} ${r.klient ?? ''}`, pliki,
   };
 }
 

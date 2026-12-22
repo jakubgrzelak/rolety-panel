@@ -247,6 +247,19 @@ export const PRZYPADKI: Przypadek[] = [
       return o;
     },
   },
+  {
+    id: 'dokumentacja', tytul: 'Opis do dokumentacji zlecenia', rodzaj: 'glos',
+    opis: '„U Kowalskiego w salonie jest okno łukowe…” – wpis w zleceniu nr 11, nie zadanie i nie wycena.',
+    tekst: 'Zapisz u Kowalskiego, że w salonie jest okno łukowe i parapet wystaje pięć centymetrów.',
+    kontekst: { zlecenia: [{ nr: 11, stage: 'produkcja', name: 'Jan Kowalski', title: 'Rolety, 3 okna', pomiar: null, montaz: null }, { nr: 12, stage: 'wycena', name: 'Anna Nowak', title: 'Plisy', pomiar: null, montaz: null }] },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'dokumentacja', o); jest(d.dane.nr_zlecenia === 11, `zlecenie ${d.dane.nr_zlecenia ?? 'brak'} zamiast 11`, o); jest(/łuk/i.test(d.dane.opis ?? ''), 'zgubił opis okna', o); jest(!d.z_cenami, 'zaznaczył ceny, choć ich nie ma', o); return o; },
+  },
+  {
+    id: 'pyt-zdjecia', tytul: 'Pytanie: pokaż zdjęcia', rodzaj: 'glos',
+    opis: '„Pokaż zdjęcia od Kowalskiego” – bot odsyła dokumentację zlecenia.',
+    tekst: 'Pokaż mi zdjęcia od Kowalskiego.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); jest(d.zapytanie?.temat === 'dokumentacja', `temat „${d.zapytanie?.temat}” zamiast dokumentacji`, o); jest(/kowalsk/i.test(d.zapytanie?.klient ?? ''), `klient „${d.zapytanie?.klient || 'brak'}”`, o); return o; },
+  },
   // ---------- pytania o dane (bot odpowiada z bazy, nic nie zmienia) ----------
   {
     id: 'pyt-plan', tytul: 'Pytanie: co mamy dziś', rodzaj: 'glos',

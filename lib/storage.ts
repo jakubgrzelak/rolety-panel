@@ -13,10 +13,10 @@ export const storageDostepny = () => !!(process.env.SUPABASE_URL && process.env.
 const enc = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
 /** Zapis zdjęcia (najpierw zmniejszone do ~0,5 MB). Zwraca też zapisany plik, żeby dalej (AI) szła już mniejsza wersja. */
-export async function upload(orgId: string, oryginal: Buffer, mimeOryg: string, meta: { createdBy: string; tgFileId?: string; mediaGroup?: string | null }) {
+export async function upload(orgId: string, oryginal: Buffer, mimeOryg: string, meta: { createdBy: string; tgFileId?: string; mediaGroup?: string | null; source?: string; nazwa?: string; podpis?: string }) {
   const { url, key, bucket } = cfg();
   const { buf, mime } = mimeOryg.startsWith('image/') ? await zmniejsz(oryginal, mimeOryg) : { buf: oryginal, mime: mimeOryg };
-  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : mime === 'application/pdf' ? 'pdf' : 'jpg';
   const path = `${orgId}/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.${ext}`;
   const r = await fetch(`${url}/storage/v1/object/${bucket}/${enc(path)}`, {
     method: 'POST',
@@ -24,9 +24,9 @@ export async function upload(orgId: string, oryginal: Buffer, mimeOryg: string, 
     body: new Uint8Array(buf),
   });
   if (!r.ok) throw new Error(`Storage upload: ${r.status} ${await r.text().catch(() => '')}`);
-  const [f] = await q<{ id: string }>(`insert into files (org_id, path, mime, bytes, tg_file_id, media_group, created_by)
-                                       values ($1,$2,$3,$4,$5,$6,$7) returning id`,
-    [orgId, path, mime, buf.length, meta.tgFileId ?? null, meta.mediaGroup ?? null, meta.createdBy]);
+  const [f] = await q<{ id: string }>(`insert into files (org_id, path, mime, bytes, tg_file_id, media_group, created_by, source, nazwa, podpis)
+                                       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
+    [orgId, path, mime, buf.length, meta.tgFileId ?? null, meta.mediaGroup ?? null, meta.createdBy, meta.source ?? 'telegram', (meta.nazwa ?? '').slice(0, 200), meta.podpis ?? '']);
   return { id: f.id, path, buf, mime };
 }
 
@@ -57,4 +57,14 @@ export async function readFile(orgId: string, id: string): Promise<{ buf: Buffer
   const { url, key, bucket } = cfg();
   const r = await fetch(`${url}/storage/v1/object/${bucket}/${enc(f.path)}`, { headers: { Authorization: `Bearer ${key}`, apikey: key } });
   return r.ok ? { buf: Buffer.from(await r.arrayBuffer()), mime: f.mime } : null;
+}
+
+/** Usuwa pliki z bucketu (wiersze w files kasuje wywołujący). Błąd tylko w logach: dane w bazie są już spójne. */
+export async function usunPliki(paths: string[]) {
+  if (!paths.length || !storageDostepny()) return;
+  const { url, key, bucket } = cfg();
+  const r = await fetch(`${url}/storage/v1/object/${bucket}`, {
+    method: 'DELETE', headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: paths }),
+  }).catch(() => null);
+  if (!r?.ok) console.error('Storage delete:', r?.status ?? 'brak połączenia', paths);
 }

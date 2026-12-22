@@ -165,19 +165,21 @@ export async function ustawTermin(orgId: string, actor: string, id: string, rodz
   return o.nr as number;
 }
 
-/** Karta zlecenia: historia zmian i zdjęcia (adresy ważne godzinę). */
-export async function kartaZlecenia(orgId: string, id: string) {
+/** Karta zlecenia: historia zmian, zdjęcia z pomiaru i dokumentacja (adresy ważne godzinę). zCenami=false (zakład, monter): bez zdjęć i wpisów, na których są ceny. */
+export async function kartaZlecenia(orgId: string, id: string, zCenami = true) {
   const [z] = await q(`select id from orders where id = $1 and org_id = $2`, [id, orgId]);
   if (!z) throw new UserError('Nie ma takiego zlecenia.');
   const ofertyIds = (await q<{ id: string }>(`select id from offers where order_id = $1 and org_id = $2`, [id, orgId])).map(o => o.id);
-  const [historia, pliki] = await Promise.all([
+  const { listaWpisow } = await import('./dokumentacja.ts');
+  const [historia, pliki, dokumentacja] = await Promise.all([
     q(`select at, actor, action, details from audit_log where org_id = $1 and (details->>'id' = $2 or details->>'id' = any($3::text[]))
        order by at desc limit 40`, [orgId, id, ofertyIds]),
-    q<{ id: string }>(`select id from files where org_id = $1 and linked_type = 'zlecenie' and linked_id = $2 order by created_at`, [orgId, id]),
+    q<{ id: string; z_cenami: boolean }>(`select id, z_cenami from files where org_id = $1 and linked_type = 'zlecenie' and linked_id = $2 ${zCenami ? '' : 'and not z_cenami'} order by created_at`, [orgId, id]),
+    listaWpisow(orgId, id, zCenami),
   ]);
   const { signedUrls } = await import('./storage.ts');
   const urls = await signedUrls(orgId, pliki.map(p => p.id));
-  return { historia, zdjecia: pliki.map(p => urls[p.id]).filter(Boolean) };
+  return { historia, zdjecia: pliki.map(p => urls[p.id]).filter(Boolean), zdjecia_ukryte: pliki.some(p => p.z_cenami), dokumentacja };
 }
 
 /** zCenami=false dla zakładu i montera: bez kwot ofert, za to z listą pozycji do produkcji/montażu. */
@@ -195,7 +197,9 @@ export async function listZlecenia(orgId: string, zCenami = true) {
                     from offers f left join users u on u.id = f.user_id where f.order_id = o.id) as historia_ofert,
                    (select f.wyliczenie->'pozycje' from offers f where f.order_id = o.id and f.status in ('przyjeta','wyslana','gotowa')
                     order by f.status = 'przyjeta' desc, f.approved_at desc limit 1) as poz,
-                   (select count(*)::int from files fl where fl.org_id = o.org_id and fl.linked_type = 'zlecenie' and fl.linked_id = o.id) as zdjecia
+                   (select count(*)::int from files fl where fl.org_id = o.org_id ${zCenami ? '' : 'and not fl.z_cenami'} and ((fl.linked_type = 'zlecenie' and fl.linked_id = o.id)
+                      or (fl.linked_type = 'dokumentacja' and fl.linked_id in (select w.id from order_docs w where w.order_id = o.id ${zCenami ? '' : 'and not w.z_cenami'})))) as zdjecia,
+                   (select count(*)::int from order_docs w where w.order_id = o.id and w.opis <> '' ${zCenami ? '' : 'and not w.z_cenami'}) as opisy
             from orders o left join clients c on c.id = o.client_id
             where o.org_id = $1 and (o.stage not in ('zamontowane', 'anulowane') or o.stage_changed_at > now() - interval '60 days')
             order by o.updated_at desc limit 300`, [orgId]);
