@@ -1,12 +1,12 @@
 'use client';
 // Zakładki firmy roletowej: Oferty (szkice z Telegrama i z panelu), Zlecenia (etapy), Klienci (historia po telefonie / nazwisku), Cennik.
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { TerminEdit } from './dzis.tsx';
 import { Galeria } from './galeria.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
-import { montazWCenie } from '../lib/wycena.ts';
+import { inneDodatki, montazWCenie, opisM2, opisM2Pozycji } from '../lib/wycena.ts';
 
 // ======================= OFERTY =======================
 /** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
@@ -45,6 +45,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
   // wyłączone cenniki nie liczą cen, więc nie proponujemy ich produktów
   const listy = k.lists.filter(l => l.active);
   const produkty = k.products.filter(p => listy.some(l => l.id === p.price_list_id));
+  const procentowe = f.pozycje.filter(p => listy.some(l => l.montaz_pct && !l.montaz_w_cenie && produkty.some(x => x.price_list_id === l.id && x.code.toLowerCase() === (p.produkt ?? '').toLowerCase())));
   return <>
     <div className="row nowrap"><span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span>{o.z_telegrama && <span className="pill tg">z Telegrama</span>}</div>
     <h2 className="mt8">{o.nr ? `Oferta ${nrOferty(o)}` : 'Szkic oferty'}</h2>
@@ -85,8 +86,10 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
             onClick={() => setPoz(i, { dodatki: p.dodatki.includes(x.code) ? p.dodatki.filter(c => c !== x.code) : [...p.dodatki, x.code] })}>{x.name}</button>)}</div>}
           {p.uwagi && <small className="meta">📝 {p.uwagi}</small>}
           {r && !dirty && <div className="pcena">
-            {r.razem != null ? <><span>{r.ilosc} × {zl(r.cena_jedn)}</span><b>{zl(r.razem)}</b></> : <span className="warn">{r.braki[0] ?? 'cena do uzupełnienia'}</span>}
-            <small>{r.zrodlo}{r.dodatki.length ? ` · dodatki: ${r.dodatki.map(x => `${x.name} ${zl(x.kwota)}`).join(', ')}` : ''}</small>
+            {r.razem != null ? <><span>{r.ilosc} × {zl((r.bez_napedu ?? r).cena_jedn)}</span><b>{zl((r.bez_napedu ?? r).razem)}</b></> : <span className="warn">{r.braki[0] ?? 'cena do uzupełnienia'}</span>}
+            {r.napedy?.map(n => <Fragment key={n.code}><span>{n.name}: {r.ilosc} × {zl(n.cena_jedn)}</span><b>{zl(n.razem)}</b></Fragment>)}
+            {r.m2 && <small>powierzchnia {opisM2Pozycji(r)}</small>}
+            <small>{r.zrodlo}{inneDodatki(r).length ? ` · dodatki: ${inneDodatki(r).map(x => `${x.name} ${zl(x.kwota)}`).join(', ')}` : ''}</small>
             {r.uwagi.map(u => <small key={u} className="warn">⚠️ {u}</small>)}
           </div>}
         </div>;
@@ -95,8 +98,9 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
     </div>
 
     <div className="sec"><h3>Warunki</h3>
-      <div className="seg mini">{([[true, 'Z montażem'], [false, 'Bez montażu'], [null, 'Nie wiadomo']] as [boolean | null, string][]).map(([v, l]) =>
-        <button key={String(v)} disabled={!edyt} aria-pressed={f.montaz === v} onClick={() => set({ montaz: v })}>{l}</button>)}</div>
+      {procentowe.length > 0 && <p className="meta">Montaż rolet zewnętrznych jest doliczany zawsze{procentowe.length < f.pozycje.length ? '. Wybór poniżej dotyczy pozostałych pozycji.' : '.'}</p>}
+      {(!procentowe.length || procentowe.length < f.pozycje.length) && <div className="seg mini">{([[true, 'Z montażem'], [false, 'Bez montażu'], [null, 'Nie wiadomo']] as [boolean | null, string][]).map(([v, l]) =>
+        <button key={String(v)} disabled={!edyt} aria-pressed={f.montaz === v} onClick={() => set({ montaz: v })}>{l}</button>)}</div>}
       <div className="g2">
         <div><label className="f">Rabat %</label><PoleLiczba placeholder="0" value={f.rabat_pct || null} disabled={!edyt} onChange={v => set({ rabat_pct: v ?? 0 })} /></div>
         <div><label className="f">VAT</label><select className="in" value={f.vat_pct} disabled={!edyt} onChange={e => set({ vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option><option value={0}>0%</option></select></div>
@@ -107,6 +111,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
 
     <div className={'sumbox' + (dirty ? ' stale' : '')}>
       {dirty ? <p className="meta">Zmiany niezapisane. Kliknij „Zapisz i przelicz”.</p> : <>
+        {w && opisM2(w) && <div className="row between"><b>{opisM2(w)}</b></div>}
         {w?.montaz && <div className="row between"><span>Montaż ({w.montaz.ilosc} szt.{w.montaz.pct?.length === 1 ? `, ${w.montaz.pct[0]}% ceny` : ''})</span><span>{zl(w.montaz.razem)}</span></div>}
         {w && montazWCenie(w) && <div className="row between"><span>{montazWCenie(w)}</span></div>}
         {o.rabat_pct > 0 && <div className="row between"><span>Rabat {o.rabat_pct}%</span><span>−{zl(w?.rabat)}</span></div>}
@@ -425,7 +430,7 @@ export function CennikTab({ d }: { d: Data }) {
           {d.owner && <Btn k={'akt' + l.id} cls="xs" onClick={() => act('akt' + l.id, 'cennik-ustaw', { id: l.id, active: !l.active }, { ok: l.active ? 'Cennik wyłączony' : 'Cennik włączony' })}>{l.active ? 'Wyłącz' : 'Włącz'}</Btn>}</span></div>
       <div className="row mt8">
         <Procent label="Narzut na cenę katalogową" v={l.narzut_pct} disabled={!d.owner} onSave={v => act('nz' + l.id, 'cennik-ustaw', { id: l.id, narzut_pct: v }, { ok: 'Narzut zapisany' })} help="Cena dla klienta = katalogowa + narzut" />
-        {l.ceny_sprzedazy ? <Procent label="Montaż (% ceny z napędem)" v={l.montaz_pct ?? 0} disabled={!d.owner} onSave={v => act('mp' + l.id, 'cennik-ustaw', { id: l.id, montaz_pct: v }, { ok: 'Montaż zapisany' })} help="Doliczany, gdy oferta jest z montażem. 0 = montaż za sztukę z usług firmy." /> : <>
+        {l.ceny_sprzedazy ? <Procent label="Montaż (% ceny z napędem)" v={l.montaz_pct ?? 0} disabled={!d.owner} onSave={v => act('mp' + l.id, 'cennik-ustaw', { id: l.id, montaz_pct: v }, { ok: 'Montaż zapisany' })} help="Doliczany zawsze, bez pytania. 0 = montaż za sztukę z usług firmy." /> : <>
         <Procent label="Nasz rabat u dostawcy" v={l.rabat_pct} disabled={!d.owner} onSave={v => act('rb' + l.id, 'cennik-ustaw', { id: l.id, rabat_pct: v }, { ok: 'Rabat zapisany' })} help="Tylko do liczenia marży" />
         <Procent label="VAT w cenach cennika" v={l.ceny_z_vat ?? 0} disabled={!d.owner} onSave={v => act('vz' + l.id, 'cennik-ustaw', { id: l.id, ceny_z_vat: v }, { ok: 'Zapisane' })} help="Ile VAT jest już w cenach dostawcy. 0 = ceny netto. Przed wyceną odejmujemy ten VAT." />
         <label className="pct" title="Gdy zaznaczone, oferta nie dolicza montażu osobno do produktów z tego cennika"><span>Montaż wliczony w narzut</span><input type="checkbox" checked={l.montaz_w_cenie} disabled={!d.owner} onChange={e => act('mc' + l.id, 'cennik-ustaw', { id: l.id, montaz_w_cenie: e.target.checked }, { ok: 'Zapisane' })} /></label>

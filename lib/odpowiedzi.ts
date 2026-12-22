@@ -7,7 +7,7 @@ import { znajdzOsobe, DZIAL_PL } from './akcje.ts';
 import { UserError } from './service.ts';
 import { ETAP_PL } from './rolety.ts';
 import { numerOferty } from './oferta-pdf.ts';
-import { montazWCenie } from './wycena.ts';
+import { montazWCenie, opisM2 } from './wycena.ts';
 
 export const TEMATY = ['plan', 'pomiary', 'montaze', 'zadania', 'oferty', 'zlecenia', 'klient', 'podsumowanie'] as const;
 export const STATUSY_PYTANIA = ['', 'pilne', 'zalegle', 'otwarte', 'zrobione', 'czeka_na_odpowiedz', 'przyjete', 'odrzucone', 'szkic',
@@ -221,6 +221,7 @@ function szczegolyOferty(f: OfRow, ile: number): Wynik {
       `💼 <b>Oferta nr ${numerOferty(f as any)}</b> · ${STATUS_OFERTY[f.status] ?? f.status}${f.zl_nr ? ` · zlecenie nr ${f.zl_nr}` : ''}`,
       [k.imie_nazwisko && `👤 ${esc(k.imie_nazwisko)}`, tel(k.telefon), k.adres && mapa(k.adres)].filter(Boolean).join(' · '),
       ...poz.map(p => `• ${p.ilosc}× ${esc(p.nazwa)}${opisPoz(p)}: ${zl(p.razem)}`),
+      opisM2(w) && `• ${opisM2(w)!.replace('Łączna', 'łączna')}`,
       w.montaz?.razem ? `• montaż: ${zl(w.montaz.razem)}` : null,
       montazWCenie(w) && `• ${montazWCenie(w)!.toLowerCase()}`,
       Number(w.rabat) ? `Rabat ${Number(f.rabat_pct)}%: −${zl(w.rabat)}` : null,

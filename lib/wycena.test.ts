@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { kodProduktu, montazWCenie, opisMontazu, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
+import { kodProduktu, montazWCenie, opisM2, opisM2Pozycji, opisMontazu, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
 
 const K: Katalog = {
   produkty: [
@@ -189,8 +189,8 @@ test('rolety zewnętrzne: cena brutto za m², minimum 1,5 m², napęd obowiązko
   const rz = (o: object) => poz({ produkt: 'RZ', tkanina: 'STANDARD', szer_cm: 100, wys_cm: 100, dodatki: ['naped-klawisz'], ...o });
   const licz = (pozycje: Pozycja[], montaz: boolean | null, vat_pct = 8, rabat_pct = 0) => policzOferte(k, { pozycje, montaz, rabat_pct, vat_pct, klient: { telefon: '1' } });
   for (const vat of [8, 23, 0]) {
-    assert.equal(licz([rz({})], false, vat).brutto, 1.5 * 400 + 330);                                                       // 1 m² liczone jak 1,5
-    assert.equal(licz([rz({ szer_cm: 150, wys_cm: 200, tkanina: 'DREWNO', dodatki: ['naped-radio'] })], false, vat).brutto, 3 * 440 + 490);
+    assert.equal(licz([rz({})], null, vat).brutto, 1.2 * (1.5 * 400 + 330));                                                  // 1 m² liczone jak 1,5
+    assert.equal(licz([rz({ szer_cm: 150, wys_cm: 200, tkanina: 'DREWNO', dodatki: ['naped-radio'] })], false, vat).brutto, 1.2 * (3 * 440 + 490));   // montaż zawsze, nawet przy „bez montażu”
     assert.equal(licz([rz({ ilosc: 3, dodatki: ['naped-aplikacja'] })], true, vat).brutto, 4248);                            // 3 × 1180 + 20%
     assert.equal(licz([rz({ ilosc: 3, dodatki: ['naped-aplikacja'] })], true, vat, 10).brutto, 3823.2);
   }
@@ -200,7 +200,24 @@ test('rolety zewnętrzne: cena brutto za m², minimum 1,5 m², napęd obowiązko
   assert.equal(w.marza, null);
   assert.match(licz([rz({ dodatki: [] })], true).braki.join(), /jaki napęd/);
   assert.match(licz([rz({ tkanina: null })], true).braki.join(), /jaki kolor/);
-  assert.match(licz([rz({})], null).braki.join(), /montażem/);
+  assert.equal(licz([rz({})], null).kompletna, true);
+  assert.match(licz([rz({}), poz({})], null).braki.join(), /montażem/);
+  assert.equal(licz([rz({}), poz({ ilosc: 2 })], false).montaz?.razem_brutto, 186);                                       // „bez montażu” dotyczy tylko reszty
+  // napędy osobno i łączna powierzchnia
+  for (const vat of [8, 23, 0]) for (const ilosc of [1, 3, 7]) {
+    const n = licz([rz({ ilosc })], null, vat).pozycje[0];
+    assert.equal(n.napedy?.[0].razem_brutto, 330 * ilosc);
+    assert.equal(n.bez_napedu?.razem_brutto, 600 * ilosc);
+    assert.equal(n.bez_napedu?.razem, Math.round(60000 * ilosc / (1 + vat / 100)) / 100);
+    assert.equal(n.napedy![0].razem_brutto! + n.bez_napedu!.razem_brutto!, n.razem_brutto);
+    assert.equal(n.bez_napedu?.cena_jedn, Math.round(60000 / (1 + vat / 100)) / 100);
+  }
+  const pow = licz([rz({ ilosc: 2 }), rz({ szer_cm: 150, wys_cm: 200 }), poz({})], true);
+  assert.deepEqual(pow.m2, { liczone: 6, z_wymiarow: 5 });
+  assert.equal(opisM2(pow), 'Łączna powierzchnia do wyceny: 6,00 m² (z wymiarów 5,00 m²)');
+  assert.equal(opisM2Pozycji(pow.pozycje[0]), '1,00 m², liczone jako 1,50 m² × 2 szt.');
+  assert.equal(opisM2(licz([rz({ szer_cm: 150, wys_cm: 200 })], true)), 'Łączna powierzchnia: 3,00 m²');
+  assert.equal(opisM2(licz([poz({})], true)), null);
   // obok zwykłego produktu: 60 zł netto za sztukę + 20% rolety
   const mix = licz([rz({}), poz({ ilosc: 2 })], true);
   assert.equal(mix.montaz?.ilosc, 3);

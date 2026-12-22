@@ -8,7 +8,7 @@ export interface Produkt {
   montaz_w_cenie?: boolean;                 // narzut cennika obejmuje już montaż
   klient_brutto?: boolean;                  // klient płaci cenę brutto z cennika + narzut, bez względu na VAT oferty
   vat_cennika?: number;                     // VAT zawarty w cenach dostawcy (do klient_brutto)
-  montaz_pct?: number | null;               // montaż jako % ceny produktu z dodatkami, zamiast kwoty za sztukę
+  montaz_pct?: number | null;               // montaż jako % ceny produktu z dodatkami, zamiast kwoty za sztukę; doliczany zawsze, bez pytania
   ceny_sprzedazy?: boolean;                 // własny cennik: ceny końcowe dla klienta, koszt zakupu nieznany
 }
 export interface Tkanina { code: string; name: string; grupa: string; products: string[]; price_list_id: string; max_w?: number | null }
@@ -27,11 +27,15 @@ export interface Pozycja {
 }
 export interface OfertaWejscie { pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number; klient: { imie_nazwisko?: string | null; telefon?: string | null; adres?: string | null } }
 
+export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null }
 export interface WynikPozycji {
   nazwa: string; opis: string; ilosc: number;
   cena_bazowa: number | null;               // z cennika (po narzucie), za sztukę
   dodatki: { code: string; name: string; kwota: number }[];
   cena_jedn: number | null; razem: number | null;
+  napedy?: (Kwoty & { code: string; name: string })[];   // napędy wypisane na ofercie osobno (są też w dodatki i w cenie pozycji)
+  bez_napedu?: Kwoty;                       // reszta ceny pozycji, gdy są napedy
+  m2?: { liczone: number; z_wymiarow: number };          // za sztukę, tylko produkty z ceną za m²
   razem_brutto?: number | null;             // tylko cenniki klient_brutto: dokładna kwota dla klienta, netto jest z niej wyliczone
   zrodlo: string;                           // skąd cena, po ludzku
   reczna: boolean;
@@ -50,6 +54,7 @@ export interface Wyliczenie {
   pozycje: WynikPozycji[];
   montaz: Montaz | null;
   montaz_w_cenie: number;                   // ile sztuk ma montaż wliczony w cenę (0 = żadna albo oferta bez montażu)
+  m2?: { liczone: number; z_wymiarow: number } | null;   // łączna powierzchnia pozycji z ceną za m²
   netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number;
   koszt: number | null; marza: number | null;
   do_uzupelnienia: number;                  // ile pozycji bez ceny
@@ -72,6 +77,9 @@ export function znajdzTkanine(k: Katalog, p: Produkt, code: string | null) {
     && (!t.products.length || t.products.includes(p.code))) ?? null;
 }
 
+/** Powierzchnia jednej sztuki: z wymiarów i ta, za którą płaci klient (nie mniej niż minimum produktu). */
+const powierzchnia = (p: Produkt, szer: number, wys: number) => ({ liczone: Math.max((szer * wys) / 1e4, p.min_m2 ?? 0), z_wymiarow: (szer * wys) / 1e4 });
+
 /** Cena z siatki: najmniejszy próg szerokości ≥ szer i najmniejszy próg wysokości ≥ wys. */
 export function cenaZSiatki(k: Katalog, p: Produkt, grupa: string, szer: number, wys: number) {
   const cells = k.komorki.filter(c => c.product_id === p.id && c.grupa === grupa);
@@ -82,7 +90,7 @@ export function cenaZSiatki(k: Katalog, p: Produkt, grupa: string, szer: number,
   if (p.tryb === 'm2') {
     const c = cells[0];
     if (!c || c.cena == null) return null;
-    const m2 = Math.max((szer * wys) / 1e4, p.min_m2 ?? 0);
+    const m2 = powierzchnia(p, szer, wys).liczone;
     return { cena: zl(c.cena * m2), reczna: c.reczna, pewnosc: c.pewnosc ?? null, opis: `${kwota(c.cena)}/m² × ${m2.toFixed(2).replace('.', ',')} m²` };
   }
   const sz = [...new Set(cells.map(c => c.szer_do))].sort((a, b) => a - b).find(s => s >= szer);
@@ -191,6 +199,7 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8)
   }
   const opis = [p.name, t && (bezWymiaru ? t.name : `${nazwaTkaniny(p)} ${t.name}`), !bezWymiaru && x.szer_cm != null && x.wys_cm != null && `${x.szer_cm}×${x.wys_cm} cm`].filter(Boolean).join(', ');
   const w: WynikPozycji = { ...pusty(p.name), nazwa: `${p.name}${gdzie}`, opis };
+  if (p.tryb === 'm2' && x.szer_cm != null && x.wys_cm != null) w.m2 = powierzchnia(p, x.szer_cm, x.wys_cm);
   if (braki.length) return w;
 
   const szer = bezWymiaru ? 0 : x.szer_cm!, wys = bezWymiaru ? 0 : x.wys_cm!;
@@ -233,9 +242,20 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8)
   const cena_jedn = reczna ? x.cena_reczna! : jedn == null ? null : naNetto(jedn);
   const razem_brutto = p.klient_brutto && !reczna && jedn != null ? zl(jedn * ilosc) : null;
   if (reczna) uwagi.splice(0);
+  const razem = razem_brutto != null ? naNetto(razem_brutto) : cena_jedn == null ? null : zl(cena_jedn * ilosc);
+  // napędy osobno; reszta = cena pozycji minus napędy (przy cenach brutto co do grosza zgadza się brutto)
+  const napedy = reczna || jedn == null ? [] : dodatki.filter(d => dost.find(z => z.code === d.code)?.wybor === 'naped').map(d => {
+    const br = p.klient_brutto ? zl(d.kwota * ilosc) : null;
+    return { code: d.code, name: d.name, cena_jedn: naNetto(d.kwota), razem: naNetto(br ?? zl(d.kwota * ilosc)), razem_brutto: br };
+  });
+  const minus = (calosc: number, pole: (n: Kwoty) => number) => zl(napedy.reduce((s, n) => s - pole(n), calosc));
+  const bez_napedu = napedy.length ? {
+    cena_jedn: naNetto(minus(jedn!, n => p.klient_brutto ? n.razem_brutto! / ilosc : n.cena_jedn)), razem: razem_brutto == null ? minus(razem!, n => n.razem) : naNetto(minus(razem_brutto, n => n.razem_brutto!)),
+    razem_brutto: razem_brutto == null ? null : minus(razem_brutto, n => n.razem_brutto!),
+  } : undefined;
   return {
-    ...w, cena_bazowa: bazaKlient == null ? null : naNetto(bazaKlient), dodatki: dodatki.map(d => ({ ...d, kwota: naNetto(d.kwota) })), cena_jedn,
-    razem: razem_brutto != null ? naNetto(razem_brutto) : cena_jedn == null ? null : zl(cena_jedn * ilosc), razem_brutto, reczna,
+    ...w, ...(bez_napedu && { napedy, bez_napedu }), cena_bazowa: bazaKlient == null ? null : naNetto(bazaKlient), dodatki: dodatki.map(d => ({ ...d, kwota: naNetto(d.kwota) })), cena_jedn,
+    razem, razem_brutto, reczna,
     zrodlo: reczna ? 'cena ręczna' : baza ? `${p.cennik}: ${t ? `gr. ${t.grupa}, ` : ''}${baza.opis}${baza.reczna ? ' (poprawiona ręcznie)' : ''}` : 'do uzupełnienia',
     koszt: baza && !reczna && !p.ceny_sprzedazy ? zl((baza.cena + kosztDod) * (1 - (p.rabat_pct || 0) / 100) * ilosc) : null,
     uwagi,
@@ -248,19 +268,19 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   if (!o.klient?.imie_nazwisko && !o.klient?.telefon) braki.push('Dla kogo ta oferta (imię i nazwisko albo telefon klienta)?');
   if (!o.pozycje.length) braki.push('Co wyceniamy? Podaj produkt, wymiary i ilość.');
   for (const p of pozycje) braki.push(...p.braki);
-  // cenniki z montażem w narzucie: cena jest ta sama z montażem i bez, więc nie ma o co pytać
+  // montaż w narzucie albo liczony procentem jest zawsze, więc nie ma o co pytać; pytanie dotyczy tylko montażu za sztukę
   const produkty = o.pozycje.map(x => znajdzProdukt(k, x.produkt));
-  if (o.montaz == null && produkty.some(p => !p?.montaz_w_cenie)) braki.push('Czy oferta ma być z montażem?');
-
-  // montaż liczymy od sztuk do zamontowania: pilot czy zasilacz to nie kolejne okno
   type Rodzaj = 'w_cenie' | 'procent' | 'za_sztuke';
   const rodzaj = (p: Produkt | null): Rodzaj => p?.montaz_w_cenie ? 'w_cenie' : p?.montaz_pct ? 'procent' : 'za_sztuke';
+  if (o.montaz == null && (!produkty.length || produkty.some(p => rodzaj(p) === 'za_sztuke'))) braki.push('Czy oferta ma być z montażem?');
+
+  // montaż liczymy od sztuk do zamontowania: pilot czy zasilacz to nie kolejne okno
   const sztuki = (r: Rodzaj) => pozycje.reduce((s, p, i) => s + (produkty[i]?.tryb === 'szt' || rodzaj(produkty[i]) !== r ? 0 : p.ilosc), 0);
   const montaz_w_cenie = o.montaz === false ? 0 : sztuki('w_cenie');
   const stawka = 1 + (o.vat_pct ?? 8) / 100;
-  const montaz = o.montaz ? policzMontaz() : null;
+  const montaz = policzMontaz();
   function policzMontaz(): Montaz | null {
-    const szt = sztuki('za_sztuke'), sztPct = sztuki('procent');
+    const szt = o.montaz ? sztuki('za_sztuke') : 0, sztPct = sztuki('procent');
     const cena = montazUsluga(k)?.wartosc ?? null;
     const zaSztuki = zl((cena ?? 0) * szt);
     if (!sztPct) return szt ? { ilosc: szt, cena, razem: zaSztuki } : null;
@@ -284,12 +304,27 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   const koszty = pozycje.map(p => p.koszt);
   const koszt = koszty.every(c => c != null) && koszty.length ? zl(koszty.reduce((s, c) => s + c!, 0)) : null;
   return {
-    pozycje, montaz, montaz_w_cenie, netto_przed_rabatem: przed, rabat, netto, vat, brutto: zl(netto + vat),
+    pozycje, montaz, montaz_w_cenie, m2: sumaM2(pozycje), netto_przed_rabatem: przed, rabat, netto, vat, brutto: zl(netto + vat),
     koszt, marza: koszt == null ? null : zl(netto - (montaz?.razem ?? 0) - koszt),
     do_uzupelnienia: pozycje.filter(p => p.razem == null).length,
     braki, kompletna: braki.length === 0,
   };
 }
+
+function sumaM2(pozycje: WynikPozycji[]) {
+  const z = pozycje.filter(p => p.m2);
+  const suma = (pole: 'liczone' | 'z_wymiarow') => zl(z.reduce((s, p) => s + p.m2![pole] * p.ilosc, 0));
+  return z.length ? { liczone: suma('liczone'), z_wymiarow: suma('z_wymiarow') } : null;
+}
+const m2Pl = (n: number) => `${n.toFixed(2).replace('.', ',')} m²`;
+/** „Łączna powierzchnia: 6,00 m²”; gdy małe sztuki liczymy według minimum, pokazujemy obie liczby. */
+export const opisM2 = (w: { m2?: Wyliczenie['m2'] }) => !w.m2 ? null
+  : zl(w.m2.liczone) === zl(w.m2.z_wymiarow) ? `Łączna powierzchnia: ${m2Pl(w.m2.liczone)}` : `Łączna powierzchnia do wyceny: ${m2Pl(w.m2.liczone)} (z wymiarów ${m2Pl(w.m2.z_wymiarow)})`;
+/** Powierzchnia jednej pozycji: „3,00 m² × 2 szt.” albo „1,00 m², liczone jako 1,50 m²”. */
+export const opisM2Pozycji = (p: Pick<WynikPozycji, 'm2' | 'ilosc'>) => !p.m2 ? null
+  : `${m2Pl(p.m2.z_wymiarow)}${p.m2.liczone > p.m2.z_wymiarow ? `, liczone jako ${m2Pl(p.m2.liczone)}` : ''}${p.ilosc > 1 ? ` × ${p.ilosc} szt.` : ''}`;
+/** Dodatki bez napędów wypisanych osobno. */
+export const inneDodatki = <D extends { code: string }>(p: { dodatki: D[]; napedy?: { code: string }[] }) => p.dodatki.filter(d => !p.napedy?.some(n => n.code === d.code));
 
 /** Jak policzono montaż, bez kwoty łącznej: „2 szt × 60,00 zł” albo „2 szt (20% ceny)”. */
 export const opisMontazu = (m: Montaz) => `${m.ilosc} szt${m.pct ? m.pct.length === 1 ? ` (${m.pct[0]}% ceny)` : '' : ` × ${kwota(m.cena)}`}`;

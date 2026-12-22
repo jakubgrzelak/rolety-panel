@@ -9,9 +9,10 @@ export interface Alert { id: string; kind: string; title: string; created_at: st
 export interface Member { id: string; email: string; name: string; role: string; last_login: string | null; link_valid_to: string | null; z_innej_firmy: boolean }
 export interface Chat { chat_id: string; tg_name: string; name: string; email: string; created_at: string }
 export interface Pozycja { pomieszczenie: string | null; produkt: string | null; tkanina: string | null; szer_cm: number | null; wys_cm: number | null; ilosc: number | null; dodatki: string[]; uwagi: string | null; cena_reczna?: number | null }
-export interface WynikPoz { nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
+export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null }
+export interface WynikPoz { napedy?: (Kwoty & { code: string; name: string })[]; bez_napedu?: Kwoty; m2?: { liczone: number; z_wymiarow: number }; nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
 export interface Montaz { ilosc: number; cena: number | null; razem: number; razem_brutto?: number; pct?: number[] }
-export interface Wyliczenie { pozycje: WynikPoz[]; montaz: Montaz | null; montaz_w_cenie?: number; netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number; koszt: number | null; marza: number | null; do_uzupelnienia: number; braki: string[]; kompletna: boolean }
+export interface Wyliczenie { pozycje: WynikPoz[]; montaz: Montaz | null; montaz_w_cenie?: number; m2?: { liczone: number; z_wymiarow: number } | null; netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number; koszt: number | null; marza: number | null; do_uzupelnienia: number; braki: string[]; kompletna: boolean }
 export interface Klient { imie_nazwisko: string | null; telefon: string | null; adres: string | null }
 export interface Oferta {
   id: string; nr: number | null; status: 'szkic' | 'gotowa' | 'wyslana' | 'przyjeta' | 'odrzucona' | 'anulowana'; order_id: string | null; client_id: string | null;
