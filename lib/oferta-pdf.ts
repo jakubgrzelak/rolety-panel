@@ -4,13 +4,13 @@ import path from 'node:path';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { esc } from './telegram.ts';
-import { brutto, ileLat, inneDodatki, kwota, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, stawkiVat, type Wyliczenie } from './wycena.ts';
+import { brutto, ileLat, inneDodatki, kwota, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, opisRabatu, stawkiVat, type Wyliczenie } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 import type { Settings } from './service.ts';
 import { STREFA } from './czas.ts';
 
 const dataPl = (d: Date) => d.toLocaleDateString('pl-PL', { timeZone: STREFA, day: '2-digit', month: '2-digit', year: 'numeric' });
-const waznaDo = (o: Pick<Oferta, 'approved_at'>, s: Settings) => new Date(+new Date(o.approved_at ?? Date.now()) + s.oferta_wazna_dni * 864e5);
+const waznaDo = (o: Pick<Oferta, 'approved_at' | 'wazna_dni'>, s: Settings) => new Date(+new Date(o.approved_at ?? Date.now()) + (o.wazna_dni ?? s.oferta_wazna_dni) * 864e5);
 export const numerOferty = (o: Pick<Oferta, 'nr' | 'approved_at'>) => o.nr ? `${o.nr}/${new Date(o.approved_at ?? Date.now()).toLocaleDateString('sv-SE', { timeZone: STREFA }).slice(0, 4)}` : 'szkic';
 
 const linieTelegram = (w: Wyliczenie) => w.pozycje.map((p, i) => {
@@ -22,7 +22,7 @@ const linieTelegram = (w: Wyliczenie) => w.pozycje.map((p, i) => {
 });
 
 /** Podsumowanie szkicu dla szefa (przed zatwierdzeniem): pozycje, ceny, sumy, uwagi. HTML Telegrama. */
-export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' | 'vat_pct' | 'uwagi' | 'photo_ids'>, w: Wyliczenie) {
+export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' | 'rabat_zl' | 'vat_pct' | 'vat_reczny' | 'wazna_dni' | 'uwagi' | 'photo_ids'>, w: Wyliczenie) {
   const k = o.klient;
   return [
     `🧾 <b>Wycena</b>${k.imie_nazwisko ? ` – ${esc(k.imie_nazwisko)}` : ''}`,
@@ -36,12 +36,15 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
     o.montaz === false && !w.montaz && '🔧 Bez montażu',
     opisGwarancji(w) && `🛡 ${esc(opisGwarancji(w)!)}`,
     '',
-    o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat)}` : null,
+    opisRabatu(o) && `${opisRabatu(o)}: −${kwota(w.rabat)} netto${o.rabat_zl ? ` (${kwota(w.rabat_brutto)} brutto)` : ''}`,
     `Netto: ${kwota(w.netto)} · ${stawkiVat(w, o.vat_pct).map(s => `VAT ${s.stawka}%: ${kwota(s.vat)}`).join(' · ')}`,
     `💰 <b>Razem brutto: ${kwota(w.brutto)}</b>`,
     w.marza != null ? `<i>Marża (tylko dla Ciebie): ${kwota(w.marza)}</i>` : null,
     w.do_uzupelnienia ? `⚠️ Bez ceny: ${w.do_uzupelnienia} poz. (uzupełnisz w panelu)` : null,
     ...w.pozycje.flatMap(p => p.uwagi.map(u => `⚠️ ${esc(p.nazwa)}: ${esc(u)}`)),
+    ...(w.uwagi_oferty ?? []).map(u => `⚠️ ${esc(u)}`),
+    o.vat_reczny != null ? `ℹ️ VAT ${o.vat_reczny}% ustawiony tylko w tej ofercie` : null,
+    o.wazna_dni ? `📅 Ważna ${o.wazna_dni} dni` : null,
     o.uwagi ? `📝 ${esc(o.uwagi)}` : null,
     o.photo_ids.length ? `📷 zdjęcia: ${o.photo_ids.length}` : null,
   ].filter(x => x !== null && x !== false).join('\n').replace(/\n{3,}/g, '\n\n');
@@ -59,7 +62,7 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
     opisM2(w) && `${opisM2(w)}.`,
     w.montaz ? `Montaż: ${kwota(brutto(w.montaz, o.vat_pct))} brutto` : null,
     montazWCenie(w) && `${montazWCenie(w)}.`,
-    o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat_brutto ?? w.rabat * (1 + o.vat_pct / 100))}` : null,
+    opisRabatu(o) && `${opisRabatu(o)}: −${kwota(w.rabat_brutto ?? w.rabat * (1 + o.vat_pct / 100))}`,
     '',
     `Razem do zapłaty: ${kwota(w.brutto)} brutto (${stawki.length === 1 ? `VAT ${stawki[0].stawka}%` : `w tym ${stawki.map(x => `VAT ${x.stawka}%: ${kwota(x.vat)}`).join(', ')}`}).`,
     opisGwarancji(w) && `${opisGwarancji(w)}.`,
@@ -163,7 +166,7 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
     txt(v, W - M, y, { size: mocno ? 12 : 10, f: mocno ? FB : F, right: true });
     y -= mocno ? 20 : 15;
   };
-  if (o.rabat_pct) { suma('Wartość netto', kwota(w.netto_przed_rabatem)); suma(`Rabat ${o.rabat_pct}%`, '−' + kwota(w.rabat)); }
+  if (opisRabatu(o)) { suma('Wartość netto', kwota(w.netto_przed_rabatem)); suma(opisRabatu(o)!, '−' + kwota(w.rabat)); }
   suma('Razem netto', kwota(w.netto));
   for (const x of stawki) suma(stawki.length > 1 ? `VAT ${x.stawka}% od ${kwota(x.netto)}` : `VAT ${x.stawka}%`, kwota(x.vat));
   y -= 10;

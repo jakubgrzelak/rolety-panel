@@ -63,13 +63,18 @@ export function edit(chatId: number, messageId: number, text: string, o: { html?
   }).catch(e => console.error(e instanceof Error ? e.message : e));   // np. „message is not modified”
 }
 
+/** Zdejmuje przyciski z wiadomości (także z pliku, którego treści nie da się edytować). */
+export const bezPrzyciskow = (chatId: number, messageId: number) =>
+  tg('editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: keyboard([]) }).catch(() => {});
+
 /** Plik (np. PDF oferty) jako dokument. Multipart, bo Telegram nie przyjmie pliku w JSON. */
-export async function sendDocument(chatId: number, buf: Uint8Array, filename: string, o: { caption?: string; html?: boolean } = {}) {
+export async function sendDocument(chatId: number, buf: Uint8Array, filename: string, o: { caption?: string; html?: boolean; buttons?: Button[][] } = {}) {
   const form = new FormData();
   form.set('chat_id', String(chatId));
   form.set('document', new Blob([buf as BlobPart], { type: 'application/pdf' }), filename);
   if (o.caption) form.set('caption', o.caption);
   if (o.html) form.set('parse_mode', 'HTML');
+  if (o.buttons?.length) form.set('reply_markup', JSON.stringify(keyboard(o.buttons)));
   const r = await fetch(`${TG_API}/bot${token()}/sendDocument`, { method: 'POST', body: form });
   const d = await r.json().catch(() => ({}));
   if (!d.ok) throw new Error(`Telegram sendDocument: ${d.description ?? r.status}`);

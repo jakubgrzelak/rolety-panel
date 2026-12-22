@@ -7,7 +7,7 @@ import { znajdzOsobe, DZIAL_PL } from './akcje.ts';
 import { UserError } from './service.ts';
 import { ETAP_PL } from './rolety.ts';
 import { numerOferty } from './oferta-pdf.ts';
-import { montazWCenie, opisM2 } from './wycena.ts';
+import { montazWCenie, opisM2, opisRabatu } from './wycena.ts';
 import { listaWpisow } from './dokumentacja.ts';
 import { signedUrls } from './storage.ts';
 
@@ -68,7 +68,8 @@ async function osoba(orgId: string, kto: string | null, ja: Ja) {
   return znajdzOsobe(pool as any, orgId, kto);
 }
 
-type Wynik = { tekst: string; skrot: string; pliki?: { url: string; pdf: boolean }[] };
+/** oferta / zlecenie: gdy pokazaliśmy jedną sprawę, bot dodaje pod nią przyciski (PDF, popraw, następny krok). */
+type Wynik = { tekst: string; skrot: string; oferta?: string; zlecenie?: string; pliki?: { url: string; pdf: boolean }[] };
 
 export async function odpowiedz(orgId: string, z: Zapytanie, ja: Ja): Promise<Wynik> {
   try {
@@ -194,10 +195,10 @@ async function plan(orgId: string, z: Zapytanie, o: any): Promise<Wynik> {
 }
 
 // ---------- oferty ----------
-type OfRow = { id: string; nr: number | null; status: string; approved_at: string | null; status_at: string; created_at: string; klient: any; pozycje: any[]; wyliczenie: any; montaz: boolean | null; rabat_pct: number; uwagi: string; zl_nr: number | null };
+type OfRow = { id: string; nr: number | null; status: string; approved_at: string | null; status_at: string; created_at: string; klient: any; pozycje: any[]; wyliczenie: any; montaz: boolean | null; rabat_pct: number; rabat_zl: number; uwagi: string; zl_nr: number | null };
 async function oferty(orgId: string, z: Zapytanie): Promise<Wynik> {
   const statusy: Record<string, string[]> = { czeka_na_odpowiedz: ['gotowa', 'wyslana'], przyjete: ['przyjeta'], odrzucone: ['odrzucona'], szkic: ['szkic'] };
-  const rows = await q<OfRow>(`select f.id, f.nr, f.status, f.approved_at, f.status_at, f.created_at, f.klient, f.pozycje, f.wyliczenie, f.montaz, f.rabat_pct, f.uwagi, zo.nr as zl_nr
+  const rows = await q<OfRow>(`select f.id, f.nr, f.status, f.approved_at, f.status_at, f.created_at, f.klient, f.pozycje, f.wyliczenie, f.montaz, f.rabat_pct, f.rabat_zl, f.uwagi, zo.nr as zl_nr
                                 from offers f left join orders zo on zo.id = f.order_id
                                 where f.org_id = $1 and f.status <> 'anulowana' order by coalesce(f.approved_at, f.created_at) desc limit 300`, [orgId]);
   const r = zakres(z, 'brak');
@@ -227,13 +228,13 @@ function szczegolyOferty(f: OfRow, ile: number): Wynik {
       opisM2(w) && `• ${opisM2(w)!.replace('Łączna', 'łączna')}`,
       w.montaz?.razem ? `• montaż: ${zl(w.montaz.razem)}` : null,
       montazWCenie(w) && `• ${montazWCenie(w)!.toLowerCase()}`,
-      Number(w.rabat) ? `Rabat ${Number(f.rabat_pct)}%: −${zl(w.rabat)}` : null,
+      opisRabatu(f) && `${opisRabatu(f)}: −${zl(w.rabat)}`,
       `<b>Netto ${zl(w.netto)} · brutto ${zl(w.brutto)}</b>`,
       f.approved_at ? `Zatwierdzona ${esc(dzienPl(new Date(f.approved_at).toLocaleDateString('sv-SE', { timeZone: STREFA })))}` : null,
       f.uwagi ? `Uwagi: ${esc(f.uwagi)}` : null,
       ile > 1 ? `<i>(pasuje jeszcze ${ile - 1}; podaj numer, żeby zobaczyć inną)</i>` : null,
     ].filter(Boolean).join('\n'),
-    skrot: `szczegóły oferty nr ${f.nr ?? 'szkic'} ${k.imie_nazwisko ?? ''}`,
+    skrot: `szczegóły oferty nr ${f.nr ?? 'szkic'} ${k.imie_nazwisko ?? ''}`, oferta: f.id,
   };
 }
 
@@ -274,7 +275,7 @@ async function szczegolyZlecenia(orgId: string, r: ZlRow, ile: number): Promise<
       dok.n ? `📁 Dokumentacja: ${dok.n} (napisz „pokaż zdjęcia”)` : null,
       ile > 1 ? `<i>(pasuje jeszcze ${ile - 1}; podaj numer zlecenia, żeby zobaczyć inne)</i>` : null,
     ].filter(Boolean).join('\n'),
-    skrot: `szczegóły zlecenia nr ${r.nr} ${r.klient ?? ''}`,
+    skrot: `szczegóły zlecenia nr ${r.nr} ${r.klient ?? ''}`, zlecenie: r.id,
   };
 }
 

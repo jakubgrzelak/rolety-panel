@@ -7,7 +7,7 @@ import { Dokumentacja, type Wpis } from './dokumentacja.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
-import { inneDodatki, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, stawkiVat } from '../lib/wycena.ts';
+import { inneDodatki, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisRabatu, stawkiVat } from '../lib/wycena.ts';
 
 // ======================= OFERTY =======================
 /** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
@@ -30,7 +30,7 @@ const PUSTA: Pozycja = { pomieszczenie: null, produkt: null, tkanina: null, szer
 function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
   const { act, ask, go, niezapisane } = useP();
   const edyt = ['szkic', 'gotowa'].includes(o.status);
-  const [f, setF] = useState({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, vat_pct: o.vat_pct, uwagi: o.uwagi });
+  const [f, setF] = useState({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, rabat_zl: o.rabat_zl, vat_pct: o.vat_pct, vat_reczny: o.vat_reczny, wazna_dni: o.wazna_dni, uwagi: o.uwagi });
   const [dirty, setDirty] = useState(false);
   const [marza, setMarza] = useState(false);
   const [wyslij, setWyslij] = useState(false);
@@ -38,7 +38,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
   useEffect(() => { niezapisane.current = dirty; return () => { niezapisane.current = false; }; }, [dirty, niezapisane]);
   const [w, setW] = useState<Wyliczenie>(o.wyliczenie);
   // odświeżanie na żywo: gdy ktoś (np. bot) zmieni ofertę, a my nic nie edytujemy, bierzemy nową wersję
-  useEffect(() => { if (!dirty) { setF({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, vat_pct: o.vat_pct, uwagi: o.uwagi }); setW(o.wyliczenie); } }, [o.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!dirty) { setF({ klient: o.klient, pozycje: o.pozycje, montaz: o.montaz, rabat_pct: o.rabat_pct, rabat_zl: o.rabat_zl, vat_pct: o.vat_pct, vat_reczny: o.vat_reczny, wazna_dni: o.wazna_dni, uwagi: o.uwagi }); setW(o.wyliczenie); } }, [o.updated_at]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (p: Partial<typeof f>) => { setF({ ...f, ...p }); setDirty(true); };
   const setPoz = (i: number, p: Partial<Pozycja>) => set({ pozycje: f.pozycje.map((x, j) => j === i ? { ...x, ...p } : x) });
   const zapisz = async () => { const r = await act('zapisz' + o.id, 'oferta-zapisz', { id: o.id, ...f }, { ok: 'Zapisane i przeliczone' }); if (r) { setW(r.wyliczenie); setDirty(false); } return r; };
@@ -84,7 +84,9 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
             <span className="x">×</span>
             <label>wys. cm<PoleLiczba value={p.wys_cm} disabled={!edyt} onChange={v => setPoz(i, { wys_cm: v })} /></label></>}
             <label>szt.<PoleLiczba calkowita value={p.ilosc} disabled={!edyt} onChange={v => setPoz(i, { ilosc: v })} /></label>
-            <label title="Wpisz, żeby nadpisać cenę z cennika (netto za sztukę, bez VAT)">cena ręczna<PoleLiczba placeholder="z cennika" value={p.cena_reczna} disabled={!edyt} onChange={v => setPoz(i, { cena_reczna: v })} /></label>
+            {p.cena_brutto != null
+              ? <label title="Cena podana botowi: brutto za sztukę. Wyczyść, żeby wrócić do cennika.">cena brutto<PoleLiczba placeholder="z cennika" value={p.cena_brutto} disabled={!edyt} onChange={v => setPoz(i, { cena_brutto: v })} /></label>
+              : <label title="Wpisz, żeby nadpisać cenę z cennika (netto za sztukę, bez VAT)">cena ręczna<PoleLiczba placeholder="z cennika" value={p.cena_reczna} disabled={!edyt} onChange={v => setPoz(i, { cena_reczna: v })} /></label>}
           </div>
           {dod.length > 0 && <div className="chips mt6">{dod.map(x => <button key={x.code} className="chip sm" disabled={!edyt} aria-pressed={p.dodatki.includes(x.code)}
             onClick={() => setPoz(i, { dodatki: p.dodatki.includes(x.code) ? p.dodatki.filter(c => c !== x.code) : [...p.dodatki, x.code] })}>{x.name}</button>)}</div>}
@@ -107,9 +109,12 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         <button key={String(v)} disabled={!edyt} aria-pressed={f.montaz === v} onClick={() => set({ montaz: v })}>{l}</button>)}</div>}
       <div className="g2">
         <div><label className="f">Rabat %</label><PoleLiczba placeholder="0" value={f.rabat_pct || null} disabled={!edyt} onChange={v => set({ rabat_pct: v ?? 0 })} /></div>
-        {vatOferty && <div><label className="f">{vatCennika ? 'VAT pozostałych pozycji' : 'VAT'}</label><select className="in" value={f.vat_pct} disabled={!edyt} onChange={e => set({ vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option><option value={0}>0%</option></select></div>}
+        <div><label className="f">Rabat w zł (brutto)</label><PoleLiczba placeholder="0" value={f.rabat_zl || null} disabled={!edyt} onChange={v => set({ rabat_zl: v ?? 0 })} /></div>
+        {f.wazna_dni != null && <div><label className="f">Ważna dni</label><PoleLiczba calkowita placeholder="jak w ustawieniach" value={f.wazna_dni} disabled={!edyt} onChange={v => set({ wazna_dni: v })} /></div>}
+        {f.vat_reczny != null && <div><label className="f">VAT całej oferty</label><select className="in" value={f.vat_reczny} disabled={!edyt} onChange={e => set({ vat_reczny: e.target.value === '' ? null : Number(e.target.value) })}><option value="">Dobierz sam</option>{[0, 5, 8, 23].map(v => <option key={v} value={v}>{v}%</option>)}</select></div>}
+        {vatOferty && f.vat_reczny == null && <div><label className="f">{vatCennika ? 'VAT pozostałych pozycji' : 'VAT'}</label><select className="in" value={f.vat_pct} disabled={!edyt} onChange={e => set({ vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option><option value={0}>0%</option></select></div>}
       </div>
-      {vatCennika && <p className="meta">VAT dobiera się sam według produktu i klienta ({f.klient.firma ? 'firma' : 'osoba prywatna'}).</p>}
+      {vatCennika && f.vat_reczny == null && <p className="meta">VAT dobiera się sam według produktu i klienta ({f.klient.firma ? 'firma' : 'osoba prywatna'}).</p>}
       <label className="f">Uwagi na ofercie</label>
       <textarea className="in" style={{ minHeight: 60 }} value={f.uwagi} disabled={!edyt} onChange={e => set({ uwagi: e.target.value })} placeholder="np. termin realizacji 3 tygodnie" />
     </div>
@@ -119,7 +124,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         {w && opisM2(w) && <div className="row between"><b>{opisM2(w)}</b></div>}
         {w?.montaz && <div className="row between"><span>Montaż ({w.montaz.ilosc} szt.{w.montaz.pct?.length === 1 ? `, ${w.montaz.pct[0]}% ceny` : ''})</span><span>{zl(w.montaz.razem)}</span></div>}
         {w && montazWCenie(w) && <div className="row between"><span>{montazWCenie(w)}</span></div>}
-        {o.rabat_pct > 0 && <div className="row between"><span>Rabat {o.rabat_pct}%</span><span>−{zl(w?.rabat)}</span></div>}
+        {opisRabatu(o) && <div className="row between"><span>{opisRabatu(o)}</span><span>−{zl(w?.rabat)}</span></div>}
         <div className="row between"><span>Netto</span><span>{zl(w?.netto)}</span></div>
         {w && stawkiVat(w, o.vat_pct).map((s, _, a) => <div key={s.stawka} className="row between"><span>VAT {s.stawka}%{a.length > 1 ? ` od ${zl(s.netto)}` : ''}</span><span>{zl(s.vat)}</span></div>)}
         <div className="row between tot"><b>Razem brutto</b><b>{zl(w?.brutto)}</b></div>

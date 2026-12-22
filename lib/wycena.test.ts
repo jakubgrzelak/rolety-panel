@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dobierzGwarancje, ileLat, kodProduktu, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Gwarancja, type Katalog, type Pozycja } from './wycena.ts';
+import { cenaZSiatki, dobierzGwarancje, ileLat, kodProduktu, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, opisRabatu, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, telNorm, type Gwarancja, type Katalog, type Pozycja } from './wycena.ts';
 
 const K: Katalog = {
   produkty: [
@@ -275,6 +275,48 @@ test('cenniki w plikach mają stawki VAT dla osoby i firmy', async () => {
     const d = JSON.parse(await (await import('node:fs/promises')).readFile(new URL(`./cenniki/${plik}.json`, import.meta.url), 'utf8'));
     assert.deepEqual([d.vat_osoba, d.vat_firma], [osoba, firma]);
   }
+});
+
+test('rabat kwotowy brutto dzieli się na stawki VAT i zgadza co do grosza', async () => {
+  const k = await wczytaj('kallipso-moskitiery'), r = await wczytaj('rolety-zewnetrzne');
+  const razem: Katalog = { produkty: [...k.produkty, ...r.produkty], tkaniny: [...k.tkaniny, ...r.tkaniny], komorki: [...k.komorki, ...r.komorki], dodatki: [...k.dodatki, ...r.dodatki] };
+  // jak w bazie: oba cenniki mają cenę brutto dla klienta, niezależną od VAT
+  razem.produkty.forEach(p => { p.klient_brutto = true; p.vat_cennika = 23; });
+  const pozycje = [poz({ produkt: 'RZ', tkanina: 'STANDARD', szer_cm: 120, wys_cm: 150, ilosc: 2, dodatki: ['naped-klawisz'] }), poz({ produkt: 'K-MOL', tkanina: 'BIALY' })];
+  const licz = (o: object = {}) => policzOferte(razem, { pozycje, montaz: true, rabat_pct: 0, vat_pct: 8, klient: { imie_nazwisko: 'X' }, ...o });
+  const pelna = licz();
+  for (const rabat_zl of [200, 0.01, 333.33, pelna.brutto]) {
+    const w = licz({ rabat_zl });
+    assert.equal(w.brutto, Math.round((pelna.brutto - rabat_zl) * 100) / 100, `rabat ${rabat_zl}`);
+    assert.equal(w.rabat_brutto, rabat_zl);
+    assert.equal(Math.round((w.netto + w.vat) * 100), Math.round(w.brutto * 100));
+    assert.equal(Math.round((w.netto_przed_rabatem - w.rabat) * 100), Math.round(w.netto * 100));
+  }
+  assert.equal(licz({ rabat_zl: 1e6 }).brutto, 0);   // nigdy poniżej zera
+  // z rabatem procentowym: najpierw procent, potem kwota
+  assert.equal(licz({ rabat_pct: 10, rabat_zl: 100 }).brutto, Math.round((licz({ rabat_pct: 10 }).brutto - 100) * 100) / 100);
+  // VAT podany wprost: jedna stawka, kwota dla klienta ta sama
+  const v = licz({ vat_reczny: 23 });
+  assert.deepEqual(v.stawki?.map(s => s.stawka), [23]);
+  assert.equal(v.brutto, pelna.brutto);
+  assert.equal(v.vat_wg_klienta, false);
+});
+
+test('cena brutto podana przez szefa: co do grosza, także poza cennikiem', () => {
+  const o = (x: object) => policzOferte(K, { pozycje: [poz(x)], montaz: false, rabat_pct: 0, vat_pct: 8, klient: { imie_nazwisko: 'X' } });
+  assert.equal(o({ cena_brutto: 500, ilosc: 3 }).brutto, 1500);
+  assert.equal(o({ cena_brutto: 99.99, ilosc: 7 }).brutto, 699.93);
+  assert.equal(o({ cena_brutto: 500, cena_reczna: 10 }).brutto, 500);
+  const markiza = o({ produkt: 'markiza tarasowa', tkanina: null, cena_brutto: 5000 });
+  assert.equal(markiza.brutto, 5000);
+  assert.deepEqual(markiza.braki, []);
+});
+
+test('opis rabatu', () => {
+  assert.equal(opisRabatu({ rabat_pct: 0, rabat_zl: 0 }), null);
+  assert.equal(opisRabatu({ rabat_pct: 5 }), 'Rabat 5%');
+  assert.equal(opisRabatu({ rabat_pct: 0, rabat_zl: 200 }), 'Rabat');
+  assert.match(opisRabatu({ rabat_pct: 5, rabat_zl: 200 })!, /^Rabat 5% \+ 200,00/);
 });
 
 test('gwarancja: silniki tylko z napędem, montaż tylko z montażem', () => {

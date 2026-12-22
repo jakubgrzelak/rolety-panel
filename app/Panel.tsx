@@ -374,7 +374,7 @@ function ZadaniaTab({ data, flash }: { data: Data; flash: Set<string> }) {
 }
 
 // ---------- Do zatwierdzenia: propozycje z Telegrama ----------
-const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka', status: 'Zmiana statusu', dokumentacja: 'Dokumentacja', zapytanie: 'Nowe zapytanie', termin: 'Termin' };
+const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka', status: 'Zmiana statusu', dokumentacja: 'Dokumentacja', zapytanie: 'Nowe zapytanie', termin: 'Termin', dane_klienta: 'Dane klienta', zadanie_zmien: 'Zmiana zadania', ustawienie: 'Ustawienia firmy' };
 const ZRODLO: Record<string, string> = { glos: '🎙 głosówka', tekst: '💬 tekst', zdjecie: '📷 zdjęcie', panel: 'panel' };
 const STATUS: Record<string, [string, string]> = { czeka: ['czeka', 's-oczekuje'], zatwierdzona: ['zatwierdzona', 's-potwierdzona'], odrzucona: ['odrzucona', 's-odwolana'], blad: ['błąd', 's-brak_odpowiedzi'] };
 
@@ -406,6 +406,9 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
                 {d.kwota_zl != null && <div>💰 {new Intl.NumberFormat('pl-PL').format(d.kwota_zl)} zł</div>}
                 {d.zadania?.filter((z: any) => z?.tytul).length > 1 && <ol className="mt6">{d.zadania.filter((z: any) => z?.tytul).map((z: any, i: number) => <li key={i}>{z.pilne && <span className="pill s-pilne">pilne</span>} {z.tytul}{z.dla ? ` · 👤 ${z.dla}` : ''}{z.termin_iso ? ` · 🕒 ${kiedy(z.termin_iso)}` : ''}{z.opis ? <span className="meta"> – {z.opis}</span> : null}</li>)}</ol>}
                 {d.pozycje?.length > 0 && <ul className="mt6">{d.pozycje.map((x: any, i: number) => <li key={i}>{x.ilosc ? x.ilosc + '× ' : ''}{x.nazwa}{x.wymiary ? ` (${x.wymiary})` : ''}{x.uwagi ? ` – ${x.uwagi}` : ''}</li>)}</ul>}
+                {d.kogo && <div>👤 {d.kogo}</div>}
+                {d.wybrane_zadania?.map((z: any) => <div key={z.id}>• {z.tytul}</div>)}
+                {d.zmiany?.map((z: any) => <div key={z.co}>{z.co}: {z.przed || '(puste)'} → <b>{z.po}</b></div>)}
                 {d.opis && <p className="pre mt6">{d.opis}</p>}
               </div>
               {p.photo_ids.length > 0 && <Galeria className="thumbs mt8" alt="zdjęcie z Telegrama" urls={p.photo_ids.map(id => data.zdjecia[id])} />}

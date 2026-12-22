@@ -167,8 +167,8 @@ function czyscGwarancje(lista: unknown): Gwarancja[] {
   }
   return g;
 }
-export async function saveSettings(orgId: string, actor: string, p: Partial<Settings>) {
-  const s = await getSettings(pool, orgId);
+export async function saveSettings(orgId: string, actor: string, p: Partial<Settings>, db: Db = pool) {
+  const s = await getSettings(db, orgId);
   const n: Settings = {
     firm_name: String(p.firm_name ?? s.firm_name).trim().slice(0, 120),
     address: String(p.address ?? s.address).trim().slice(0, 200),
@@ -181,9 +181,9 @@ export async function saveSettings(orgId: string, actor: string, p: Partial<Sett
     gwarancje: p.gwarancje === undefined ? s.gwarancje : czyscGwarancje(p.gwarancje),
     narzedzia_test: s.narzedzia_test,   // tylko w bazie, nie z panelu
   };
-  await q('update settings set firm_name=$2, address=$3, test_mode=$4, ai_enabled=$5, phone=$6, vat_pct=$7, oferta_wazna_dni=$8, oferta_stopka=$9, gwarancje=$10 where org_id=$1',
+  await db.query('update settings set firm_name=$2, address=$3, test_mode=$4, ai_enabled=$5, phone=$6, vat_pct=$7, oferta_wazna_dni=$8, oferta_stopka=$9, gwarancje=$10 where org_id=$1',
     [orgId, n.firm_name, n.address, n.test_mode, n.ai_enabled, n.phone, n.vat_pct, n.oferta_wazna_dni, n.oferta_stopka, JSON.stringify(n.gwarancje)]);
-  await audit(pool, orgId, actor, 'Zmieniono ustawienia', n);
+  await audit(db, orgId, actor, 'Zmieniono ustawienia', n);
 }
 
 // ---------- zadania ----------
@@ -261,15 +261,15 @@ export async function saveTask(orgId: string, actor: string, d: TaskInput, sourc
   return t.id as string;
 }
 
-export async function setTaskDone(orgId: string, actor: string, id: string, done: boolean) {
-  await q('update tasks set done_at = $3, done_by = $4, updated_at = now() where id = $1 and org_id = $2', [id, orgId, done ? new Date() : null, done ? actor : null]);
-  await audit(pool, orgId, actor, done ? 'Zadanie zrobione' : 'Zadanie cofnięte', { id });
+export async function setTaskDone(orgId: string, actor: string, id: string, done: boolean, db: Db = pool) {
+  await db.query('update tasks set done_at = $3, done_by = $4, updated_at = now() where id = $1 and org_id = $2', [id, orgId, done ? new Date() : null, done ? actor : null]);
+  await audit(db, orgId, actor, done ? 'Zadanie zrobione' : 'Zadanie cofnięte', { id });
 }
-export async function deleteTask(orgId: string, actor: string, id: string) {
+export async function deleteTask(orgId: string, actor: string, id: string, db: Db = pool) {
   // zadanie automatyczne tylko ukrywamy, żeby reguła nie utworzyła go od nowa
-  await q(`update tasks set dismissed_at = now() where id = $1 and org_id = $2 and auto_key is not null`, [id, orgId]);
-  await q(`delete from tasks where id = $1 and org_id = $2 and auto_key is null`, [id, orgId]);
-  await audit(pool, orgId, actor, 'Usunięto zadanie', { id });
+  await db.query(`update tasks set dismissed_at = now() where id = $1 and org_id = $2 and auto_key is not null`, [id, orgId]);
+  await db.query(`delete from tasks where id = $1 and org_id = $2 and auto_key is null`, [id, orgId]);
+  await audit(db, orgId, actor, 'Usunięto zadanie', { id });
 }
 
 /** Zadania automatyczne z reguł. Reguła zwraca listę {key, title, note}; czego już nie zwraca, to się samo odhacza.
