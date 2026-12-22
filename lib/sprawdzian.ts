@@ -2,7 +2,7 @@
 // Nic nie zapisuje w bazie: kontekst rozmowy jest zmyślony, liczymy tylko wycenę w pamięci. Uruchamia właściciel z Ustawień.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { obraz, type Tresc } from './ai.ts';
+import { MODELE, obraz, type Tresc } from './ai.ts';
 import { tekstDlaAI, zapytajAI, type KontekstAI } from './asystent.ts';
 import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
 import { terazDlaAI } from './czas.ts';
@@ -314,23 +314,24 @@ export const PRZYPADKI: Przypadek[] = [
   },
 ];
 
-export interface WynikSprawdzianu { id: string; tytul: string; ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[] }
+export interface WynikSprawdzianu { id: string; tytul: string; ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[]; koszt?: number | null }
 
 /** Jeden scenariusz (osobne wywołanie z przeglądarki: nie wpadamy w limit czasu funkcji). */
-export async function sprawdzJeden(orgId: string, id: string, katalog?: Katalog): Promise<WynikSprawdzianu> {
+export async function sprawdzJeden(orgId: string, id: string, katalog?: Katalog, model?: string): Promise<WynikSprawdzianu> {
   const c = PRZYPADKI.find(p => p.id === id);
   if (!c) throw new Error('Nie ma takiego scenariusza');
+  if (model && !Object.hasOwn(MODELE, model)) throw new Error('Nie ma takiego modelu');
   const k = katalog ?? await wczytajKatalog(orgId);
   const t0 = Date.now();
   const tresc: Tresc[] = [];
   if (c.zdjecie) tresc.push(obraz(await readFile(path.join(process.cwd(), 'assets', 'sprawdzian', c.zdjecie)), 'image/jpeg'));
   tresc.push({ type: 'text', text: tekstDlaAI({ ...pusty(), ...c.kontekst }, { tekst: c.tekst, rodzaj: c.rodzaj }, terazDlaAI(TERAZ)) });
   try {
-    const { dane } = await zapytajAI(katalogDlaAI(k), tresc);
+    const { dane, koszt } = await zapytajAI(katalogDlaAI(k), tresc, model);
     for (const p of dane.oferta.pozycje) p.produkt = kodProduktu(k, p.produkt);   // jak w bocie: pełna nazwa → kod
     const problemy = c.sprawdz(dane, k);
     return {
-      id: c.id, tytul: c.tytul, ok: !problemy.length, problemy, podsumowanie: dane.podsumowanie, pytanie: dane.pytanie, sekundy: Math.round((Date.now() - t0) / 100) / 10,
+      id: c.id, tytul: c.tytul, ok: !problemy.length, problemy, koszt, podsumowanie: dane.podsumowanie, pytanie: dane.pytanie, sekundy: Math.round((Date.now() - t0) / 100) / 10,
       pozycje: dane.oferta.pozycje.map(p => `${p.pomieszczenie ?? '?'}: ${p.produkt ?? '?'} ${p.tkanina ?? ''} ${w(p)} ×${p.ilosc ?? '?'}${p.dodatki.length ? ' + ' + p.dodatki.join(', ') : ''}`),
     };
   } catch (e) {

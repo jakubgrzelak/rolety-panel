@@ -317,17 +317,17 @@ export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, 
 }
 
 /** Jedno wywołanie Claude + druga próba po chwilowym błędzie (przeciążenie, sieć). Wymiary w mm / m przeliczone na cm. */
-export async function zapytajAI(katalog: string, tresc: Tresc[]) {
+export async function zapytajAI(katalog: string, tresc: Tresc[], wybrany?: string) {
   let r;
-  try { r = await zapytajJSON<OdpAI>({ system: [SYSTEM, katalog], tresc, schema: SCHEMA }); }
+  try { r = await zapytajJSON<OdpAI>({ system: [SYSTEM, katalog], tresc, schema: SCHEMA, model: wybrany }); }
   catch (e) {
     if (!(e instanceof AIBlad && e.ponow)) throw e;
     await new Promise(res => setTimeout(res, 4000));
-    r = await zapytajJSON<OdpAI>({ system: [SYSTEM, katalog], tresc, schema: SCHEMA });
+    r = await zapytajJSON<OdpAI>({ system: [SYSTEM, katalog], tresc, schema: SCHEMA, model: wybrany });
   }
   const d = zNulami(r.dane) as OdpAI;
   const przeliczone = naCentymetry(d.oferta?.pozycje ?? []);
-  return { dane: d, model: r.model, przeliczone };
+  return { dane: d, model: r.model, koszt: r.koszt, przeliczone };
 }
 
 /** „1200 na 1500” (mm) albo „1,2 na 1,5” (m) → cm. Zwraca opis zmian (bot o nich mówi). */
