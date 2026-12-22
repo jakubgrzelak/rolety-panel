@@ -3,6 +3,8 @@
   "name": "Rolety zewnętrzne 2026",
   "valid_from": "2026-12-22",
   "vat": null,
+  "vat_osoba": 8,
+  "vat_firma": 23,
   "narzut_pct": 0,
   "montaz_w_cenie": false,
   "montaz_pct": 20,

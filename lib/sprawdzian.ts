@@ -83,6 +83,12 @@ export const PRZYPADKI: Przypadek[] = [
     },
   },
   {
+    id: 'klient-firma', tytul: 'Klient firmowy (inny VAT)', rodzaj: 'glos',
+    opis: '„Budmax spółka z o.o., faktura na firmę” – bot ma zaznaczyć, że to firma.',
+    tekst: 'Budmax spółka z o.o., telefon sześćset sto dwieście, faktura na firmę. Biuro, trzy okna sto dwadzieścia na sto pięćdziesiąt, rolety zewnętrzne, kolor biały, napęd na klawisz.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 1, o); wym(d.oferta.pozycje[0], 120, 150, 'biuro', o); jest(d.oferta.klient.firma === true, 'klient nie jest zaznaczony jako firma', o); return o; },
+  },
+  {
     id: 'mm', tytul: 'Wymiary w milimetrach', rodzaj: 'tekst',
     opis: '„1250 na 1600” – bot ma przeliczyć na cm.',
     tekst: 'Nowak, salon 1250 na 1600 mm, dzień-noc w kasecie bambus, bez montażu',

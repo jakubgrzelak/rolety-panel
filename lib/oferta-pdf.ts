@@ -4,7 +4,7 @@ import path from 'node:path';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { esc } from './telegram.ts';
-import { brutto, inneDodatki, kwota, montazWCenie, opisM2, opisM2Pozycji, opisMontazu, type Wyliczenie } from './wycena.ts';
+import { brutto, inneDodatki, kwota, montazWCenie, opisM2, opisM2Pozycji, opisMontazu, stawkiVat, type Wyliczenie } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 import type { Settings } from './service.ts';
 import { STREFA } from './czas.ts';
@@ -27,6 +27,7 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
   return [
     `🧾 <b>Wycena</b>${k.imie_nazwisko ? ` – ${esc(k.imie_nazwisko)}` : ''}`,
     [k.telefon, k.adres].filter(Boolean).map(esc).join(', ') || null,
+    w.vat_wg_klienta ? (k.firma ? '🏢 Firma' : '👤 Osoba prywatna') : null,
     '',
     ...linieTelegram(w),
     opisM2(w) && `📐 ${opisM2(w)}`,
@@ -35,7 +36,7 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
     o.montaz === false && !w.montaz && '🔧 Bez montażu',
     '',
     o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat)}` : null,
-    `Netto: ${kwota(w.netto)} · VAT ${o.vat_pct}%: ${kwota(w.vat)}`,
+    `Netto: ${kwota(w.netto)} · ${stawkiVat(w, o.vat_pct).map(s => `VAT ${s.stawka}%: ${kwota(s.vat)}`).join(' · ')}`,
     `💰 <b>Razem brutto: ${kwota(w.brutto)}</b>`,
     w.marza != null ? `<i>Marża (tylko dla Ciebie): ${kwota(w.marza)}</i>` : null,
     w.do_uzupelnienia ? `⚠️ Bez ceny: ${w.do_uzupelnienia} poz. (uzupełnisz w panelu)` : null,
@@ -47,6 +48,7 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
 
 /** Gotowa oferta do przekazania klientowi (zwykły tekst, bez cen zakupu i marży). */
 export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
+  const stawki = stawkiVat(w, o.vat_pct);
   const lines = [
     'Dzień dobry!',
     '',
@@ -56,9 +58,9 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
     opisM2(w) && `${opisM2(w)}.`,
     w.montaz ? `Montaż: ${kwota(brutto(w.montaz, o.vat_pct))} brutto` : null,
     montazWCenie(w) && `${montazWCenie(w)}.`,
-    o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat * (1 + o.vat_pct / 100))}` : null,
+    o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat_brutto ?? w.rabat * (1 + o.vat_pct / 100))}` : null,
     '',
-    `Razem do zapłaty: ${kwota(w.brutto)} brutto (VAT ${o.vat_pct}%).`,
+    `Razem do zapłaty: ${kwota(w.brutto)} brutto (${stawki.length === 1 ? `VAT ${stawki[0].stawka}%` : `w tym ${stawki.map(x => `VAT ${x.stawka}%: ${kwota(x.vat)}`).join(', ')}`}).`,
     `Oferta ważna do ${dataPl(waznaDo(o, s))}.`,
     '',
     'W razie pytań proszę dzwonić. Pozdrawiam!',
@@ -139,8 +141,9 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
     page.drawLine({ start: { x: M - 6, y: y + 6 }, end: { x: W - M + 6, y: y + 6 }, thickness: 0.6, color: LINE });
     y -= 6;
   };
+  const stawki = stawkiVat(w, o.vat_pct);
   w.pozycje.forEach((p, i) => {
-    const opis = [p.opis.replace(/^[^,]+, ?/, ''), p.m2 && `powierzchnia ${opisM2Pozycji(p)}`, ...inneDodatki(p).map(d => `+ ${d.name}`)].filter((x): x is string => !!x);
+    const opis = [p.opis.replace(/^[^,]+, ?/, ''), p.m2 && `powierzchnia ${opisM2Pozycji(p)}`, ...inneDodatki(p).map(d => `+ ${d.name}`), stawki.length > 1 && `VAT ${p.vat}%`].filter((x): x is string => !!x);
     const r = p.bez_napedu ?? p;
     wiersz(String(i + 1), p.nazwa, opis, `${p.ilosc} szt.`, r.cena_jedn == null ? 'do ustalenia' : kwota(r.cena_jedn), r.razem == null ? '—' : kwota(r.razem));
     for (const n of p.napedy ?? []) wiersz('', n.name, [`do pozycji ${i + 1}, ${kwota(brutto(n, o.vat_pct))} brutto`], `${p.ilosc} szt.`, kwota(n.cena_jedn), kwota(n.razem));
@@ -160,7 +163,7 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
   };
   if (o.rabat_pct) { suma('Wartość netto', kwota(w.netto_przed_rabatem)); suma(`Rabat ${o.rabat_pct}%`, '−' + kwota(w.rabat)); }
   suma('Razem netto', kwota(w.netto));
-  suma(`VAT ${o.vat_pct}%`, kwota(w.vat));
+  for (const x of stawki) suma(stawki.length > 1 ? `VAT ${x.stawka}% od ${kwota(x.netto)}` : `VAT ${x.stawka}%`, kwota(x.vat));
   y -= 10;
   page.drawRectangle({ x: W - M - 210, y: y - 8, width: 216, height: 26, color: LIME });
   txt('DO ZAPŁATY', W - M - 200, y, { f: FB, size: 10.5, color: GRAFIT });

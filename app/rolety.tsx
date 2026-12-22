@@ -6,7 +6,7 @@ import { Galeria } from './galeria.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
-import { inneDodatki, montazWCenie, opisM2, opisM2Pozycji } from '../lib/wycena.ts';
+import { inneDodatki, montazWCenie, opisM2, opisM2Pozycji, stawkiVat } from '../lib/wycena.ts';
 
 // ======================= OFERTY =======================
 /** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
@@ -46,6 +46,9 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
   const listy = k.lists.filter(l => l.active);
   const produkty = k.products.filter(p => listy.some(l => l.id === p.price_list_id));
   const procentowe = f.pozycje.filter(p => listy.some(l => l.montaz_pct && !l.montaz_w_cenie && produkty.some(x => x.price_list_id === l.id && x.code.toLowerCase() === (p.produkt ?? '').toLowerCase())));
+  // stawka z oferty dotyczy tylko pozycji, których cennik nie ma własnych stawek VAT
+  const maStawke = (p: Pozycja) => { const l = listy.find(x => produkty.some(y => y.price_list_id === x.id && y.code.toLowerCase() === (p.produkt ?? '').toLowerCase())); return l && (f.klient.firma ? l.vat_firma : l.vat_osoba) != null; };
+  const vatOferty = !f.pozycje.length || f.pozycje.some(p => !maStawke(p)), vatCennika = f.pozycje.some(maStawke);
   return <>
     <div className="row nowrap"><span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span>{o.z_telegrama && <span className="pill tg">z Telegrama</span>}</div>
     <h2 className="mt8">{o.nr ? `Oferta ${nrOferty(o)}` : 'Szkic oferty'}</h2>
@@ -89,7 +92,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
             {r.razem != null ? <><span>{r.ilosc} × {zl((r.bez_napedu ?? r).cena_jedn)}</span><b>{zl((r.bez_napedu ?? r).razem)}</b></> : <span className="warn">{r.braki[0] ?? 'cena do uzupełnienia'}</span>}
             {r.napedy?.map(n => <Fragment key={n.code}><span>{n.name}: {r.ilosc} × {zl(n.cena_jedn)}</span><b>{zl(n.razem)}</b></Fragment>)}
             {r.m2 && <small>powierzchnia {opisM2Pozycji(r)}</small>}
-            <small>{r.zrodlo}{inneDodatki(r).length ? ` · dodatki: ${inneDodatki(r).map(x => `${x.name} ${zl(x.kwota)}`).join(', ')}` : ''}</small>
+            <small>{r.zrodlo}{r.vat != null ? ` · VAT ${r.vat}%` : ''}{inneDodatki(r).length ? ` · dodatki: ${inneDodatki(r).map(x => `${x.name} ${zl(x.kwota)}`).join(', ')}` : ''}</small>
             {r.uwagi.map(u => <small key={u} className="warn">⚠️ {u}</small>)}
           </div>}
         </div>;
@@ -103,8 +106,9 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         <button key={String(v)} disabled={!edyt} aria-pressed={f.montaz === v} onClick={() => set({ montaz: v })}>{l}</button>)}</div>}
       <div className="g2">
         <div><label className="f">Rabat %</label><PoleLiczba placeholder="0" value={f.rabat_pct || null} disabled={!edyt} onChange={v => set({ rabat_pct: v ?? 0 })} /></div>
-        <div><label className="f">VAT</label><select className="in" value={f.vat_pct} disabled={!edyt} onChange={e => set({ vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option><option value={0}>0%</option></select></div>
+        {vatOferty && <div><label className="f">{vatCennika ? 'VAT pozostałych pozycji' : 'VAT'}</label><select className="in" value={f.vat_pct} disabled={!edyt} onChange={e => set({ vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option><option value={0}>0%</option></select></div>}
       </div>
+      {vatCennika && <p className="meta">VAT dobiera się sam według produktu i klienta ({f.klient.firma ? 'firma' : 'osoba prywatna'}).</p>}
       <label className="f">Uwagi na ofercie</label>
       <textarea className="in" style={{ minHeight: 60 }} value={f.uwagi} disabled={!edyt} onChange={e => set({ uwagi: e.target.value })} placeholder="np. termin realizacji 3 tygodnie" />
     </div>
@@ -116,7 +120,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         {w && montazWCenie(w) && <div className="row between"><span>{montazWCenie(w)}</span></div>}
         {o.rabat_pct > 0 && <div className="row between"><span>Rabat {o.rabat_pct}%</span><span>−{zl(w?.rabat)}</span></div>}
         <div className="row between"><span>Netto</span><span>{zl(w?.netto)}</span></div>
-        <div className="row between"><span>VAT {o.vat_pct}%</span><span>{zl(w?.vat)}</span></div>
+        {w && stawkiVat(w, o.vat_pct).map((s, _, a) => <div key={s.stawka} className="row between"><span>VAT {s.stawka}%{a.length > 1 ? ` od ${zl(s.netto)}` : ''}</span><span>{zl(s.vat)}</span></div>)}
         <div className="row between tot"><b>Razem brutto</b><b>{zl(w?.brutto)}</b></div>
         {w?.marza != null && <div className="row between meta"><button className="lnk marza" aria-expanded={marza} onClick={() => setMarza(!marza)}>{marza ? 'Ukryj marżę' : 'Pokaż marżę'}</button>{marza && <span>{zl(w.marza)}</span>}</div>}
         {w?.do_uzupelnienia > 0 && <p className="warn mt6">⚠️ Bez ceny: {w.do_uzupelnienia} poz. Wpisz cenę ręcznie albo popraw wymiar.</p>}
@@ -156,7 +160,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
 
 /** Klient w ofercie: pola + podpowiedzi z bazy (po telefonie albo nazwisku). */
 function WyborKlienta({ k, onChange, disabled }: { k: Klient; onChange: (k: Klient) => void; disabled?: boolean }) {
-  const [hints, setHints] = useState<{ id: string; name: string; phone: string; address: string }[]>([]);
+  const [hints, setHints] = useState<{ id: string; name: string; phone: string; address: string; firma: boolean }[]>([]);
   const [focus, setFocus] = useState(false);
   const fraza = (k.telefon && k.telefon.replace(/\D/g, '').length >= 5 ? k.telefon : k.imie_nazwisko) ?? '';
   useEffect(() => {
@@ -166,14 +170,20 @@ function WyborKlienta({ k, onChange, disabled }: { k: Klient; onChange: (k: Klie
   }, [fraza, focus]);
   return <div className="cpick" onFocus={() => setFocus(true)} onBlur={() => setTimeout(() => setFocus(false), 150)}>
     <div className="g2">
-      <input className="in" placeholder="Imię i nazwisko" value={k.imie_nazwisko ?? ''} disabled={disabled} onChange={e => onChange({ ...k, imie_nazwisko: e.target.value })} />
+      <input className="in" placeholder={k.firma ? 'Nazwa firmy' : 'Imię i nazwisko'} value={k.imie_nazwisko ?? ''} disabled={disabled} onChange={e => onChange({ ...k, imie_nazwisko: e.target.value })} />
       <input className="in" placeholder="Telefon" inputMode="tel" value={k.telefon ?? ''} disabled={disabled} onChange={e => onChange({ ...k, telefon: e.target.value })} />
     </div>
     <input className="in mt6" placeholder="Adres montażu" value={k.adres ?? ''} disabled={disabled} onChange={e => onChange({ ...k, adres: e.target.value })} />
-    {focus && hints.length > 0 && <ul className="cpick-list">{hints.map(h => <li key={h.id} onMouseDown={() => { onChange({ imie_nazwisko: h.name, telefon: h.phone, adres: h.address || k.adres }); setHints([]); }}>
+    <OsobaFirma v={!!k.firma} disabled={disabled} set={firma => onChange({ ...k, firma })} />
+    {focus && hints.length > 0 && <ul className="cpick-list">{hints.map(h => <li key={h.id} onMouseDown={() => { onChange({ imie_nazwisko: h.name, telefon: h.phone, adres: h.address || k.adres, firma: h.firma }); setHints([]); }}>
       <b>{h.name}</b> <span className="meta">{[h.phone, h.address].filter(Boolean).join(' · ')}</span></li>)}
       <li className="cpick-new meta">Klient z bazy: kliknij, żeby podstawić</li></ul>}
   </div>;
+}
+
+function OsobaFirma({ v, set, disabled }: { v: boolean; set: (firma: boolean) => void; disabled?: boolean }) {
+  return <div className="seg mini mt6" role="group" aria-label="Rodzaj klienta">{([[false, 'Osoba prywatna'], [true, 'Firma']] as const).map(([x, l]) =>
+    <button key={l} type="button" disabled={disabled} aria-pressed={v === x} onClick={() => set(x)}>{l}</button>)}</div>;
 }
 
 // ======================= ZLECENIA =======================
@@ -353,7 +363,7 @@ export function Klienci({ d }: { d: Data }) {
   const lista = d.klienci.filter(k => (seg === 'wszyscy' || typ(k) === seg) &&
     (!szukaj.trim() || (tel.length >= 3 && k.phone.replace(/\D/g, '').includes(tel)) || `${k.name} ${k.address}`.toLowerCase().includes(szukaj.toLowerCase())));
   useEffect(() => { if (sel) api('klient-karta', { id: sel }).then(setKarta).catch(() => setKarta(null)); else setKarta(null); }, [sel, d.klienci.find(k => k.id === sel)?.zlecenia]); // eslint-disable-line react-hooks/exhaustive-deps
-  const nowy = () => setEdit({ name: '', phone: '', email: '', address: '', note: '' });
+  const nowy = () => setEdit({ name: '', phone: '', email: '', address: '', note: '', firma: false });
   return <div className={'app' + (sel ? '' : ' nosel')}>
     <div className="main">
       <div className="filters">
@@ -366,7 +376,7 @@ export function Klienci({ d }: { d: Data }) {
       {!lista.length ? <div className="card"><div className="empty"><b>{szukaj ? 'Nikogo nie znalazłem' : 'Brak klientów'}</b>Klienci dodają się sami przy zatwierdzaniu ofert.</div></div> :
         <div className="cards">{lista.map(k => <button key={k.id} className="vcard ccard" aria-current={k.id === sel} onClick={() => go('klienci', k.id === sel ? undefined : k.id)}>
           <div className="who"><b>{k.name}</b><small>{[k.phone, k.address].filter(Boolean).join(' · ') || '—'}</small>
-            <div className="tags">{typ(k) === 'stali' && <span className="ctag m">stały</span>}{typ(k) === 'nowi' && <span className="ctag">nowy</span>}{typ(k) === 'dawno' && <span className="ctag w">dawno nie był</span>}</div></div>
+            <div className="tags">{k.firma && <span className="ctag">firma</span>}{typ(k) === 'stali' && <span className="ctag m">stały</span>}{typ(k) === 'nowi' && <span className="ctag">nowy</span>}{typ(k) === 'dawno' && <span className="ctag w">dawno nie był</span>}</div></div>
           <div className="end"><b>{k.zlecenia}</b><small>{k.zlecenia === 1 ? 'zlecenie' : 'zleceń'}</small>{k.obrot > 0 && <small>{zl(k.obrot, false)}</small>}</div>
         </button>)}</div>}
     </div>
@@ -376,10 +386,10 @@ export function Klienci({ d }: { d: Data }) {
         {!karta ? <span className="sk" style={{ height: 160 }} /> : edit?.id === karta.id
           ? <FormKlienta v={edit} set={setEdit} onSave={async () => { if (await act('kl-zap', 'klient-zapisz', edit, { ok: 'Zapisane' })) { setEdit(null); setKarta(await api('klient-karta', { id: karta.id })); } }} />
           : <>
-            <h2>{karta.name}</h2>
+            <h2>{karta.name}{karta.firma && <> <span className="ctag">firma</span></>}</h2>
             <div className="kv mt6">{karta.phone && <a href={`tel:${karta.phone}`}>📞 <b>{karta.phone}</b></a>}{karta.email && <span>✉️ {karta.email}</span>}{karta.address && <span>📍 {karta.address}</span>}</div>
             {karta.note && <p className="pre">{karta.note}</p>}
-            <div className="row mt8"><button className="btn sm" onClick={() => setEdit({ id: karta.id, name: karta.name, phone: karta.phone, email: karta.email, address: karta.address, note: karta.note })}>Edytuj</button>
+            <div className="row mt8"><button className="btn sm" onClick={() => setEdit({ id: karta.id, name: karta.name, phone: karta.phone, email: karta.email, address: karta.address, note: karta.note, firma: karta.firma })}>Edytuj</button>
               <Btn k="kl-of" cls="sm pri" onClick={async () => { const r = await act('kl-of', 'oferta-nowa', { client_id: karta.id }, { ok: 'Nowy szkic oferty' }); if (r?.id) go('oferty', r.id); }}>+ Oferta dla klienta</Btn></div>
             <div className="sec"><h3>Zlecenia</h3>{!karta.zlecenia.length ? <p className="meta">Brak</p> : <ul className="hist">{karta.zlecenia.map((z: any) =>
               <li key={z.id}><b>nr {z.nr}</b> {z.title}<span className="meta">{dataPl(z.created_at)}</span><span className={'pill st-' + z.stage}>{ETAP_PL[z.stage]}</span></li>)}</ul>}</div>
@@ -399,6 +409,7 @@ function FormKlienta({ v, set, onSave }: { v: any; set: (v: any) => void; onSave
       <div><label className="f">Telefon</label><input className="in" inputMode="tel" value={v.phone} onChange={e => set({ ...v, phone: e.target.value })} /></div></div>
     <div className="g2"><div><label className="f">E-mail</label><input className="in" value={v.email} onChange={e => set({ ...v, email: e.target.value })} /></div>
       <div><label className="f">Adres</label><input className="in" value={v.address} onChange={e => set({ ...v, address: e.target.value })} /></div></div>
+    <OsobaFirma v={!!v.firma} set={firma => set({ ...v, firma })} />
     <label className="f">Notatka</label><textarea className="in" style={{ minHeight: 60 }} value={v.note} onChange={e => set({ ...v, note: e.target.value })} />
     <div className="row mt8"><Btn k="kl-zap" cls="pri" onClick={onSave}>Zapisz</Btn><button className="btn" onClick={() => set(null)}>Anuluj</button></div>
   </div>;
@@ -435,6 +446,9 @@ export function CennikTab({ d }: { d: Data }) {
         <Procent label="VAT w cenach cennika" v={l.ceny_z_vat ?? 0} disabled={!d.owner} onSave={v => act('vz' + l.id, 'cennik-ustaw', { id: l.id, ceny_z_vat: v }, { ok: 'Zapisane' })} help="Ile VAT jest już w cenach dostawcy. 0 = ceny netto. Przed wyceną odejmujemy ten VAT." />
         <label className="pct" title="Gdy zaznaczone, oferta nie dolicza montażu osobno do produktów z tego cennika"><span>Montaż wliczony w narzut</span><input type="checkbox" checked={l.montaz_w_cenie} disabled={!d.owner} onChange={e => act('mc' + l.id, 'cennik-ustaw', { id: l.id, montaz_w_cenie: e.target.checked }, { ok: 'Zapisane' })} /></label>
         <label className="pct" title="Klient płaci cenę brutto z cennika + narzut, np. 123 zł + 30% = 159,90 zł, przy każdej stawce VAT na ofercie"><span>Narzut od ceny brutto</span><input type="checkbox" checked={l.klient_brutto} disabled={!d.owner} onChange={e => act('kb' + l.id, 'cennik-ustaw', { id: l.id, klient_brutto: e.target.checked }, { ok: 'Zapisane' })} /></label></>}
+        {([['vat_osoba', 'VAT: osoba prywatna'], ['vat_firma', 'VAT: firma']] as const).map(([pole, etykieta]) => <label key={pole} className="pct" title="Stawka VAT na ofercie dla produktów z tego cennika. „Z oferty” = wybierana ręcznie na ofercie."><span>{etykieta}</span>
+          <select className="in auto" style={{ width: 110, minWidth: 0 }} value={l[pole] ?? ''} disabled={!d.owner} onChange={e => act(pole + l.id, 'cennik-ustaw', { id: l.id, [pole]: e.target.value }, { ok: 'VAT zapisany' })}>
+            <option value="">z oferty</option>{[0, 5, 8, 23].map(x => <option key={x} value={x}>{x}%</option>)}</select></label>)}
       </div>
     </div>)}
     {wgraj && <div className="card pad mb10"><b>Gotowe cenniki</b> <span className="meta">do wgrania</span>{wgraj}</div>}

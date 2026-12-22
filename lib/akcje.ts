@@ -10,7 +10,7 @@ import { kiedyPl, dzis } from './czas.ts';
 export interface Dane {
   tytul: string | null;
   opis: string | null;
-  klient: { imie_nazwisko: string | null; telefon: string | null; adres: string | null };
+  klient: { imie_nazwisko: string | null; telefon: string | null; adres: string | null; firma?: boolean | null };
   termin_iso: string | null;      // ISO 8601 z przesunięciem strefy
   termin_dokladny: boolean;       // false, gdy godzina przyjęta domyślnie
   czas_min: number | null;
