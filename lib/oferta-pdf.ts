@@ -4,7 +4,7 @@ import path from 'node:path';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { esc } from './telegram.ts';
-import { brutto, inneDodatki, kwota, montazWCenie, opisM2, opisM2Pozycji, opisMontazu, stawkiVat, type Wyliczenie } from './wycena.ts';
+import { brutto, ileLat, inneDodatki, kwota, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, stawkiVat, type Wyliczenie } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 import type { Settings } from './service.ts';
 import { STREFA } from './czas.ts';
@@ -34,6 +34,7 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
     w.montaz && `🔧 Montaż: ${opisMontazu(w.montaz)} = ${kwota(w.montaz.razem)}`,
     montazWCenie(w) && `🔧 ${montazWCenie(w)}`,
     o.montaz === false && !w.montaz && '🔧 Bez montażu',
+    opisGwarancji(w) && `🛡 ${esc(opisGwarancji(w)!)}`,
     '',
     o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat)}` : null,
     `Netto: ${kwota(w.netto)} · ${stawkiVat(w, o.vat_pct).map(s => `VAT ${s.stawka}%: ${kwota(s.vat)}`).join(' · ')}`,
@@ -61,6 +62,7 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
     o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat_brutto ?? w.rabat * (1 + o.vat_pct / 100))}` : null,
     '',
     `Razem do zapłaty: ${kwota(w.brutto)} brutto (${stawki.length === 1 ? `VAT ${stawki[0].stawka}%` : `w tym ${stawki.map(x => `VAT ${x.stawka}%: ${kwota(x.vat)}`).join(', ')}`}).`,
+    opisGwarancji(w) && `${opisGwarancji(w)}.`,
     `Oferta ważna do ${dataPl(waznaDo(o, s))}.`,
     '',
     'W razie pytań proszę dzwonić. Pozdrawiam!',
@@ -71,7 +73,7 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
 
 // ---------- PDF ----------
 // barwy Wertikal: grafit + limonkowa zieleń
-const GRAFIT = rgb(0x2a / 255, 0x2c / 255, 0x2e / 255), LIME = rgb(0x95 / 255, 0xc8 / 255, 0x02 / 255), SOFT = rgb(0.36, 0.40, 0.46), LINE = rgb(0.89, 0.9, 0.92), BG = rgb(0.96, 0.97, 0.98);
+const GRAFIT = rgb(0x2a / 255, 0x2c / 255, 0x2e / 255), LIME = rgb(0x95 / 255, 0xc8 / 255, 0x02 / 255), SOFT = rgb(0.36, 0.40, 0.46), LINE = rgb(0.89, 0.9, 0.92), BG = rgb(0.96, 0.97, 0.98), LIME_BG = rgb(0.955, 0.98, 0.89), OLIWKA = rgb(0x56 / 255, 0x73 / 255, 0x0f / 255);
 let fonty: Promise<[Uint8Array, Uint8Array]> | null = null;
 const wczytajFonty = () => (fonty ??= Promise.all(['DejaVuSans.ttf', 'DejaVuSans-Bold.ttf'].map(f => readFile(path.join(process.cwd(), 'assets', 'fonts', f)).then(b => new Uint8Array(b)))) as Promise<[Uint8Array, Uint8Array]>);
 
@@ -169,6 +171,29 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
   txt('DO ZAPŁATY', W - M - 200, y, { f: FB, size: 10.5, color: GRAFIT });
   txt(kwota(w.brutto), W - M, y, { f: FB, size: 12.5, color: GRAFIT, right: true });
   y -= 40;
+
+  // gwarancja: wyróżniona, bo ma przekonać klienta
+  const gwar = w.gwarancje ?? [];
+  if (gwar.length) {
+    const kol = Math.min(3, gwar.length), szer = (W - 2 * M - 12) / kol;
+    const rzedy = Array.from({ length: Math.ceil(gwar.length / kol) }, (_, i) => gwar.slice(i * kol, i * kol + kol).map(g => ({ lata: ileLat(g.lata), na: zawin(`na ${g.nazwa}`, F, 10, szer - 14) })));
+    const wys = rzedy.map(x => 30 + 13 * Math.max(...x.map(g => g.na.length)));
+    const h = 26 + wys.reduce((s, x) => s + x, 0);
+    if (y - h < 52) { page = doc.addPage([W, H]); y = H - M; }
+    page.drawRectangle({ x: M - 6, y: y - h + 10, width: W - 2 * M + 12, height: h, color: LIME_BG });
+    page.drawRectangle({ x: M - 6, y: y - h + 10, width: 4, height: h, color: LIME });
+    txt('GWARANCJA', M + 10, y - 7, { f: FB, size: 8.5, color: OLIWKA });
+    let yy = y - 30;
+    rzedy.forEach((rzad, i) => {
+      rzad.forEach((g, j) => {
+        const x = M + 10 + j * szer;
+        txt(g.lata, x, yy, { f: FB, size: 18, color: GRAFIT });
+        g.na.forEach((l, n) => txt(l, x, yy - 15 - n * 13, { size: 10 }));
+      });
+      yy -= wys[i];
+    });
+    y -= h + 14;
+  }
 
   const uwagi = [w.do_uzupelnienia ? 'Pozycje „do ustalenia” zostaną wycenione po potwierdzeniu szczegółów.' : '', o.uwagi, s.oferta_stopka].filter(Boolean).join('\n');
   if (uwagi) {

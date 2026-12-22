@@ -885,3 +885,9 @@ select.in.stsel{padding-right:26px;background-image:var(--strzalka);background-r
   .zesp td{display:block;padding:0;border:0}
   .zesp td.row{display:flex}.zesp td.row:empty{display:none}
 }
+
+/* gwarancja: ustawienia i podsumowanie oferty */
+.gwar-w{display:grid;grid-template-columns:minmax(0,1fr) 72px 150px auto;gap:8px;align-items:end}
+.gwar-w .btn{margin-bottom:6px}
+.gwar{background:var(--accbg);color:var(--acc);border-radius:8px;padding:6px 10px;font-weight:600;font-size:13.5px}
+@media (max-width:640px){.gwar-w{grid-template-columns:72px minmax(0,1fr) auto}.gwar-w label:first-child{grid-column:1/-1}}

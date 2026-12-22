@@ -11,8 +11,9 @@ export interface Chat { chat_id: string; tg_name: string; name: string; email: s
 export interface Pozycja { pomieszczenie: string | null; produkt: string | null; tkanina: string | null; szer_cm: number | null; wys_cm: number | null; ilosc: number | null; dodatki: string[]; uwagi: string | null; cena_reczna?: number | null }
 export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null; vat?: number }
 export interface WynikPoz { napedy?: (Kwoty & { code: string; name: string })[]; bez_napedu?: Kwoty; m2?: { liczone: number; z_wymiarow: number }; nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; vat?: number; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
+export interface Gwarancja { nazwa: string; lata: number; kiedy: 'naped' | 'montaz' | 'zawsze' }
 export interface Montaz { ilosc: number; cena: number | null; razem: number; razem_brutto?: number; pct?: number[] }
-export interface Wyliczenie { pozycje: WynikPoz[]; montaz: Montaz | null; montaz_w_cenie?: number; m2?: { liczone: number; z_wymiarow: number } | null; netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number; stawki?: { stawka: number; netto: number; vat: number; brutto: number }[]; koszt: number | null; marza: number | null; do_uzupelnienia: number; braki: string[]; kompletna: boolean }
+export interface Wyliczenie { gwarancje?: Gwarancja[]; pozycje: WynikPoz[]; montaz: Montaz | null; montaz_w_cenie?: number; m2?: { liczone: number; z_wymiarow: number } | null; netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number; stawki?: { stawka: number; netto: number; vat: number; brutto: number }[]; koszt: number | null; marza: number | null; do_uzupelnienia: number; braki: string[]; kompletna: boolean }
 export interface Klient { imie_nazwisko: string | null; telefon: string | null; adres: string | null; firma?: boolean | null }
 export interface Oferta {
   id: string; nr: number | null; status: 'szkic' | 'gotowa' | 'wyslana' | 'przyjeta' | 'odrzucona' | 'anulowana'; order_id: string | null; client_id: string | null;
@@ -35,7 +36,7 @@ export interface Cennik {
   extras: { id: string; price_list_id: string | null; product_id: string | null; code: string; name: string; rodzaj: string; wartosc: number | null; wartosc_reczna: number | null; usluga: boolean; progi: [number, number][] | null; wybor: string | null; auto_od: number | null }[];
 }
 export interface Data {
-  settings: { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string; narzedzia_test: boolean };
+  settings: { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string; gwarancje: Gwarancja[]; narzedzia_test: boolean };
   tasks: Task[]; proposals: Proposal[]; alerts: Alert[]; owner: boolean;
   oferty: Oferta[]; zlecenia: Zlecenie[]; klienci: KlientRow[]; cennik: Cennik;
   user: { id: string; email: string; name: string; role: string; org: string; org_id: string };
