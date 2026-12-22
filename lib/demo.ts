@@ -4,7 +4,7 @@ import { pool, q, tx, type Tx } from './db.ts';
 import { hashPassword, randomToken } from './crypto.ts';
 import { audit, createOrganization, createUser, getSettings, syncAutoTasks, UserError } from './service.ts';
 import { wczytajKatalog, wgrajPrzykladowyCennik } from './cennik.ts';
-import { policzOferte, telNorm, type Pozycja } from './wycena.ts';
+import { dobierzGwarancje, policzOferte, telNorm, type Pozycja } from './wycena.ts';
 import { dzis, STREFA } from './czas.ts';
 
 /** Firma demo dla prawdziwej firmy albo (gdy orgId to samo demo) ona sama. */
@@ -35,8 +35,8 @@ export async function utworzDemo(orgId: string, actor: string) {
   const s = await getSettings(pool, orgId);
   const nazwa = `${s.firm_name || 'Firma'} – demo`;
   const demoId = await createOrganization(nazwa, { firm_name: s.firm_name, address: s.address });
-  await q(`update settings set demo_dla = $2, phone = $3, vat_pct = $4, oferta_wazna_dni = $5, oferta_stopka = $6, narzedzia_test = true, test_mode = true, ai_enabled = true where org_id = $1`,
-    [demoId, orgId, s.phone, s.vat_pct, s.oferta_wazna_dni, s.oferta_stopka]);
+  await q(`update settings set demo_dla = $2, phone = $3, vat_pct = $4, oferta_wazna_dni = $5, oferta_stopka = $6, gwarancje = $7, narzedzia_test = true, test_mode = true, ai_enabled = true where org_id = $1`,
+    [demoId, orgId, s.phone, s.vat_pct, s.oferta_wazna_dni, s.oferta_stopka, JSON.stringify(s.gwarancje)]);
   const [ja] = await q<{ name: string }>(`select name from users where org_id = $1 and email = $2`, [orgId, actor]);
   const pw = haslo(), tag = randomToken(4).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'demo';
   await createUser(demoId, `szef.${tag}@demo.local`, pw, 'wlasciciel', ja?.name || 'Szef');
@@ -138,6 +138,7 @@ async function wgrajDane(orgId: string) {
       if (d.oferta) {
         const o = { pozycje: d.oferta.poz, montaz: true, rabat_pct: 0, vat_pct: Number(s.vat_pct), klient: { imie_nazwisko: d.kto, telefon: d.tel, adres: d.adres } };
         const wyl = policzOferte(k, o);
+        wyl.gwarancje = dobierzGwarancje(wyl, s.gwarancje);
         await c.query(`insert into offers (org_id, nr, status, order_id, client_id, klient, pozycje, montaz, rabat_pct, vat_pct, wyliczenie, created_by, created_at, approved_by, approved_at, status_at)
             values ($1,$2,$3,$4,$5,$6,$7,true,0,$8,$9,'demo',$10,'demo',$10,$11)`,
           [orgId, ++nrO, d.oferta.status, z.id, kl.id, JSON.stringify(o.klient), JSON.stringify(o.pozycje), o.vat_pct, JSON.stringify(wyl), kiedy(d.oferta.dni, 18), kiedy(d.oferta.dni + (d.oferta.status === 'przyjeta' ? 1 : 0), 11)]);
