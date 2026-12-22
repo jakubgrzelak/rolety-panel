@@ -500,7 +500,7 @@ function Ustawienia({ data }: { data: Data }) {
 // ---------- sprawdzian bota: scenariusze na prawdziwym AI, bez zapisu danych ----------
 type Scen = { id: string; tytul: string; opis: string; rodzaj: string; tekst: string; zdjecie: boolean };
 type WynikScen = { ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[]; koszt?: number | null } | 'trwa' | null;
-const MODELE_SPR = [['claude-opus-5-5', 'Opus (obecny)'], ['claude-sonnet-5-6', 'Sonnet (tańszy)']];
+const MODELE_SPR = [['claude-sonnet-5-6', 'Sonnet (obecny)'], ['claude-opus-5-5', 'Opus (droższy)']];
 function SprawdzianBota() {
   const [lista, setLista] = useState<Scen[] | null>(null);
   // wyniki osobno dla każdego modelu, żeby dało się je porównać; przełącznik zablokowany w trakcie

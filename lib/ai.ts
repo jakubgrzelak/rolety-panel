@@ -3,7 +3,7 @@
 // Zasada: Claude tylko PROPONUJE (klasyfikuje, wyciąga dane, pisze szkic). Zmiany w danych robi kod po kliknięciu człowieka.
 import Anthropic from '@anthropic-ai/sdk';
 
-export const MODEL = 'claude-opus-5-5';
+export const MODEL = 'claude-sonnet-5-6';   // tańszy o połowę; porównany z Opusem na sprawdzianie (12.2026)
 /** Modele do porównania w sprawdzianie. Bot zawsze używa MODEL. Ceny w $ za mln tokenów (cennik Claude, 12.2026); zapis cache na 1 h = 2× wejście. */
 export const MODELE: Record<string, { nazwa: string; wejscie: number; odczyt: number; wyjscie: number }> = {
   'claude-opus-5-5': { nazwa: 'Opus 5.5', wejscie: 4, odczyt: 0.2, wyjscie: 20 },
