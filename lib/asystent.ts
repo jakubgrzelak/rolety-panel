@@ -7,16 +7,17 @@
 import { pool, q, tx } from './db.ts';
 import { audit, chatContext, raiseAlert, redeemTelegramCode, getSettings, type ChatCtx } from './service.ts';
 import { AKCJE, KLUCZE_AKCJI, NOWE_STATUSY, type Dane } from './akcje.ts';
-import { aiEnabled, AIBlad, obraz, zapytajJSON, type Tresc } from './ai.ts';
+import { aiEnabled, AIBlad, LIMIT_PDF_AI, plikDlaAI, zapytajJSON, type Tresc } from './ai.ts';
 import { transkrybuj, transkrypcjaDostepna } from './transkrypcja.ts';
 import { readFile, storageDostepny, upload } from './storage.ts';
-import { answerCallback, download, edit, esc, send, sendDocument, typing, type Button } from './telegram.ts';
+import { answerCallback, download, edit, esc, send, sendDocument, sendPliki, typing, type Button } from './telegram.ts';
 import { terazDlaAI } from './czas.ts';
 import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
 import { pobierzOferte, przelicz, przypnijDoZlecenia, zatwierdzOferte, ustawStatusOferty, type Oferta } from './rolety.ts';
 import { numerOferty, ofertaPdf, podgladSzkicu, tekstDlaKlienta } from './oferta-pdf.ts';
 import { kodProduktu, type Pozycja } from './wycena.ts';
 import { KOMENDA } from './komendy.ts';
+import { dopnijSpoznione, obsluzDokumentacje, przyciskDokumentacji } from './dokumentacja-bot.ts';
 import { odpowiedz, STATUSY_PYTANIA, TEMATY, type Zapytanie } from './odpowiedzi.ts';
 
 // ---------- branża i słownictwo ----------
@@ -35,6 +36,8 @@ Pytanie o dane („co…?”, „jakie…?”, „ile…?”, „kiedy…?”, �
 Polecenie dla kogoś z ZESPOŁU („Marek, zajmij się dziś priorytetowo zleceniem Kowalskiego”, „niech monter zadzwoni do Nowaka”): akcja zadanie, dla = imię z listy ZESPÓŁ (albo rola), tytuł bez imienia („Zająć się zleceniem Kowalskiego”), termin podany albo pusty (= dziś), pilne=true przy „priorytetowo / pilne / na już”, nr_zlecenia gdy chodzi o klienta z listy ZLECENIA. Polecenie dla całego działu („zakład ma…”, „niech monterzy…”, „wszyscy na zakładzie”) = dla: "zakład" / "monterzy" / "biuro" (jedno wspólne zadanie). Gdy imię pasuje do kilku osób z listy, wybierz akcję pytanie i dopytaj, o kogo chodzi. Przy kilku zadaniach dla różnych osób wpisz dla każdemu osobno.
 Nowy klient dzwoni / pyta o rolety / trzeba umówić pomiar u kogoś, kogo nie ma na liście ZLECENIA: akcja zapytanie (termin_iso = termin pomiaru). Umówienie lub przełożenie pomiaru albo montażu u klienta z listy ZLECENIA: akcja termin.
 Odwołanie pomiaru albo montażu u konkretnego klienta („anuluj montaż u Mazura”) to nie poprawka otwartej oferty: akcja zadanie, tytuł „Odwołać montaż: Mazur”, nr_zlecenia z listy ZLECENIA.
+Dokumentacja zlecenia: zdjęcie, plik albo opis o konkretnym kliencie, z którego nie wynika nic do zrobienia ani do wyceny („to okno u Kowalskiego jest łukowe”, „dopisz u Nowaka: parapet wystaje 5 cm”, „zdjęcie po montażu u Mazura”): akcja dokumentacja. Samo zdjęcie bez podpisu, na którym nie ma wymiarów ani listy do wyceny, gdy NIE MA OTWARTEJ OFERTY: też dokumentacja; gdy najnowsza z OSTATNICH SPRAW to dokumentacja, weź jej zlecenie, inaczej nr_zlecenia = 0 i nie pytaj (kod pokaże listę zleceń). Zdjęcie przy OTWARTEJ OFERCIE bez wskazania innego klienta to oferta. Prośba o pokazanie zdjęć lub dokumentacji („pokaż zdjęcia od Kowalskiego”) = odpowiedz, temat dokumentacja.
+z_cenami = true, gdy na zdjęciu, w pliku albo w treści widać ceny lub kwoty w złotych (wymiary to nie ceny).
 Etapy zlecenia potocznie: „materiał na stanie / mamy towar / przyszedł materiał / zamówiłem materiał” = material_zamowiony; „robimy / w produkcji / szyjemy” = produkcja; „gotowe / można montować” = gotowe_do_montazu; „zamontowane / po montażu” = zamontowane; „umówiony pomiar” = pomiar.
 
 Zasady dla akcji „oferta”:
@@ -83,14 +86,14 @@ const KLIENT = {
 };
 const SCHEMA = {
   type: 'object', additionalProperties: false,
-  required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'korekta', 'dane', 'oferta', 'zapytanie'],
+  required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'korekta', 'z_cenami', 'dane', 'oferta', 'zapytanie'],
   properties: {
     akcja: { type: 'string', enum: ['oferta', ...KLUCZE_AKCJI, 'odpowiedz', 'pytanie'] },
     zapytanie: {
       type: 'object', additionalProperties: false, description: 'Tylko dla akcji odpowiedz (pytanie o dane firmy). Inaczej puste ("", 0, false).',
       required: ['temat', 'od', 'do', 'kto', 'klient', 'nr', 'status', 'szczegoly'],
       properties: {
-        temat: { type: 'string', enum: ['', ...TEMATY], description: 'plan = co mamy w dzień/okres (pomiary+montaże+zadania); pomiary; montaze; zadania; oferty; zlecenia (etap, terminy); klient (telefon, adres, historia); podsumowanie (liczby za okres)' },
+        temat: { type: 'string', enum: ['', ...TEMATY], description: 'plan = co mamy w dzień/okres (pomiary+montaże+zadania); pomiary; montaze; zadania; oferty; zlecenia (etap, terminy); klient (telefon, adres, historia); podsumowanie (liczby za okres); dokumentacja (pokaż zdjęcia, pliki i opisy zlecenia; klient albo nr)' },
         od: { type: 'string', description: 'Pierwszy dzień YYYY-MM-DD albo "" (domyślnie dziś)' },
         do: { type: 'string', description: 'Ostatni dzień YYYY-MM-DD albo "" (= ten sam co od)' },
         kto: { type: 'string', description: 'Osoba z ZESPOŁU, dział (zakład / monterzy / biuro) albo "ja" (pytający). "" = wszyscy' },
@@ -104,6 +107,7 @@ const SCHEMA = {
     pytanie: { ...NUL('string'), description: 'Jedno krótkie pytanie albo "".' },
     polaczono_z_poprzednia: { type: 'boolean' },
     korekta: { type: 'boolean', description: 'true, gdy wiadomość poprawia OSTATNIĄ ZATWIERDZONĄ OFERTĘ (wtedy akcja=oferta i pełny poprawiony stan w polu oferta).' },
+    z_cenami: { type: 'boolean', description: 'true, gdy na zdjęciu, w pliku albo w treści wiadomości są ceny lub kwoty (zakład i monter nie mogą ich widzieć).' },
     dane: {
       type: 'object', additionalProperties: false, description: 'Dla akcji zadanie/notatka. Dla oferty zostaw puste ("", 0, pusta lista).',
       required: ['tytul', 'opis', 'klient', 'termin_iso', 'termin_dokladny', 'czas_min', 'kwota_zl', 'pozycje', 'nr_oferty', 'nr_zlecenia', 'nowy_status', 'rodzaj_terminu', 'zadania', 'dla', 'pilne'],
@@ -111,7 +115,7 @@ const SCHEMA = {
         tytul: NUL('string'), opis: NUL('string'), klient: KLIENT,
         termin_iso: { ...NUL('string'), description: 'ISO 8601 z przesunięciem strefy, np. 2026-12-17T10:00:00+01:00' },
         nr_oferty: { type: 'integer', description: 'Dla akcji status i zadanie: numer oferty (0 = brak)' },
-        nr_zlecenia: { type: 'integer', description: 'Dla akcji status, termin i zadanie: numer zlecenia (0 = brak)' },
+        nr_zlecenia: { type: 'integer', description: 'Dla akcji status, termin, dokumentacja i zadanie: numer zlecenia (0 = brak)' },
         nowy_status: { type: 'string', enum: ['', ...NOWE_STATUSY], description: 'Dla akcji status' },
         rodzaj_terminu: { type: 'string', enum: ['', 'pomiar', 'montaz'], description: 'Dla akcji termin' },
         termin_dokladny: { type: 'boolean' }, czas_min: NUL('integer'), kwota_zl: NUL('number'),
@@ -151,11 +155,12 @@ const SCHEMA = {
   },
 };
 interface StanOferty { nowa: boolean; klient: Oferta['klient']; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number | null; uwagi: string | null }
-interface OdpAI { akcja: string; podsumowanie: string; pytanie: string | null; polaczono_z_poprzednia: boolean; korekta: boolean; dane: Dane; oferta: StanOferty; zapytanie?: Zapytanie }
+interface OdpAI { akcja: string; podsumowanie: string; pytanie: string | null; polaczono_z_poprzednia: boolean; korekta: boolean; z_cenami?: boolean; dane: Dane; oferta: StanOferty; zapytanie?: Zapytanie }
 
 const POMOC = `Jestem asystentem do wycen i spraw firmy. Na pomiarze nagraj głosówkę albo napisz, np.:
 „Kowalski, Lipowa 5, tel. 600 100 200. Salon dwa okna 120 na 150, dzień-noc w kasecie, bambus. Kuchnia 80 na 120, plisa biała. Z montażem.”
 Możesz dosyłać kolejne głosówki i zdjęcia (np. kartkę z wymiarami): wszystko trafi do jednej oferty. Dopytam o brakujące rzeczy, a potem pokażę wycenę do zatwierdzenia.
+Zdjęcie albo opis do zlecenia? Wyślij z nazwiskiem klienta, np. „Kowalski, nietypowe okno, łuk u góry”. Potem wystarczy „pokaż zdjęcia od Kowalskiego”.
 Komendy: „nowa oferta” zaczyna wycenę od nowa (poprzednia zostaje w panelu), „anuluj” kasuje bieżący szkic, „oferta” pokazuje, co już mam.`;
 
 // ---------- wejście z webhooka ----------
@@ -192,8 +197,8 @@ export async function obsluzUpdate(u: any) {
   }
 
   const audio = m.voice ?? m.audio;
-  const foto = m.photo?.length ? m.photo[m.photo.length - 1] : (m.document?.mime_type?.startsWith('image/') ? m.document : null);
-  if (!audio && !foto && !tekst) return void send(chatId, 'Rozumiem głosówki, tekst i zdjęcia.', { replyTo: m.message_id });
+  const foto = m.photo?.length ? m.photo[m.photo.length - 1] : (m.document?.mime_type?.startsWith('image/') || m.document?.mime_type === 'application/pdf' ? m.document : null);
+  if (!audio && !foto && !tekst) return void send(chatId, 'Rozumiem głosówki, tekst, zdjęcia i pliki PDF.', { replyTo: m.message_id });
   if (!aiEnabled()) return void send(chatId, 'AI jest wyłączone (brak klucza Claude na serwerze).');
   if (!(await getSettings(pool, ctx.org_id)).ai_enabled) return void send(chatId, 'AI jest wyłączone w ustawieniach firmy.');
   const stop = pisze(chatId);
@@ -202,9 +207,10 @@ export async function obsluzUpdate(u: any) {
     let zdjecie: Zdjecie | null = null;
     if (foto) {
       if (!storageDostepny()) return void send(chatId, 'Zapisywanie zdjęć nie jest skonfigurowane (Supabase Storage).');
+      if (foto.file_size > 20 * 1024 * 1024) return void send(chatId, 'Ten plik jest za duży (limit to 20 MB). Wyślij mniejszy albo zdjęcie.', { replyTo: m.message_id });
       const f = await download(foto.file_id);
       const mime = foto.mime_type ?? 'image/jpeg';
-      const z = await upload(ctx.org_id, f.buf, mime, { createdBy: actor(ctx), tgFileId: foto.file_unique_id, mediaGroup: m.media_group_id ?? null });
+      const z = await upload(ctx.org_id, f.buf, mime, { createdBy: actor(ctx), tgFileId: foto.file_unique_id, mediaGroup: m.media_group_id ?? null, nazwa: foto.file_name, podpis: tekst });
       zdjecie = { id: z.id, buf: z.buf, mime: z.mime };
     }
     // 2. głos → tekst (druga próba przy błędzie)
@@ -224,10 +230,10 @@ export async function obsluzUpdate(u: any) {
         if (await zdjecieUzyte(zdjecie.id)) return;
         if (!tekst && await dopnijDoAlbumu(ctx, m.media_group_id, zdjecie.id)) return;
         await new Promise(r => setTimeout(r, 1500));
-        const reszta = await q<{ id: string }>(`select id from files where org_id = $1 and media_group = $2 and id <> $3 order by created_at limit 5`, [ctx.org_id, m.media_group_id, zdjecie.id]);
+        const reszta = await q<{ id: string; podpis: string }>(`select id, podpis from files where org_id = $1 and media_group = $2 and id <> $3 order by created_at limit 5`, [ctx.org_id, m.media_group_id, zdjecie.id]);
         for (const r of reszta) { const f = await readFile(ctx.org_id, r.id); if (f) zdjecia.push({ id: r.id, ...f }); }
         // podpis albumu bywa przy innym zdjęciu niż pierwsze
-        if (!wejscie) wejscie = (await q<{ t: string }>(`select string_agg(input_text, ' ') t from proposals where media_group = $1`, [m.media_group_id]))[0]?.t ?? '';
+        if (!wejscie) wejscie = reszta.map(r => r.podpis).filter(Boolean).join(' ');
       }
       await przetworz(ctx, { tekst: wejscie, rodzaj, zdjecia, mediaGroup: m.media_group_id ?? null, messageId: m.message_id });
     });
@@ -275,7 +281,7 @@ async function dopnijDoAlbumu(ctx: ChatCtx, group: string, photoId: string) {
   if (o) return true;
   const [p] = await q<{ id: string }>(`update proposals set photo_ids = array_append(photo_ids, $3::uuid)
                                        where org_id = $1 and media_group = $2 and status = 'czeka' returning id`, [ctx.org_id, group, photoId]);
-  return !!p;
+  return !!p || dopnijSpoznione(ctx, group, photoId);
 }
 
 type Zdjecie = { id: string; buf: Buffer; mime: string };
@@ -372,18 +378,22 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
   const tresc: Tresc[] = [];
   for (const id of (pend?.photo_ids ?? []).slice(-2)) {
     const f = await readFile(ctx.org_id, id);
-    if (f) tresc.push(obraz(f.buf, f.mime));
+    if (f) tresc.push(plikDlaAI(f.buf, f.mime));
   }
-  for (const z of w.zdjecia) tresc.push(obraz(z.buf, z.mime));
+  for (const z of w.zdjecia) tresc.push(plikDlaAI(z.buf, z.mime));
   const zespol = await q<{ name: string; role: string }>(`select coalesce(nullif(name, ''), email) as name, role from users where org_id = $1 order by name`, [ctx.org_id]);
   tresc.push({ type: 'text', text: tekstDlaAI({ od: ctx.name || ctx.tg_name, klienci, szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, zespol }, w) });
 
   const { dane: d, model, przeliczone } = await zapytajAI(katalogDlaAI(katalog), tresc);
   w.uwagaWymiary = przeliczone;
+  // zakład i monter nie widzą cen: zdjęcie z cenami (albo duży PDF, którego AI nie czytało) oznaczamy od razu
+  if (w.zdjecia.some(z => z.mime === 'application/pdf' && z.buf.length > LIMIT_PDF_AI)) d.z_cenami = true;
+  if (d.z_cenami && w.zdjecia.length) await q(`update files set z_cenami = true where org_id = $1 and id = any($2::uuid[])`, [ctx.org_id, w.zdjecia.map(z => z.id)]);
   for (const p of d.oferta?.pozycje ?? []) p.produkt = kodProduktu(katalog, p.produkt);
 
   if (d.akcja === 'odpowiedz' && d.zapytanie?.temat) return odpowiedzNaPytanie(ctx, d.zapytanie, w);
   if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);
+  if (d.akcja === 'dokumentacja') return obsluzDokumentacje(ctx, d, model, w);
   return obsluzAkcje(ctx, pend, d, w, model);
 }
 
@@ -391,6 +401,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
 async function odpowiedzNaPytanie(ctx: ChatCtx, z: Zapytanie, w: Wejscie) {
   const r = await odpowiedz(ctx.org_id, z, { userId: ctx.user_id, name: ctx.name || ctx.tg_name });
   await send(ctx.chat_id, [r.tekst, w.rodzaj === 'glos' && `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 200))}”</i>`].filter(Boolean).join('\n'), { html: true, replyTo: w.messageId });
+  if (r.pliki?.length) await sendPliki(ctx.chat_id, r.pliki).catch(e => { console.error('Wysyłka zdjęć:', e); return send(ctx.chat_id, 'Nie udało się wysłać zdjęć. Są w panelu, w karcie zlecenia.'); });
   // do pamięci rozmowy: następne „a ta od Nowaka?” odnosi się do tego, co pokazaliśmy
   await audit(pool, ctx.org_id, actor(ctx), 'Bot: odpowiedź', { chat_id: ctx.chat_id, temat: z.temat, skrot: r.skrot.slice(0, 400) });
 }
@@ -540,6 +551,7 @@ async function obsluzPrzycisk(cb: any) {
   const ctx = await chatContext(chatId);
   const parts = String(cb.data ?? '').split(':');
   if (!ctx) return answerCallback(cb.id, 'Nieznana akcja');
+  if (parts[0] === 'dk') return przyciskDokumentacji(ctx, cb, parts[1], parts[2], parts[3]);
   if (parts[0] === 'of') return przyciskOferty(ctx, cb, parts[1], parts[2]);
   const [op, id] = parts;
   if (!id || !['ok', 'no'].includes(op)) return answerCallback(cb.id, 'Nieznana akcja');

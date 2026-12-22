@@ -20,7 +20,7 @@ export interface Oferta {
   pytanie: string | null; rozmowa: { kto: string; rodzaj: string; tekst: string; at: string }[]; photo_ids: string[]; z_telegrama: boolean;
   created_at: string; updated_at: string; approved_at: string | null; approved_by: string | null; status_at: string; autor: string | null; zlecenie_nr: number | null;
 }
-export interface Zlecenie { id: string; nr: number; title: string; address: string; stage: string; stage_changed_at: string; note: string; created_at: string; updated_at: string; client_id: string | null; client_name: string | null; client_phone: string | null; oferty: { id: string; nr: number | null; status: string; brutto: number | null }[] | null; zdjecia: number;
+export interface Zlecenie { id: string; nr: number; title: string; address: string; stage: string; stage_changed_at: string; note: string; created_at: string; updated_at: string; client_id: string | null; client_name: string | null; client_phone: string | null; oferty: { id: string; nr: number | null; status: string; brutto: number | null }[] | null; zdjecia: number; opisy: number;
   historia_ofert: { id: string; nr: number | null; status: string; brutto: number | null; created_at: string; approved_at: string | null; status_at: string; autor: string | null; z_telegrama: boolean; zastepuje: number | null }[];
   pomiar_at: string | null; pomiar_user: string | null; montaz_at: string | null; montaz_user: string | null;
   pozycje: { nazwa: string; opis: string; ilosc: number; dodatki: string[] }[] }

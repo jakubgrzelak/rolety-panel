@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-export function Galeria({ urls, alt = 'zdjęcie z pomiaru', className = 'thumbs' }: { urls: (string | null | undefined)[]; alt?: string; className?: string }) {
+const pdf = (u: string) => /\.pdf(\?|$)/i.test(u);
+
+export function Galeria({ urls, alt = 'zdjęcie z pomiaru', className = 'thumbs', nazwy }: { urls: (string | null | undefined)[]; alt?: string; className?: string; nazwy?: string[] }) {
   const [i, setI] = useState<number | null>(null);
-  const gotowe = urls.filter((u): u is string => !!u);
+  const gotowe = urls.filter((u): u is string => !!u && !pdf(u));
   return <>
-    <div className={className}>{urls.map((u, k) => u
+    <div className={className}>{urls.map((u, k) => u && pdf(u)
+      ? <a key={k} className="thumb pdf" href={u} target="_blank" rel="noreferrer">📄<span>{nazwy?.[k] || 'Plik PDF'}</span></a>
+      : u
       ? <button key={k} type="button" className="thumb-b" onClick={() => setI(gotowe.indexOf(u))} aria-label={`Pokaż ${alt} ${k + 1}`}><img src={u} alt={alt} loading="lazy" /></button>
       : <span key={k} className="sk thumb" />)}</div>
     {i != null && gotowe[i] && createPortal(<Podglad urls={gotowe} i={i} setI={setI} alt={alt} />, document.body)}   {/* do body: panel boczny ma własny stos warstw */}

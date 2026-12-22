@@ -14,6 +14,12 @@ export const obraz = (buf: Buffer, mime: string): Tresc => ({
   type: 'image', source: { type: 'base64', media_type: mime as 'image/jpeg', data: buf.toString('base64') },
 });
 
+export const LIMIT_PDF_AI = 3 * 1024 * 1024;   // większy PDF tylko zapisujemy, AI go nie czyta (koszt)
+/** Zdjęcie albo PDF jako treść dla Claude. */
+export const plikDlaAI = (buf: Buffer, mime: string): Tresc => mime !== 'application/pdf' ? obraz(buf, mime)
+  : buf.length > LIMIT_PDF_AI ? { type: 'text', text: '(załączony duży plik PDF, bez podglądu)' }
+  : { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: buf.toString('base64') } };
+
 export class AIBlad extends Error {
   ponow: boolean;   // bez „public” w konstruktorze: node --test tylko wycina typy
   constructor(message: string, ponow = false) { super(message); this.ponow = ponow; }

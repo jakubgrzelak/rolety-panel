@@ -7,6 +7,8 @@ import * as cen from '@/lib/cennik.ts';
 import { PRZYPADKI, sprawdzJeden } from '@/lib/sprawdzian.ts';
 import { tekstDlaKlienta } from '@/lib/oferta-pdf.ts';
 import { pool } from '@/lib/db.ts';
+import * as dok from '@/lib/dokumentacja.ts';
+import { przypiszZPanelu } from '@/lib/dokumentacja-bot.ts';
 import * as demo from '@/lib/demo.ts';
 
 export const maxDuration = 90;   // sprawdzian bota: jedno wywołanie AI ze zdjęciem
@@ -79,11 +81,16 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
         if (u.role === 'monter' && b.stage === 'gotowe_do_montazu') { await rol.cofnijMontaz(org, who, String(b.id)); break; }
         await rol.ustawEtap(org, who, String(b.id), String(b.stage)); break;
       case 'zlecenie-karta': {
-        const k = await rol.kartaZlecenia(org, String(b.id));
+        const k = await rol.kartaZlecenia(org, String(b.id), !svc.ograniczona(u.role));
         // zakład i monter nie widzą kwot w historii
         if (svc.ograniczona(u.role)) k.historia = k.historia.filter((h: any) => !/ofert/i.test(h.action)).map((h: any) => ({ ...h, details: null }));
         return json(k);
       }
+      case 'dok-dodaj': return json({ ok: true, id: await dok.dodajZPanelu(org, who, b) });
+      case 'dok-usun': await dok.usunWpis(org, who, String(b.id)); break;
+      case 'dok-ceny': await dok.ustawCeny(org, who, String(b.id), !!b.z_cenami); break;
+      case 'pomiar-ceny': await dok.ustawCenyPomiaru(org, who, String(b.order_id), !!b.z_cenami); break;
+      case 'dok-przypisz': if (!(await przypiszZPanelu(org, who, String(b.id), String(b.order_id)))) throw new svc.UserError('To już zapisane albo pominięte.'); break;
       case 'zlecenie-termin': await rol.ustawTermin(org, who, String(b.id), String(b.rodzaj), b.at || null, b.user_id || null); break;
       case 'zlecenie-zapisz': await rol.zapiszZlecenie(org, who, b); break;
       case 'klient-zapisz': return json({ ok: true, id: await rol.zapiszKlienta(org, who, b) });
