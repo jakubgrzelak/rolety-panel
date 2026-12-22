@@ -92,6 +92,52 @@ export const tkaninyDla = (k: Katalog, p: Produkt) => k.tkaniny.filter(f => f.pr
 export const nazwaTkaniny = (p: Pick<Produkt, 'category' | 'tryb'>) => p.tryb === 'szt' ? 'model' : /żaluz|moskit/i.test(p.category) ? 'kolor' : 'tkanina';
 export const montazUsluga = (k: Katalog) => k.dodatki.find(d => d.usluga && d.code === 'montaz') ?? null;
 
+// ---------- ogólna nazwa („żaluzja”) zamiast konkretnego produktu ----------
+const bezOgonkow = (s: string) => s.toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const slowa = (s: string) => bezOgonkow(s).split(/[^a-z0-9]+/).filter(x => x && x !== 'mm');
+/** To samo słowo mimo odmiany: żaluzja / żaluzje / żaluzji. Liczby muszą być równe. */
+const pasuje = (szukane: string, slowo: string) => /^\d+$/.test(szukane) ? szukane === slowo : szukane.length >= 4 && slowo.startsWith(szukane.slice(0, Math.max(4, szukane.length - 2)));
+
+/** Produkty z cennika, o które może chodzić w ogólnej nazwie. Musi się zgadzać sam rodzaj (żaluzja, moskitiera…), reszta słów zawęża. */
+export function podobneProdukty(k: Katalog, nazwa: string): Produkt[] {
+  const szukane = slowa(nazwa);
+  const wyniki = k.produkty.map(p => {
+    const rodzaj = [slowa(p.name)[0], ...slowa(p.category)];
+    const wszystkie = [...slowa(p.name), ...slowa(p.category)];
+    return { p, ile: szukane.some(s => rodzaj.some(r => pasuje(s, r))) ? szukane.filter(s => wszystkie.some(x => pasuje(s, x))).length : 0 };
+  });
+  const max = Math.max(0, ...wyniki.map(w => w.ile));
+  return max ? wyniki.filter(w => w.ile === max).map(w => w.p) : [];
+}
+
+/** Pełna nazwa zamiast kodu („żaluzje aluminiowe 25 mm”) → kod, ale tylko gdy pasuje dokładnie jeden produkt. */
+export function kodProduktu(k: Katalog, nazwa: string | null) {
+  if (!nazwa) return nazwa;
+  const p = znajdzProdukt(k, nazwa);
+  if (p) return p.code;
+  const szukane = slowa(nazwa);
+  const pelne = podobneProdukty(k, nazwa).filter(x => {
+    const n = slowa(x.name);
+    return n.every(s => szukane.some(z => pasuje(z, s))) && szukane.every(z => n.some(s => pasuje(z, s)));
+  });
+  return pelne.length === 1 ? pelne[0].code : nazwa;
+}
+
+/** Krótka lista do pytania: „aluminiowa 16 / 25 / 50 mm; drewniana 25 / 50 mm; także: elektryczna”. */
+export function opisRodzajow(produkty: Produkt[]) {
+  if (produkty.length <= 4) return produkty.map(p => p.name.toLowerCase()).join('; ');
+  const grupy = new Map<string, string[]>(), odmiany = new Set<string>();
+  for (const p of produkty) {
+    const [, przed, mm, po] = p.name.toLowerCase().match(/^\S+\s+(.*?)(?:\s*(\d+) mm\s*(.*))?$/) ?? [null, p.name.toLowerCase(), undefined, undefined];
+    const g = grupy.get(przed!) ?? [];
+    if (mm && !g.includes(mm)) g.push(mm);
+    grupy.set(przed!, g);
+    if (po) odmiany.add(po);
+  }
+  const lista = [...grupy].map(([n, mm]) => [n, mm.length && `${mm.join(' / ')} mm`].filter(Boolean).join(' '));
+  return [...lista, odmiany.size && `także: ${[...odmiany].join(', ')}`].filter(Boolean).join('; ');
+}
+
 export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8): WynikPozycji {
   const ilosc = Math.max(1, Math.round(x.ilosc ?? 1));
   const gdzie = x.pomieszczenie ? ` (${x.pomieszczenie})` : '';
@@ -101,7 +147,13 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8)
     razem: x.cena_reczna != null ? zl(x.cena_reczna * ilosc) : null, zrodlo: x.cena_reczna != null ? 'cena ręczna' : 'brak ceny', reczna: x.cena_reczna != null, koszt: null, braki, uwagi });
   if (!p && x.cena_reczna != null && x.produkt) return pusty(x.produkt);   // produkt spoza cennika z ceną wpisaną ręcznie
   if (!p) {
-    const lista = k.produkty.slice(0, 8).map(p2 => p2.name.toLowerCase()).join(', ');
+    const podobne = x.produkt ? podobneProdukty(k, x.produkt) : [];
+    if (podobne.length) {
+      braki.push(`Pozycja ${nr}${gdzie}: ${x.produkt}, ale jaki rodzaj? Mam: ${opisRodzajow(podobne)}.`);
+      return pusty(x.produkt!);
+    }
+    // same rodzaje: pierwsze produkty z listy to przy dużym cenniku tylko jeden rodzaj
+    const lista = [...new Set(k.produkty.filter(p2 => p2.tryb !== 'szt').map(p2 => p2.category))].join(', ');
     braki.push(x.produkt ? `Pozycja ${nr}${gdzie}: nie mam w cenniku „${x.produkt}”. Który produkt wycenić${lista ? ` (mam: ${lista})` : ''}? Możesz też wpisać cenę ręcznie w panelu.` : `Pozycja ${nr}${gdzie}: jaki produkt${lista ? ` (mam: ${lista})` : ''}?`);
     return pusty(x.produkt ?? `Pozycja ${nr}`);
   }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { montazWCenie, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
+import { kodProduktu, montazWCenie, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
 
 const K: Katalog = {
   produkty: [
@@ -158,4 +158,21 @@ test('klient płaci cenę brutto z cennika + 30% co do grosza, przy każdej staw
     assert.equal(r.brutto, Math.round(14391 * ilosc) / 100);
     assert.equal(Math.round((r.netto_przed_rabatem - r.rabat) * 100), Math.round(r.netto * 100));
   }
+});
+
+test('ogólna nazwa: pyta o rodzaj żaluzji, a nie wymienia moskitier', async () => {
+  const m = await wczytaj('kallipso-moskitiery'), z = await wczytaj('kallipso-zaluzje');
+  const k: Katalog = { produkty: [...m.produkty, ...z.produkty], tkaniny: [...m.tkaniny, ...z.tkaniny], komorki: [...m.komorki, ...z.komorki], dodatki: [...m.dodatki, ...z.dodatki] };
+  const pytanie = (produkt: string | null) => policzPozycje(k, poz({ produkt, tkanina: null, szer_cm: 100, wys_cm: 150, ilosc: 6 }), 2).braki[0];
+  assert.match(pytanie('żaluzja'), /^Pozycja 2: żaluzja, ale jaki rodzaj\? Mam: aluminiowa 16 \/ 25 \/ 50 mm;.*drewniana 25 \/ 50 mm.*także: elektryczna/);
+  assert.doesNotMatch(pytanie('żaluzje'), /moskitier/);
+  assert.deepEqual(podobneProdukty(k, 'moskitiera okienna').map(p => p.code), ['K-MOS', 'K-MOL', 'K-MRO']);
+  assert.deepEqual(podobneProdukty(k, 'żaluzje drewniane 25 mm').map(p => p.code), ['K-ZD25', 'K-ZD25E']);
+  for (const [n, kod] of [['żaluzje aluminiowe 25 mm', 'K-ZA25'], ['Żaluzja drewniana 50 mm elektryczna', 'K-ZD50E'], ['k-za25', 'K-ZA25'], ['żaluzja', 'żaluzja'], ['plisa', 'plisa']]) assert.equal(kodProduktu(k, n), kod);
+  assert.match(opisRodzajow(podobneProdukty(k, 'moskitiery')), /okienna standard; okienna lux; drzwiowa/);
+  for (const obce of ['roleta rzymska / plisa', 'markiza tarasowa', 'roleta zewnętrzna elektryczna']) {
+    assert.deepEqual(podobneProdukty(k, obce), []);
+    assert.match(pytanie(obce), /nie mam w cenniku.*\(mam: moskitiera, żaluzja\)/);
+  }
+  assert.match(pytanie(null), /jaki produkt \(mam: moskitiera, żaluzja\)/);
 });

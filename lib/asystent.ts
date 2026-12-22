@@ -15,7 +15,7 @@ import { terazDlaAI } from './czas.ts';
 import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
 import { pobierzOferte, przelicz, przypnijDoZlecenia, zatwierdzOferte, ustawStatusOferty, type Oferta } from './rolety.ts';
 import { numerOferty, ofertaPdf, podgladSzkicu, tekstDlaKlienta } from './oferta-pdf.ts';
-import type { Pozycja } from './wycena.ts';
+import { kodProduktu, type Pozycja } from './wycena.ts';
 import { KOMENDA } from './komendy.ts';
 import { odpowiedz, STATUSY_PYTANIA, TEMATY, type Zapytanie } from './odpowiedzi.ts';
 
@@ -41,6 +41,7 @@ Zasady dla akcji „oferta”:
 - W polu oferta zwróć PEŁNY, aktualny stan oferty: wszystkie pozycje (także te z otwartej oferty, których wiadomość nie zmienia) i dane klienta. Nie gub niczego.
 - Jedna pozycja = jeden rodzaj okna/produktu o tych samych wymiarach i tkaninie (ilosc = liczba sztuk). Różne wymiary = osobne pozycje.
 - produkt i tkanina: KOD z katalogu poniżej. Jeśli szef opisuje coś, czego nie ma w katalogu, wpisz jego słowa, a kod tego nie wyceni i dopyta.
+- Ogólna nazwa, do której pasuje wiele produktów („żaluzje”, „moskitiera”): nie wybieraj za szefa. Wpisz rodzaj i cechy, które padły (np. „żaluzja drewniana 50 mm”), a kod dopyta. Gdy szef odpowiada na takie pytanie („aluminiowa 25”), połącz to z pozycją, o którą pytałeś, i wpisz już KOD.
 - W żaluzjach i moskitierach pole tkanina = kod koloru. Kody kolorów zależą od produktu (grubości lameli): bierz tylko z linii z danym produktem. Pilot, zasilacz, centralka = osobna pozycja bez wymiarów (produkt „sterowanie”, tkanina = kod modelu).
 - Żaluzja z napędem / na pilota / elektryczna: produkt „elektryczna” i dodatek naped-… tylko, gdy padł konkretny napęd; inaczej kod dopyta.
 - „Roleta dzień-noc” bez dopowiedzenia: w kasecie (z prowadnicami), jeśli mowa o kasecie/prowadnicach, inaczej wolnowisząca. Gdy naprawdę niejasne, zostaw puste.
@@ -48,7 +49,7 @@ Zasady dla akcji „oferta”:
 - dodatki: kody dodatków z katalogu, tylko jeśli wymienione (np. napęd elektryczny, kolor profilu antracyt).
 - montaz: "tak" / "nie" tylko, gdy padło wprost; inaczej zostaw jak w otwartej ofercie ("", jeśli nie było).
 - rabat_pct: tylko, gdy szef poda rabat (inaczej jak w otwartej ofercie, 0 = bez rabatu). uwagi: rzeczy ważne dla oferty, które nie pasują do pól (np. termin, piętro, parapet).
-- Gdy NIE MA otwartej oferty, a jest OSTATNIA ZATWIERDZONA OFERTA i wiadomość ją poprawia („pomyliłem się”, „jednak trzy okna”, „zmień tkaninę”, „dodaj montaż”), ustaw korekta=true, akcja=oferta i zwróć PEŁNY poprawiony stan tej oferty (wszystkie pozycje, z poprawką). Nie pytaj, której oferty to dotyczy. W pozostałych przypadkach korekta=false.
+- Gdy NIE MA otwartej oferty, a jest OSTATNIA ZATWIERDZONA OFERTA i wiadomość ją poprawia („pomyliłem się”, „jednak trzy okna”, „zmień tkaninę”, „dodaj montaż”, „klient chce jeszcze żaluzje”), ustaw korekta=true, akcja=oferta i zwróć PEŁNY poprawiony stan tej oferty (wszystkie pozycje, z poprawką). Nie pytaj, której oferty to dotyczy. W pozostałych przypadkach korekta=false.
 - nowa=true tylko, gdy szef wyraźnie zaczyna wycenę dla INNEGO klienta, a otwarta oferta jest dla kogoś innego.
 - Ze zdjęć odczytaj wymiary z kartki, liczbę okien, rodzaj okna; wpisz w pozycje. Nie zgaduj wymiarów z samego wyglądu okna.
 - Nie pytaj w polu pytanie o rzeczy, których brak wyłapie kod (produkt, wymiary, tkanina, klient, montaż). Pytanie tylko, gdy coś jest sprzeczne.
@@ -376,6 +377,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
 
   const { dane: d, model, przeliczone } = await zapytajAI(katalogDlaAI(katalog), tresc);
   w.uwagaWymiary = przeliczone;
+  for (const p of d.oferta?.pozycje ?? []) p.produkt = kodProduktu(katalog, p.produkt);
 
   if (d.akcja === 'odpowiedz' && d.zapytanie?.temat) return odpowiedzNaPytanie(ctx, d.zapytanie, w);
   if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);

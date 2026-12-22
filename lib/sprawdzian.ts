@@ -6,7 +6,7 @@ import { obraz, type Tresc } from './ai.ts';
 import { tekstDlaAI, zapytajAI, type KontekstAI } from './asystent.ts';
 import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
 import { terazDlaAI } from './czas.ts';
-import { policzOferte, znajdzProdukt, type Katalog, type Pozycja } from './wycena.ts';
+import { podobneProdukty, policzOferte, znajdzProdukt, type Katalog, type Pozycja } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 
 // Stała chwila rozmowy: poniedziałek 14.12.2026, 10:00 – „w czwartek”, „jutro” mają jedną poprawną odpowiedź.
@@ -120,6 +120,17 @@ export const PRZYPADKI: Przypadek[] = [
       const o: string[] = []; const p = d.oferta.pozycje[0];
       jest(!p?.produkt || !znajdzProdukt(k, p.produkt) || kat(k, p.produkt).includes('markiz'), `podmienił markizę na „${p?.produkt}”`, o);
       jest(pyta(d, k) || d.akcja === 'pytanie', 'nie zgłosił, że produktu nie ma', o); return o;
+    },
+  },
+  {
+    id: 'ogolna-zaluzja', tytul: 'Sama „żaluzja” → pytanie o rodzaj', rodzaj: 'glos',
+    opis: 'Cennik ma wiele rodzajów żaluzji – bot nie może wybrać za szefa, a poprzednia pozycja ma zostać.',
+    tekst: 'Klient chce jeszcze żaluzje na te same dwa okna.',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON], rozmowa: [{ kto: 'szef', rodzaj: 'glos', tekst: 'Kowalski, salon dwa okna 120 na 150 dzień-noc bambus', at: '' }] }) },
+    sprawdz: (d, k) => {
+      const o: string[] = []; akcja(d, 'oferta', o); ile(d, 2, o);
+      const z = d.oferta.pozycje.find(p => p.produkt !== SALON.produkt);
+      jest(podobneProdukty(k, 'żaluzja').length < 2 || !znajdzProdukt(k, z?.produkt ?? null), `sam wybrał „${z?.produkt}”`, o); return o;
     },
   },
   {
