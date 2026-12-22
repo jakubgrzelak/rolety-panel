@@ -656,6 +656,8 @@ td.cell{cursor:pointer;transition:background .12s}
 td.cell:hover{background:var(--accbg)}
 td.cell.man,.man-l{font-weight:800;color:var(--acc)}
 td.cell.unsure{background:var(--warnbg)}
+td.cell.bezgw{opacity:.55}
+.plista{max-height:70vh;overflow-y:auto}
 .in.cellin{width:80px;padding:3px 6px;text-align:right}
 .ctag b{font-weight:700;opacity:.7;margin-left:3px}
 @media (max-width:1100px){.grid2c{grid-template-columns:1fr}.app.wide{grid-template-columns:minmax(0,1fr) 480px}}

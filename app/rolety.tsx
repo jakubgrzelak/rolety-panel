@@ -41,7 +41,9 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
   const setPoz = (i: number, p: Partial<Pozycja>) => set({ pozycje: f.pozycje.map((x, j) => j === i ? { ...x, ...p } : x) });
   const zapisz = async () => { const r = await act('zapisz' + o.id, 'oferta-zapisz', { id: o.id, ...f }, { ok: 'Zapisane i przeliczone' }); if (r) { setW(r.wyliczenie); setDirty(false); } return r; };
   const k = d.cennik;
-  const produkty = k.products;
+  // wyłączone cenniki nie liczą cen, więc nie proponujemy ich produktów
+  const listy = k.lists.filter(l => l.active);
+  const produkty = k.products.filter(p => listy.some(l => l.id === p.price_list_id));
   return <>
     <div className="row nowrap"><span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span>{o.z_telegrama && <span className="pill tg">z Telegrama</span>}</div>
     <h2 className="mt8">{o.nr ? `Oferta ${nrOferty(o)}` : 'Szkic oferty'}</h2>
@@ -65,18 +67,18 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
             {edyt && <button className="btn xs" onClick={() => set({ pozycje: f.pozycje.filter((_, j) => j !== i) })} aria-label="Usuń pozycję">Usuń</button>}</div>
           <select className={'in mt6' + (!prod ? ' err' : '')} value={prod?.code ?? (p.produkt ?? '')} disabled={!edyt} onChange={e => setPoz(i, { produkt: e.target.value || null, tkanina: null, dodatki: [] })}>
             {!prod && <option value={p.produkt ?? ''}>{p.produkt ? `„${p.produkt}” (nie ma w cenniku)` : 'Wybierz produkt…'}</option>}
-            {produkty.map(x => <option key={x.id} value={x.code}>{x.name} ({x.code})</option>)}
+            {listy.map(l => <optgroup key={l.id} label={`${l.supplier}: ${l.name}`}>{produkty.filter(x => x.price_list_id === l.id).map(x => <option key={x.id} value={x.code}>{x.name} ({x.code})</option>)}</optgroup>)}
           </select>
-          {tk.length > 0 && <select className={'in mt6' + (!tk.some(t => t.code === p.tkanina) ? ' err' : '')} value={p.tkanina ?? ''} disabled={!edyt} onChange={e => setPoz(i, { tkanina: e.target.value || null })}>
-            <option value="">Tkanina / kolor…</option>
-            {tk.map(t => <option key={t.code} value={t.code}>{t.name} · gr. {t.grupa}</option>)}
+          {tk.length > 0 && <select className={'in mt6' + (!tk.some(t => t.code === p.tkanina) && tk.some(t => t.grupa) ? ' err' : '')} value={p.tkanina ?? ''} disabled={!edyt} onChange={e => setPoz(i, { tkanina: e.target.value || null })}>
+            <option value="">{prod?.tryb === 'szt' ? 'Model…' : 'Tkanina / kolor…'}</option>
+            {tk.map(t => <option key={t.code} value={t.code}>{t.name}{t.grupa && prod?.tryb !== 'szt' ? ` · gr. ${t.grupa}` : ''}{t.max_w ? ` · do ${t.max_w} cm` : ''}</option>)}
           </select>}
           <div className="dims mt6">
-            <label>szer. cm<PoleLiczba value={p.szer_cm} disabled={!edyt} onChange={v => setPoz(i, { szer_cm: v })} /></label>
+            {prod?.tryb !== 'szt' && <><label>szer. cm<PoleLiczba value={p.szer_cm} disabled={!edyt} onChange={v => setPoz(i, { szer_cm: v })} /></label>
             <span className="x">×</span>
-            <label>wys. cm<PoleLiczba value={p.wys_cm} disabled={!edyt} onChange={v => setPoz(i, { wys_cm: v })} /></label>
+            <label>wys. cm<PoleLiczba value={p.wys_cm} disabled={!edyt} onChange={v => setPoz(i, { wys_cm: v })} /></label></>}
             <label>szt.<PoleLiczba calkowita value={p.ilosc} disabled={!edyt} onChange={v => setPoz(i, { ilosc: v })} /></label>
-            <label title="Wpisz, żeby nadpisać cenę z cennika (netto za sztukę)">cena ręczna<PoleLiczba placeholder="z cennika" value={p.cena_reczna} disabled={!edyt} onChange={v => setPoz(i, { cena_reczna: v })} /></label>
+            <label title="Wpisz, żeby nadpisać cenę z cennika (netto za sztukę, bez VAT)">cena ręczna<PoleLiczba placeholder="z cennika" value={p.cena_reczna} disabled={!edyt} onChange={v => setPoz(i, { cena_reczna: v })} /></label>
           </div>
           {dod.length > 0 && <div className="chips mt6">{dod.map(x => <button key={x.code} className="chip sm" disabled={!edyt} aria-pressed={p.dodatki.includes(x.code)}
             onClick={() => setPoz(i, { dodatki: p.dodatki.includes(x.code) ? p.dodatki.filter(c => c !== x.code) : [...p.dodatki, x.code] })}>{x.name}</button>)}</div>}
@@ -396,30 +398,42 @@ function FormKlienta({ v, set, onSave }: { v: any; set: (v: any) => void; onSave
 }
 
 // ======================= CENNIK =======================
+/** Cenniki przepisane z PDF: pliki w lib/cenniki, wgrywa lib/cennik.ts wgrajCennikDostawcy. */
+const DOSTAWCY = [
+  { plik: 'kallipso-moskitiery', supplier: 'Kallipso', name: 'Moskitiery 2026' },
+  { plik: 'kallipso-zaluzje', supplier: 'Kallipso', name: 'Żaluzje poziome 2026' },
+];
 export function CennikTab({ d }: { d: Data }) {
   const { act } = useP();
   const k = d.cennik;
   const [prodId, setProdId] = useState<string | null>(k.products[0]?.id ?? null);
+  const doWgrania = DOSTAWCY.filter(x => !k.lists.some(l => l.supplier === x.supplier && l.name === x.name));
+  const wgraj = d.owner && doWgrania.length > 0 && <div className="row mt12">{doWgrania.map(x => <Btn key={x.plik} k={'dost' + x.plik} onClick={() => act('dost' + x.plik, 'cennik-dostawcy', { plik: x.plik }, { ok: `Wgrany cennik ${x.supplier}: ${x.name}` })}>Wgraj {x.supplier}: {x.name}</Btn>)}</div>;
   if (!k.lists.length) return <div className="main"><div className="card pad">
     <div className="empty"><b>Nie ma jeszcze cennika</b>Na start wgraj przykładowy cennik (wymyślony dostawca: rolety, dzień-noc, plisy, żaluzje, moskitiery). Wycena i bot od razu zaczną liczyć ceny.
       <div className="row mt12" style={{ justifyContent: 'center' }}>{d.owner ? <Btn k="przyklad" cls="pri" onClick={() => act('przyklad', 'cennik-przyklad', {}, { ok: 'Przykładowy cennik wgrany' })}>Wgraj przykładowy cennik</Btn> : <span className="meta">Cennik wgrywa właściciel.</span>}</div>
-      <p className="meta mt12">Wgrywanie cenników dostawców z PDF (AI rozczytuje tabele) dojdzie w kolejnym etapie.</p></div>
+      {wgraj && <><p className="meta mt12">Albo od razu prawdziwe cenniki dostawcy, przepisane z PDF:</p>{wgraj}</>}</div>
   </div></div>;
   const prod = k.products.find(p => p.id === prodId) ?? null;
   return <div className="main">
     {k.lists.map(l => <div key={l.id} className="card pad mb10">
       <div className="row between"><div><b className="big">{l.supplier}</b> <span className="meta">· {l.name}</span>{l.source === 'przyklad' && <span className="pill tg">przykład</span>}{!l.active && <span className="pill os-anulowana">nieaktywny</span>}</div>
-        <span className="meta">{l.produkty} produktów{l.valid_from ? ` · od ${dataPl(l.valid_from)}` : ''}</span></div>
+        <span className="row nowrap"><span className="meta">{l.produkty} produktów{l.valid_from ? ` · od ${dataPl(l.valid_from)}` : ''}</span>
+          {d.owner && <Btn k={'akt' + l.id} cls="xs" onClick={() => act('akt' + l.id, 'cennik-ustaw', { id: l.id, active: !l.active }, { ok: l.active ? 'Cennik wyłączony' : 'Cennik włączony' })}>{l.active ? 'Wyłącz' : 'Włącz'}</Btn>}</span></div>
       <div className="row mt8">
         <Procent label="Narzut na cenę katalogową" v={l.narzut_pct} disabled={!d.owner} onSave={v => act('nz' + l.id, 'cennik-ustaw', { id: l.id, narzut_pct: v }, { ok: 'Narzut zapisany' })} help="Cena dla klienta = katalogowa + narzut" />
         <Procent label="Nasz rabat u dostawcy" v={l.rabat_pct} disabled={!d.owner} onSave={v => act('rb' + l.id, 'cennik-ustaw', { id: l.id, rabat_pct: v }, { ok: 'Rabat zapisany' })} help="Tylko do liczenia marży" />
+        <Procent label="VAT w cenach cennika" v={l.ceny_z_vat ?? 0} disabled={!d.owner} onSave={v => act('vz' + l.id, 'cennik-ustaw', { id: l.id, ceny_z_vat: v }, { ok: 'Zapisane' })} help="Ile VAT jest już w cenach dostawcy. 0 = ceny netto. Przed wyceną odejmujemy ten VAT." />
       </div>
     </div>)}
+    {wgraj && <div className="card pad mb10"><b>Cenniki dostawców</b> <span className="meta">przepisane z PDF</span>{wgraj}</div>}
     <div className="grid2c">
       <div className="card pad">
         <h3 className="mt0">Produkty</h3>
-        <ul className="plist">{k.products.map(p => <li key={p.id}><button className="prow" aria-current={p.id === prodId} onClick={() => setProdId(p.id)}>
-          <b>{p.name}</b><small>{p.code} · {p.category} · {p.tryb === 'm2' ? 'cena za m²' : 'tabela szer. × wys.'}{p.reczne ? ` · ✏️ ${p.reczne} ręcznie` : ''}</small></button></li>)}</ul>
+        <div className="plista">{k.lists.map(l => <div key={l.id}>
+          {k.lists.length > 1 && <small className="meta"><b>{l.supplier}: {l.name}</b>{l.active ? '' : ' (wyłączony)'}</small>}
+          <ul className="plist">{k.products.filter(p => p.price_list_id === l.id).map(p => <li key={p.id}><button className="prow" aria-current={p.id === prodId} onClick={() => setProdId(p.id)}>
+          <b>{p.name}</b><small>{p.code} · {p.category} · {p.tryb === 'm2' ? 'cena za m²' : p.tryb === 'szt' ? 'cena za sztukę' : 'tabela szer. × wys.'}{p.reczne ? ` · ✏️ ${p.reczne} ręcznie` : ''}{p.niepewne ? ` · ⚠️ ${p.niepewne} do sprawdzenia` : ''}</small></button></li>)}</ul></div>)}</div>
         <h3 className="sec">Usługi firmy</h3>
         {k.extras.filter(e => e.usluga).map(e => <Kwota key={e.id} label={e.name} v={e.wartosc_reczna ?? e.wartosc} disabled={!d.owner} onSave={v => act('ex' + e.id, 'cennik-dodatek', { id: e.id, wartosc: v }, { ok: 'Zapisane' })} />)}
       </div>
@@ -446,6 +460,7 @@ function Siatka({ p, k, owner }: { p: Cennik['products'][number]; k: Cennik; own
   const [ed, setEd] = useState<{ id: string; v: string } | null>(null);
   const load = () => api('cennik-siatka', { product_id: p.id }).then(c => { setCells(c); setGrupa(g => g ?? c[0]?.grupa ?? ''); });
   useEffect(() => { load(); }, [p.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lista = k.lists.find(l => l.id === p.price_list_id);
   const grupy = useMemo(() => [...new Set((cells ?? []).map(c => c.grupa))], [cells]);
   const tk = k.fabrics.filter(f => f.price_list_id === p.price_list_id && (!f.products.length || f.products.includes(p.code)));
   const dod = k.extras.filter(e => !e.usluga && (e.product_id === p.id || (!e.product_id && e.price_list_id === p.price_list_id)));
@@ -455,17 +470,18 @@ function Siatka({ p, k, owner }: { p: Cennik['products'][number]; k: Cennik; own
   const sz = [...new Set(cg.map(c => c.szer_do))].sort((a, b) => a - b), wy = [...new Set(cg.map(c => c.wys_do))].sort((a, b) => a - b);
   const Cell = ({ c }: { c?: typeof cells[number] }) => !c ? <td>—</td> : ed?.id === c.id
     ? <td><input className="in cellin" autoFocus value={ed.v} onChange={e => setEd({ id: c.id, v: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') zapisz(c.id, ed.v || null); if (e.key === 'Escape') setEd(null); }} onBlur={() => zapisz(c.id, ed.v || null)} /></td>
-    : <td className={'r cell' + (c.cena_reczna != null ? ' man' : '') + (c.pewnosc ? ' unsure' : '')} title={c.cena_reczna != null ? `Ręcznie (w cenniku: ${zl(c.cena)}). Kliknij, wyczyść i Enter, żeby wrócić.` : 'Kliknij, żeby poprawić ręcznie'}
+    : <td className={'r cell' + (c.cena_reczna != null ? ' man' : '') + (c.pewnosc === 'niepewne' ? ' unsure' : c.pewnosc === 'bez_gwarancji' ? ' bezgw' : '')} title={c.cena_reczna != null ? `Ręcznie (w cenniku: ${zl(c.cena)}). Kliknij, wyczyść i Enter, żeby wrócić.` : c.pewnosc === 'niepewne' ? 'Wygląda na błąd druku w cenniku. Sprawdź u dostawcy i popraw.' : c.pewnosc === 'bez_gwarancji' ? 'Ponad limit gwarancji producenta' : 'Kliknij, żeby poprawić ręcznie'}
       onClick={() => setEd({ id: c.id, v: c.cena_reczna != null ? String(c.cena_reczna) : '' })}>{zl(c.cena_reczna ?? c.cena, false).replace(' zł', '')}</td>;
   return <>
     <div className="row between"><h3 className="mt0">{p.name}</h3><span className="meta">{p.code}{p.min_w ? ` · ${p.min_w}–${p.max_w} × ${p.min_h}–${p.max_h} cm` : ''}</span></div>
-    {grupy.length > 1 || grupy[0] ? <div className="filters chips mt8">{grupy.map(g => <button key={g} className="chip" aria-pressed={g === grupa} onClick={() => setGrupa(g)}>Grupa {g}</button>)}</div> : null}
-    {p.tryb === 'm2' ? <table className="mt8"><tbody>{cg.map(c => <tr key={c.id}><td>Cena za m² (min. {p.min_m2 ?? 0} m²)</td><Cell c={c} /></tr>)}</tbody></table> :
+    {p.notes && <p className="meta">{p.notes}</p>}
+    {p.tryb !== 'szt' && (grupy.length > 1 || grupy[0]) ? <div className="filters chips mt8">{grupy.map(g => <button key={g} className="chip" aria-pressed={g === grupa} onClick={() => setGrupa(g)}>Grupa {g}</button>)}</div> : null}
+    {p.tryb === 'szt' ? <table className="mt8"><tbody>{cells.map(c => <tr key={c.id}><td>{tk.find(t => t.grupa === c.grupa)?.name ?? c.grupa}</td><Cell c={c} /></tr>)}</tbody></table> : p.tryb === 'm2' ? <table className="mt8"><tbody>{cg.map(c => <tr key={c.id}><td>Cena za m² (min. {p.min_m2 ?? 0} m²)</td><Cell c={c} /></tr>)}</tbody></table> :
       <div className="scroll mt8"><table className="grid"><thead><tr><th>wys. \ szer.</th>{sz.map(s => <th key={s} className="r">do {s}</th>)}</tr></thead>
         <tbody>{wy.map(h => <tr key={h}><th>do {h}</th>{sz.map(s => <Cell key={s} c={cg.find(c => c.szer_do === s && c.wys_do === h)} />)}</tr>)}</tbody></table></div>}
-    <p className="meta mt8">Ceny katalogowe netto w zł. Kliknij komórkę, żeby poprawić cenę ręcznie (zostanie przy kolejnych wersjach cennika). <span className="man-l">Pogrubione</span> = poprawione ręcznie.</p>
-    {tk.length > 0 && <><h3 className="sec">Tkaniny</h3><div className="chips">{tk.filter(t => !grupa || t.grupa === grupa).map(t => <span key={t.code} className="ctag">{t.name} <b>{t.code}</b></span>)}</div></>}
-    {dod.length > 0 && <><h3 className="sec">Dodatki</h3>{dod.map(e => <Kwota key={e.id} label={e.name} jed={e.rodzaj === 'procent' ? '%' : e.rodzaj === 'za_m2' ? 'zł/m²' : e.rodzaj === 'za_mb' ? 'zł/mb' : 'zł/szt.'} v={e.wartosc_reczna ?? e.wartosc} disabled={!owner}
+    <p className="meta mt8">Ceny katalogowe {lista?.ceny_z_vat ? `z VAT ${lista.ceny_z_vat}%` : 'netto'} w zł. Kliknij komórkę, żeby poprawić cenę ręcznie (zostanie przy kolejnych wersjach cennika). <span className="man-l">Pogrubione</span> = poprawione ręcznie.{cells.some(c => c.pewnosc === 'niepewne') && ' Żółte = wygląda na błąd druku, sprawdź u dostawcy.'}{cells.some(c => c.pewnosc === 'bez_gwarancji') && ' Szare = ponad limit gwarancji producenta.'}</p>
+    {tk.length > 0 && p.tryb !== 'szt' && <><h3 className="sec">Tkaniny i kolory</h3><div className="chips">{tk.filter(t => !grupa || t.grupa === grupa).map(t => <span key={t.code} className="ctag">{t.name} <b>{t.code}</b></span>)}</div></>}
+    {dod.length > 0 && <><h3 className="sec">Dodatki</h3>{dod.map(e => e.progi ? <p key={e.id} className="meta"><b>{e.name}</b>: {e.progi.map(([s, v]) => `do ${String(s).replace('.', ',')} cm ${v} zł`).join(', ')}</p> : <Kwota key={e.id} label={e.name} jed={e.rodzaj === 'procent' ? '%' : e.rodzaj === 'za_m2' ? 'zł/m²' : e.rodzaj === 'za_mb' ? 'zł/mb' : 'zł/szt.'} v={e.wartosc_reczna ?? e.wartosc} disabled={!owner}
       onSave={v => act('ex' + e.id, 'cennik-dodatek', { id: e.id, wartosc: v }, { ok: 'Zapisane' })} />)}</>}
   </>;
 }

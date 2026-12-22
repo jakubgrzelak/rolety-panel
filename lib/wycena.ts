@@ -2,13 +2,17 @@
 // Zasada: cenę zawsze liczy ten kod. AI tylko rozumie wiadomość i wskazuje produkt, tkaninę i wymiary.
 
 export interface Produkt {
-  id: string; code: string; name: string; category: string; tryb: 'siatka' | 'm2'; min_m2: number | null;
+  id: string; code: string; name: string; category: string; tryb: 'siatka' | 'm2' | 'szt'; notes?: string; min_m2: number | null;
   min_w: number | null; max_w: number | null; min_h: number | null; max_h: number | null;
   price_list_id: string; cennik: string; narzut_pct: number; rabat_pct: number; grupy: string[];
 }
-export interface Tkanina { code: string; name: string; grupa: string; products: string[]; price_list_id: string }
-export interface Komorka { product_id: string; grupa: string; szer_do: number; wys_do: number; cena: number | null; reczna: boolean }
-export interface Dodatek { code: string; name: string; rodzaj: 'za_szt' | 'procent' | 'za_m2' | 'za_mb'; wartosc: number | null; product_id: string | null; price_list_id: string | null; usluga: boolean }
+export interface Tkanina { code: string; name: string; grupa: string; products: string[]; price_list_id: string; max_w?: number | null }
+export interface Komorka { product_id: string; grupa: string; szer_do: number; wys_do: number; cena: number | null; reczna: boolean; pewnosc?: string | null }
+export interface Dodatek { code: string; name: string; rodzaj: 'za_szt' | 'procent' | 'za_m2' | 'za_mb' | 'wg_szer'; wartosc: number | null; product_id: string | null; price_list_id: string | null; usluga: boolean;
+  progi?: [number, number][] | null;        // wg_szer: [szerokość do (cm), zł]
+  wybor?: string | null;                    // trzeba wskazać jeden z dodatków o tym samym „wybor” (np. naped)
+  auto_od?: number | null;                  // dolicza się sam, gdy szerokość albo wysokość przekracza tyle cm
+}
 export interface Katalog { produkty: Produkt[]; tkaniny: Tkanina[]; komorki: Komorka[]; dodatki: Dodatek[] }
 
 export interface Pozycja {
@@ -57,22 +61,30 @@ export function znajdzTkanine(k: Katalog, p: Produkt, code: string | null) {
 /** Cena z siatki: najmniejszy próg szerokości ≥ szer i najmniejszy próg wysokości ≥ wys. */
 export function cenaZSiatki(k: Katalog, p: Produkt, grupa: string, szer: number, wys: number) {
   const cells = k.komorki.filter(c => c.product_id === p.id && c.grupa === grupa);
+  if (p.tryb === 'szt') {
+    const c = cells[0];
+    return !c || c.cena == null ? null : { cena: c.cena, reczna: c.reczna, pewnosc: c.pewnosc ?? null, opis: 'cena za sztukę' };
+  }
   if (p.tryb === 'm2') {
     const c = cells[0];
     if (!c || c.cena == null) return null;
     const m2 = Math.max((szer * wys) / 1e4, p.min_m2 ?? 0);
-    return { cena: zl(c.cena * m2), reczna: c.reczna, opis: `${kwota(c.cena)}/m² × ${m2.toFixed(2).replace('.', ',')} m²` };
+    return { cena: zl(c.cena * m2), reczna: c.reczna, pewnosc: c.pewnosc ?? null, opis: `${kwota(c.cena)}/m² × ${m2.toFixed(2).replace('.', ',')} m²` };
   }
   const sz = [...new Set(cells.map(c => c.szer_do))].sort((a, b) => a - b).find(s => s >= szer);
   const wy = [...new Set(cells.map(c => c.wys_do))].sort((a, b) => a - b).find(h => h >= wys);
   if (sz == null || wy == null) return null;
   const c = cells.find(x => x.szer_do === sz && x.wys_do === wy);
   if (!c || c.cena == null) return null;
-  return { cena: c.cena, reczna: c.reczna, opis: `siatka do ${sz}×${wy} cm` };
+  return { cena: c.cena, reczna: c.reczna, pewnosc: c.pewnosc ?? null, opis: `siatka do ${sz}×${wy} cm` };
 }
 
 const DODATKI_PRODUKTU = (k: Katalog, p: Produkt) => k.dodatki.filter(d => !d.usluga && (d.product_id === p.id || (!d.product_id && d.price_list_id === p.price_list_id)));
 export const dodatkiDla = DODATKI_PRODUKTU;
+/** Kolory/tkaniny produktu. */
+export const tkaninyDla = (k: Katalog, p: Produkt) => k.tkaniny.filter(f => f.price_list_id === p.price_list_id && (!f.products.length || f.products.includes(p.code)));
+/** Jak nazywać wybór „tkaniny”: w żaluzjach i moskitierach to kolor, w pilotach konkretny model. */
+export const nazwaTkaniny = (p: Pick<Produkt, 'category' | 'tryb'>) => p.tryb === 'szt' ? 'model' : /żaluz|moskit/i.test(p.category) ? 'kolor' : 'tkanina';
 export const montazUsluga = (k: Katalog) => k.dodatki.find(d => d.usluga && d.code === 'montaz') ?? null;
 
 export function policzPozycje(k: Katalog, x: Pozycja, nr: number): WynikPozycji {
@@ -88,38 +100,57 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number): WynikPozycji 
     braki.push(x.produkt ? `Pozycja ${nr}${gdzie}: nie mam w cenniku „${x.produkt}”. Który produkt wycenić${lista ? ` (mam: ${lista})` : ''}? Możesz też wpisać cenę ręcznie w panelu.` : `Pozycja ${nr}${gdzie}: jaki produkt${lista ? ` (mam: ${lista})` : ''}?`);
     return pusty(x.produkt ?? `Pozycja ${nr}`);
   }
-  if (x.szer_cm == null && x.wys_cm == null) braki.push(`Pozycja ${nr}${gdzie}: jakie wymiary (szerokość × wysokość w cm)?`);
+  const bezWymiaru = p.tryb === 'szt';
+  if (bezWymiaru) { /* pilot, zasilacz: bez wymiarów */ }
+  else if (x.szer_cm == null && x.wys_cm == null) braki.push(`Pozycja ${nr}${gdzie}: jakie wymiary (szerokość × wysokość w cm)?`);
   else if (x.szer_cm == null) braki.push(`Pozycja ${nr}${gdzie}: jaka szerokość (cm)?`);
   else if (x.wys_cm == null) braki.push(`Pozycja ${nr}${gdzie}: jaka wysokość (cm)?`);
   const maGrupy = p.grupy.some(g => g !== '');
   const t = znajdzTkanine(k, p, x.tkanina);
   if (maGrupy && !t) {
-    const dost = k.tkaniny.filter(f => f.price_list_id === p.price_list_id && (!f.products.length || f.products.includes(p.code))).map(f => f.name);
+    const dost = tkaninyDla(k, p).map(f => f.name);
+    const co = nazwaTkaniny(p), jaka = co === 'model' ? 'Jaki model' : co === 'kolor' ? 'Jaki kolor' : 'Jaka tkanina lub kolor';
     const np = dost.length ? ` (np. ${dost.slice(0, 6).join(', ')})` : '';
-    braki.push(x.tkanina ? `Pozycja ${nr}${gdzie}: nie znam tkaniny „${x.tkanina}” dla ${p.name}. Jaka tkanina lub kolor${np}?` : `Pozycja ${nr}${gdzie}: jaka tkanina lub kolor${np}?`);
+    braki.push(x.tkanina ? `Pozycja ${nr}${gdzie}: nie znam ${co === 'model' ? 'modelu' : co === 'kolor' ? 'koloru' : 'tkaniny'} „${x.tkanina}” dla ${p.name}. ${jaka}${np}?` : `Pozycja ${nr}${gdzie}: ${jaka.toLowerCase()}${np}?`);
   }
-  const opis = [p.name, t && `tkanina ${t.name}`, x.szer_cm != null && x.wys_cm != null && `${x.szer_cm}×${x.wys_cm} cm`].filter(Boolean).join(', ');
+  const dost = DODATKI_PRODUKTU(k, p);
+  const ma = (code: string) => (x.dodatki ?? []).some(c => c.toLowerCase() === code.toLowerCase());
+  for (const grupa of x.cena_reczna == null ? new Set(dost.map(d => d.wybor).filter(Boolean)) : []) {
+    const z = dost.filter(d => d.wybor === grupa);
+    if (!z.some(d => ma(d.code))) braki.push(`Pozycja ${nr}${gdzie}: ${grupa === 'naped' ? 'jaki napęd' : `jaki dodatek (${grupa})`} (np. ${z.slice(0, 3).map(d => d.name.replace(/^Napęd /, '')).join('; ')})?`);
+  }
+  const opis = [p.name, t && (bezWymiaru ? t.name : `${nazwaTkaniny(p)} ${t.name}`), !bezWymiaru && x.szer_cm != null && x.wys_cm != null && `${x.szer_cm}×${x.wys_cm} cm`].filter(Boolean).join(', ');
   const w: WynikPozycji = { ...pusty(p.name), nazwa: `${p.name}${gdzie}`, opis };
   if (braki.length) return w;
 
-  const szer = x.szer_cm!, wys = x.wys_cm!;
-  if ((p.min_w && szer < p.min_w) || (p.max_w && szer > p.max_w) || (p.min_h && wys < p.min_h) || (p.max_h && wys > p.max_h))
+  const szer = bezWymiaru ? 0 : x.szer_cm!, wys = bezWymiaru ? 0 : x.wys_cm!;
+  if (!bezWymiaru && ((p.min_w && szer < p.min_w) || (p.max_w && szer > p.max_w) || (p.min_h && wys < p.min_h) || (p.max_h && wys > p.max_h)))
     uwagi.push(`Wymiar ${szer}×${wys} poza zakresem produktu (${p.min_w ?? '?'}–${p.max_w ?? '?'} × ${p.min_h ?? '?'}–${p.max_h ?? '?'} cm).`);
+  if (t?.max_w && szer > t.max_w) uwagi.push(`${t.name}: ten kolor tylko do ${t.max_w} cm szerokości.`);
   const baza = uwagi.length ? null : cenaZSiatki(k, p, maGrupy ? t!.grupa : '', szer, wys);
   if (!baza && !uwagi.length) uwagi.push('Brak ceny w cenniku dla tego wymiaru.');
+
+  if (baza?.pewnosc === 'niepewne' && !baza.reczna) uwagi.push('Cena w cenniku dostawcy wygląda na błąd druku. Sprawdź ją u dostawcy.');
+  if (baza?.pewnosc === 'bez_gwarancji') uwagi.push('Ten wymiar przekracza limit gwarancji producenta.');
+  if (baza && !t && !bezWymiaru) {
+    const kolory = tkaninyDla(k, p), szerokie = kolory.filter(f => !f.max_w || f.max_w >= szer);
+    if (szerokie.length && szerokie.length < kolory.length) uwagi.push(`Ta szerokość tylko w kolorach: ${szerokie.map(f => f.name).join(', ')}.`);
+  }
 
   const narzut = 1 + (p.narzut_pct || 0) / 100;
   const bazaKlient = baza ? zl(baza.cena * narzut) : null;
   const m2 = (szer * wys) / 1e4;
-  const dost = DODATKI_PRODUKTU(k, p);
+  const auto = bezWymiaru ? [] : dost.filter(d => d.auto_od && Math.max(szer, wys) > d.auto_od && !ma(d.code)).map(d => d.code);
   const dodatki: WynikPozycji['dodatki'] = [];
   let kosztDod = 0;
-  for (const code of x.dodatki ?? []) {
+  for (const code of [...(x.dodatki ?? []), ...auto]) {
     const d = dost.find(z => z.code.toLowerCase() === code.toLowerCase());
     if (!d) { uwagi.push(`Nieznany dodatek „${code}” (pominięty).`); continue; }
-    if (d.wartosc == null) { uwagi.push(`Dodatek „${d.name}” bez ceny.`); continue; }
-    const katalog = d.rodzaj === 'za_szt' ? d.wartosc : d.rodzaj === 'za_m2' ? d.wartosc * m2 : d.rodzaj === 'za_mb' ? d.wartosc * szer / 100
-      : baza ? baza.cena * d.wartosc / 100 : 0;
+    const wart = d.rodzaj === 'wg_szer' ? [...(d.progi ?? [])].sort((a, b) => a[0] - b[0]).find(([do_]) => szer <= do_)?.[1] ?? null : d.wartosc;
+    if (wart == null && d.rodzaj === 'wg_szer') { uwagi.push(`Dodatek „${d.name}”: brak ceny dla szerokości ${szer} cm.`); continue; }
+    if (wart == null) { uwagi.push(`Dodatek „${d.name}” bez ceny.`); continue; }
+    const katalog = d.rodzaj === 'za_szt' || d.rodzaj === 'wg_szer' ? wart : d.rodzaj === 'za_m2' ? wart * m2 : d.rodzaj === 'za_mb' ? wart * szer / 100
+      : baza ? baza.cena * wart / 100 : 0;
     kosztDod += katalog;
     dodatki.push({ code: d.code, name: d.name, kwota: zl(katalog * narzut) });
   }
@@ -143,7 +174,8 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   for (const p of pozycje) braki.push(...p.braki);
   if (o.montaz == null && o.pozycje.length) braki.push('Czy oferta ma być z montażem?');
 
-  const szt = pozycje.reduce((s, p) => s + p.ilosc, 0);
+  // montaż liczymy od sztuk do zamontowania: pilot czy zasilacz to nie kolejne okno
+  const szt = pozycje.reduce((s, p, i) => s + (znajdzProdukt(k, o.pozycje[i].produkt)?.tryb === 'szt' ? 0 : p.ilosc), 0);
   const m = montazUsluga(k);
   const montaz = o.montaz ? { ilosc: szt, cena: m?.wartosc ?? null, razem: zl((m?.wartosc ?? 0) * szt) } : null;
   const przed = zl(pozycje.reduce((s, p) => s + (p.razem ?? 0), 0) + (montaz?.razem ?? 0));

@@ -73,3 +73,51 @@ test('suma z montażem, rabatem i VAT', () => {
 test('telefon do szukania', () => {
   assert.equal(telNorm('+48 600-100-200'), '600100200');
 });
+
+// ---------- prawdziwe cenniki dostawcy ----------
+const wczytaj = async (plik: string): Promise<Katalog> => {
+  const d = JSON.parse(await (await import('node:fs/promises')).readFile(new URL(`./cenniki/${plik}.json`, import.meta.url), 'utf8'));
+  const netto = (v: number | null) => v == null ? null : Math.round(v / 1.23 * 100) / 100;
+  return {
+    produkty: d.produkty.map((p: any) => ({ ...p, id: p.code, min_m2: null, price_list_id: 'K', cennik: 'Kallipso', narzut_pct: 30, rabat_pct: 0, grupy: [...new Set(p.komorki.map((c: any) => c[0]))] })),
+    tkaniny: d.tkaniny.map((t: any) => ({ ...t, price_list_id: 'K' })),
+    komorki: d.produkty.flatMap((p: any) => p.komorki.map(([grupa, szer_do, wys_do, cena, u]: any) => ({ product_id: p.code, grupa, szer_do, wys_do, cena: netto(cena), reczna: false, pewnosc: [null, 'niepewne', 'bez_gwarancji'][u ?? 0] }))),
+    dodatki: d.dodatki.flatMap((e: any) => e.products.map((c: string) => ({ ...e, wartosc: e.rodzaj === 'procent' ? e.wartosc : netto(e.wartosc), progi: e.progi?.map(([a, b]: any) => [a, netto(b)]), product_id: c, price_list_id: 'K', usluga: false }))),
+  };
+};
+const zN = (brutto: number) => Math.round(Math.round(brutto / 1.23 * 100) / 100 * 1.3 * 100) / 100;   // netto + 30% narzutu
+
+test('Kallipso: moskitiera, próg w górę, profil rozporowy sam powyżej 150 cm, limit gwarancji', async () => {
+  const k = await wczytaj('kallipso-moskitiery');
+  const a = policzPozycje(k, poz({ produkt: 'K-MOL', tkanina: 'BIALY', szer_cm: 55, wys_cm: 115 }), 1);   // przykład z warunków cennika: 60 × 120 = 142 zł
+  assert.equal(a.cena_jedn, zN(142));
+  assert.match(a.opis, /kolor biały/);
+  const b = policzPozycje(k, poz({ produkt: 'K-MOS', tkanina: null, szer_cm: 100, wys_cm: 160 }), 1);
+  assert.deepEqual(b.dodatki.map(d => d.code), ['profil-rozporowy']);
+  assert.equal(b.cena_bazowa, zN(155));
+  const c = policzPozycje(k, poz({ produkt: 'K-MOL', tkanina: 'ZDAB-LUX', szer_cm: 150, wys_cm: 200 }), 1);
+  assert.equal(c.cena_bazowa, zN(457));
+  assert.ok(c.uwagi.some(u => /gwarancji/.test(u)));
+});
+
+test('Kallipso: żaluzja elektryczna pyta o napęd, Premium wg szerokości, błąd druku, kolor z limitem szerokości', async () => {
+  const k = await wczytaj('kallipso-zaluzje');
+  const bez = policzPozycje(k, poz({ produkt: 'K-ZD50E', tkanina: '50-001', szer_cm: 120, wys_cm: 150 }), 1);
+  assert.match(bez.braki[0], /jaki napęd/);
+  const e = policzPozycje(k, poz({ produkt: 'K-ZD50E', tkanina: '50-001', szer_cm: 120, wys_cm: 150, dodatki: ['naped-yooda-sl', 'premium'] }), 1);
+  assert.deepEqual(e.dodatki.map(d => d.kwota), [zN(415), zN(78)]);
+  assert.equal(e.cena_bazowa, zN(1050));
+  const druk = policzPozycje(k, poz({ produkt: 'K-ZB35', tkanina: null, szer_cm: 170, wys_cm: 110 }), 1);
+  assert.ok(druk.uwagi.some(u => /błąd druku/.test(u)));
+  const wasko = policzPozycje(k, poz({ produkt: 'K-ZD50', tkanina: '50-003', szer_cm: 300, wys_cm: 150 }), 1);
+  assert.equal(wasko.razem, null);
+  assert.equal(policzPozycje(k, poz({ produkt: 'K-ZD50', tkanina: '50-001', szer_cm: 300, wys_cm: 150 }), 1).cena_jedn, zN(1720));
+});
+
+test('Kallipso: pilot bez wymiarów nie liczy się do montażu', async () => {
+  const k = await wczytaj('kallipso-zaluzje');
+  const o = policzOferte(k, { pozycje: [poz({ produkt: 'K-SOMFY', tkanina: 'SITUO1', szer_cm: null, wys_cm: null }), poz({ produkt: 'K-ZA25', tkanina: 'A25-900', szer_cm: 60, wys_cm: 60, ilosc: 2 })], montaz: true, rabat_pct: 0, vat_pct: 8, klient: { telefon: '1' } });
+  assert.equal(o.kompletna, true);
+  assert.equal(o.pozycje[0].cena_jedn, zN(254));
+  assert.equal(o.montaz?.ilosc, 2);
+});

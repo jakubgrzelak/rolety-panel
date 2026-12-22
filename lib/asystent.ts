@@ -41,6 +41,8 @@ Zasady dla akcji „oferta”:
 - W polu oferta zwróć PEŁNY, aktualny stan oferty: wszystkie pozycje (także te z otwartej oferty, których wiadomość nie zmienia) i dane klienta. Nie gub niczego.
 - Jedna pozycja = jeden rodzaj okna/produktu o tych samych wymiarach i tkaninie (ilosc = liczba sztuk). Różne wymiary = osobne pozycje.
 - produkt i tkanina: KOD z katalogu poniżej. Jeśli szef opisuje coś, czego nie ma w katalogu, wpisz jego słowa, a kod tego nie wyceni i dopyta.
+- W żaluzjach i moskitierach pole tkanina = kod koloru. Kody kolorów zależą od produktu (grubości lameli): bierz tylko z linii z danym produktem. Pilot, zasilacz, centralka = osobna pozycja bez wymiarów (produkt „sterowanie”, tkanina = kod modelu).
+- Żaluzja z napędem / na pilota / elektryczna: produkt „elektryczna” i dodatek naped-… tylko, gdy padł konkretny napęd; inaczej kod dopyta.
 - „Roleta dzień-noc” bez dopowiedzenia: w kasecie (z prowadnicami), jeśli mowa o kasecie/prowadnicach, inaczej wolnowisząca. Gdy naprawdę niejasne, zostaw puste.
 - Wymiary w centymetrach (liczby). „120 na 150” = szerokość 120, wysokość 150. Milimetry przelicz na cm, metry też. Zawsze najpierw szerokość.
 - dodatki: kody dodatków z katalogu, tylko jeśli wymienione (np. napęd elektryczny, kolor profilu antracyt).
@@ -360,7 +362,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
       select coalesce(f.approved_at, f.updated_at), 'Oferta' || coalesce(' nr ' || f.nr, ' (szkic)') || ' dla ' || coalesce(f.klient->>'imie_nazwisko', '?') || coalesce(', zlecenie nr ' || z.nr, '') || ', status ' || f.status
         from offers f left join orders z on z.id = f.order_id where f.user_id = $2 and f.updated_at > now() - interval '6 hours' and f.status <> 'anulowana'
     ) x order by t desc limit 6`, [ctx.chat_id, ctx.user_id, ctx.org_id]);
-  const katalog = await wczytajKatalog(ctx.org_id);
+  const katalog = await wczytajKatalog(ctx.org_id, undefined, []);   // AI nie dostaje cen, więc bez siatek
   const klienci = await q<{ name: string; phone: string; address: string }>(`select name, phone, address from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
 
   const tresc: Tresc[] = [];

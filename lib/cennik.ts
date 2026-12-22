@@ -1,25 +1,29 @@
 // Cenniki w bazie: wczytanie katalogu do liczenia (lib/wycena.ts), krótki opis dla AI, edycja w panelu, przykładowy cennik.
 import { pool, q, tx, type Tx } from './db.ts';
 import { audit, UserError } from './service.ts';
-import type { Katalog, Produkt } from './wycena.ts';
+import { zl, type Katalog, type Produkt } from './wycena.ts';
 
 type Db = Tx | typeof pool;
 const num = (v: unknown) => (v == null ? null : Number(v));
+const netto = (v: number | null, vat: unknown) => (v == null || !Number(vat) ? v : zl(v / (1 + Number(vat) / 100)));
 
-/** Katalog aktywnych cenników firmy + usługi firmy (montaż). Ceny ręczne wygrywają z cenami z cennika. */
-export async function wczytajKatalog(orgId: string, db: Db = pool): Promise<Katalog> {
+/** Katalog aktywnych cenników firmy + usługi firmy (montaż). Ceny ręczne wygrywają z cenami z cennika.
+ *  Cenniki z VAT w cenach (ceny_z_vat) są tu przeliczane na netto, więc dalej wszystko jest netto.
+ *  kody: ogranicza siatki cen do podanych produktów (cenniki dostawców mają kilkanaście tysięcy cen). */
+export async function wczytajKatalog(orgId: string, db: Db = pool, kody: string[] | null = null): Promise<Katalog> {
   // po kolei: na jednym połączeniu (transakcja, pula 1 na Vercelu) i tak nie pójdą równolegle
   const zapytania: [string, unknown[]][] = [
     [`select p.*, l.supplier || ' – ' || l.name as cennik, l.narzut_pct, l.rabat_pct,
                      coalesce((select array_agg(distinct c.grupa order by c.grupa) from price_cells c where c.product_id = p.id), '{}') as grupy
               from products p join price_lists l on l.id = p.price_list_id
               where p.org_id = $1 and l.active order by l.created_at, p.sort, p.name`, [orgId]],
-    [`select f.code, f.name, f.grupa, f.products, f.price_list_id from fabrics f join price_lists l on l.id = f.price_list_id
+    [`select f.code, f.name, f.grupa, f.products, f.price_list_id, f.max_w from fabrics f join price_lists l on l.id = f.price_list_id
               where f.org_id = $1 and l.active order by f.grupa, f.name`, [orgId]],
-    [`select c.product_id, c.grupa, c.szer_do, c.wys_do, coalesce(c.cena_reczna, c.cena) as cena, c.cena_reczna is not null as reczna
+    [`select c.product_id, c.grupa, c.szer_do, c.wys_do, coalesce(c.cena_reczna, c.cena) as cena, c.cena_reczna is not null as reczna, c.pewnosc, l.ceny_z_vat
               from price_cells c join products p on p.id = c.product_id join price_lists l on l.id = p.price_list_id
-              where c.org_id = $1 and l.active`, [orgId]],
-    [`select e.code, e.name, e.rodzaj, coalesce(e.wartosc_reczna, e.wartosc) as wartosc, e.product_id, e.price_list_id, e.usluga
+              where c.org_id = $1 and l.active and ($2::text[] is null or lower(p.code) = any($2))`, [orgId, kody && kody.map(x => x.trim().toLowerCase())]],
+    [`select e.code, e.name, e.rodzaj, coalesce(e.wartosc_reczna, e.wartosc) as wartosc, e.product_id, e.price_list_id, e.usluga,
+                     e.progi, e.wybor, e.auto_od, l.ceny_z_vat
               from extras e left join price_lists l on l.id = e.price_list_id
               where e.org_id = $1 and (e.price_list_id is null or l.active) order by e.sort, e.name`, [orgId]],
   ];
@@ -30,8 +34,11 @@ export async function wczytajKatalog(orgId: string, db: Db = pool): Promise<Kata
   return {
     produkty: prod.rows.map(p => ({ ...p, min_m2: num(p.min_m2), narzut_pct: Number(p.narzut_pct), rabat_pct: Number(p.rabat_pct) })) as Produkt[],
     tkaniny: fab.rows,
-    komorki: cells.rows.map(c => ({ ...c, cena: num(c.cena) })),
-    dodatki: ext.rows.map(e => ({ ...e, wartosc: num(e.wartosc) })),
+    komorki: cells.rows.map(({ ceny_z_vat, ...c }) => ({ ...c, cena: netto(num(c.cena), ceny_z_vat) })),
+    dodatki: ext.rows.map(({ ceny_z_vat, ...e }) => ({
+      ...e, wartosc: e.rodzaj === 'procent' ? num(e.wartosc) : netto(num(e.wartosc), ceny_z_vat),
+      progi: e.progi?.map(([do_, v]: [number, number]) => [do_, netto(v, ceny_z_vat)]) ?? null,
+    })),
   };
 }
 
@@ -42,27 +49,30 @@ export function katalogDlaAI(k: Katalog) {
   for (const p of k.produkty) {
     const zakres = p.min_w || p.max_w ? `, szer. ${p.min_w ?? '?'}–${p.max_w ?? '?'} cm, wys. ${p.min_h ?? '?'}–${p.max_h ?? '?'} cm` : '';
     const dod = k.dodatki.filter(d => !d.usluga && (d.product_id === p.id || (!d.product_id && d.price_list_id === p.price_list_id)));
-    const tk = p.grupy.some(g => g) ? 'wymaga tkaniny' : 'bez wyboru tkaniny';
-    lines.push(`- ${p.code}: ${p.name} [${p.category}] (${tk}${zakres})${dod.length ? `; dodatki: ${dod.map(d => `${d.code} = ${d.name}`).join(', ')}` : ''}`);
+    const tk = p.tryb === 'szt' ? 'bez wymiarów; tkanina = kod modelu' : p.grupy.some(g => g) ? 'wymaga tkaniny' : 'bez wyboru tkaniny';
+    lines.push(`- ${p.code}: ${p.name} [${p.category}] (${tk}${zakres})${dod.length ? `; dodatki: ${dod.map(d => `${d.code} = ${d.name}`).join(', ')}` : ''}${p.notes ? `. ${p.notes}` : ''}`);
   }
   if (k.tkaniny.length) {
-    lines.push('TKANINY / KOLORY (pole tkanina = kod; w nawiasie produkty, w których są dostępne):');
-    for (const t of k.tkaniny) lines.push(`- ${t.code}: ${t.name}${t.products.length ? ` (${t.products.join(', ')})` : ''}`);
+    lines.push('TKANINY / KOLORY (pole tkanina = kod; w nawiasie na początku linii produkty, w których są dostępne):');
+    // jedna linia na zestaw produktów: cenniki dostawców mają setki kolorów
+    const zestawy = new Map<string, string[]>();
+    for (const t of k.tkaniny) { const z = t.products.join(', '); zestawy.set(z, [...(zestawy.get(z) ?? []), `${t.code}: ${t.name}`]); }
+    for (const [z, t] of zestawy) lines.push(`- ${z ? `(${z}) ` : ''}${t.join('; ')}`);
   }
   return lines.join('\n');
 }
 
 // ---------- panel: przegląd i ręczne poprawki ----------
 export async function listCenniki(orgId: string) {
-  const lists = await q(`select l.id, l.supplier, l.name, l.valid_from, l.narzut_pct::float, l.rabat_pct::float, l.active, l.source, l.created_at,
+  const lists = await q(`select l.id, l.supplier, l.name, l.valid_from, l.narzut_pct::float, l.rabat_pct::float, l.ceny_z_vat::float, l.active, l.source, l.created_at,
                                 (select count(*)::int from products p where p.price_list_id = l.id) as produkty
                          from price_lists l where l.org_id = $1 order by l.active desc, l.created_at desc`, [orgId]);
-  const products = await q(`select p.id, p.price_list_id, p.code, p.name, p.category, p.tryb, p.min_m2::float, p.min_w, p.max_w, p.min_h, p.max_h, p.sort,
+  const products = await q(`select p.id, p.price_list_id, p.code, p.name, p.category, p.tryb, p.min_m2::float, p.min_w, p.max_w, p.min_h, p.max_h, p.sort, p.notes,
                                    (select count(*)::int from price_cells c where c.product_id = p.id and c.cena_reczna is not null) as reczne,
                                    (select count(*)::int from price_cells c where c.product_id = p.id and c.pewnosc = 'niepewne') as niepewne
                             from products p where p.org_id = $1 order by p.sort, p.name`, [orgId]);
-  const fabrics = await q(`select price_list_id, code, name, grupa, products from fabrics where org_id = $1 order by grupa, name`, [orgId]);
-  const extras = await q(`select id, price_list_id, product_id, code, name, rodzaj, wartosc::float, wartosc_reczna::float, usluga
+  const fabrics = await q(`select price_list_id, code, name, grupa, products, max_w from fabrics where org_id = $1 order by grupa, name`, [orgId]);
+  const extras = await q(`select id, price_list_id, product_id, code, name, rodzaj, wartosc::float, wartosc_reczna::float, usluga, progi, wybor, auto_od
                           from extras where org_id = $1 order by usluga desc, sort, name`, [orgId]);
   return { lists, products, fabrics, extras };
 }
@@ -82,11 +92,16 @@ export async function ustawCeneReczna(orgId: string, actor: string, cellId: stri
   await audit(pool, orgId, actor, v == null ? 'Cofnięto ręczną cenę' : 'Ręczna cena w cenniku', { cellId, ...c, cena_reczna: v });
 }
 
-export async function ustawCennik(orgId: string, actor: string, id: string, d: { narzut_pct?: unknown; rabat_pct?: unknown; active?: unknown }) {
+export async function ustawCennik(orgId: string, actor: string, id: string, d: { narzut_pct?: unknown; rabat_pct?: unknown; ceny_z_vat?: unknown; active?: unknown }) {
   const pct = (v: unknown) => { const n = Number(String(v).replace(',', '.')); if (!isFinite(n) || n < -50 || n > 500) throw new UserError('Zły procent.'); return n; };
   const sets: string[] = [], vals: unknown[] = [id, orgId];
   if (d.narzut_pct !== undefined) { vals.push(pct(d.narzut_pct)); sets.push(`narzut_pct = $${vals.length}`); }
   if (d.rabat_pct !== undefined) { vals.push(pct(d.rabat_pct)); sets.push(`rabat_pct = $${vals.length}`); }
+  if (d.ceny_z_vat !== undefined) {
+    const v = pct(d.ceny_z_vat);
+    if (v < 0 || v > 30) throw new UserError('Zły VAT.');
+    vals.push(v || null); sets.push(`ceny_z_vat = $${vals.length}`);
+  }
   if (d.active !== undefined) { vals.push(!!d.active); sets.push(`active = $${vals.length}`); }
   if (!sets.length) return;
   const { rowCount } = await pool.query(`update price_lists set ${sets.join(', ')} where id = $1 and org_id = $2`, vals);
@@ -174,6 +189,51 @@ export async function wgrajPrzykladowyCennik(orgId: string, actor: string) {
     await c.query(`insert into extras (org_id, code, name, rodzaj, wartosc, usluga, sort) values ($1,'montaz','Montaż (za sztukę)','za_szt',60,true,0)
                    on conflict do nothing`, [orgId]);
     await audit(c, orgId, actor, 'Wgrano przykładowy cennik', { id: l.id });
+    return l.id as string;
+  });
+}
+
+// ---------- cenniki dostawców przepisane z PDF (lib/cenniki/*.json) ----------
+// Ceny jak w PDF (tu: z VAT 23%). Komórka: [grupa, szer. do, wys. do, cena, uwaga], uwaga 1 = podejrzenie błędu druku, 2 = ponad limit gwarancji.
+interface CennikPlik {
+  supplier: string; name: string; valid_from: string; vat: number;
+  produkty: { code: string; name: string; category: string; tryb: string; min_w: number | null; max_w: number | null; min_h: number | null; max_h: number | null; notes: string; komorki: (string | number)[][] }[];
+  tkaniny: { code: string; name: string; grupa: string; products: string[]; max_w: number | null }[];
+  dodatki: { products: string[]; code: string; name: string; rodzaj: string; wartosc: number | null; progi?: number[][]; wybor?: string; auto_od?: number }[];
+}
+const PLIKI: Record<string, () => Promise<{ default: unknown }>> = {
+  'kallipso-moskitiery': () => import('./cenniki/kallipso-moskitiery.json', { with: { type: 'json' } }),
+  'kallipso-zaluzje': () => import('./cenniki/kallipso-zaluzje.json', { with: { type: 'json' } }),
+};
+/** Narzut na start: Sławek, 22.12.2026 („do tych cen trzeba doliczyć 30%”). Właściciel zmienia go w zakładce Cennik. */
+const NARZUT_START = 30;
+
+export async function wgrajCennikDostawcy(orgId: string, actor: string, plik: string) {
+  if (!Object.hasOwn(PLIKI, plik)) throw new UserError('Nie ma takiego cennika.');
+  const d = (await PLIKI[plik]()).default as CennikPlik;
+  return tx(async c => {
+    await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`cennik:${orgId}`]);
+    const { rowCount } = await c.query(`select 1 from price_lists where org_id = $1 and supplier = $2 and name = $3`, [orgId, d.supplier, d.name]);
+    if (rowCount) throw new UserError('Ten cennik już jest wgrany.');
+    const { rows: [l] } = await c.query(`insert into price_lists (org_id, supplier, name, valid_from, narzut_pct, rabat_pct, ceny_z_vat, source, created_by)
+                                         values ($1,$2,$3,$4,$5,0,$6,'pdf',$7) returning id`, [orgId, d.supplier, d.name, d.valid_from, NARZUT_START, d.vat, actor]);
+    await c.query(`insert into products (org_id, price_list_id, code, name, category, tryb, min_w, max_w, min_h, max_h, notes, sort)
+                   select $1, $2, x.code, x.name, x.category, x.tryb, x.min_w, x.max_w, x.min_h, x.max_h, x.notes, x.sort
+                   from jsonb_to_recordset($3::jsonb) x(code text, name text, category text, tryb text, min_w int, max_w int, min_h int, max_h int, notes text, sort int)`,
+      [orgId, l.id, JSON.stringify(d.produkty.map(({ komorki, ...p }, sort) => ({ ...p, sort })))]);
+    await c.query(`insert into price_cells (org_id, product_id, grupa, szer_do, wys_do, cena, pewnosc)
+                   select $1, p.id, k->>0, (k->>1)::int, (k->>2)::int, (k->>3)::numeric, case k->>4 when '1' then 'niepewne' when '2' then 'bez_gwarancji' end
+                   from jsonb_array_elements($3::jsonb) x join products p on p.price_list_id = $2 and p.code = x->>'code', jsonb_array_elements(x->'komorki') k`,
+      [orgId, l.id, JSON.stringify(d.produkty.map(p => ({ code: p.code, komorki: p.komorki })))]);
+    await c.query(`insert into fabrics (org_id, price_list_id, code, name, grupa, products, max_w)
+                   select $1, $2, x.code, x.name, x.grupa, x.products, x.max_w
+                   from jsonb_to_recordset($3::jsonb) x(code text, name text, grupa text, products text[], max_w int)`, [orgId, l.id, JSON.stringify(d.tkaniny)]);
+    await c.query(`insert into extras (org_id, price_list_id, product_id, code, name, rodzaj, wartosc, progi, wybor, auto_od, sort)
+                   select $1, $2, p.id, x.code, x.name, x.rodzaj, x.wartosc, x.progi, x.wybor, x.auto_od, x.sort
+                   from jsonb_to_recordset($3::jsonb) x(products text[], code text, name text, rodzaj text, wartosc numeric, progi jsonb, wybor text, auto_od int, sort int)
+                   join products p on p.price_list_id = $2 and p.code = any(x.products)`, [orgId, l.id, JSON.stringify(d.dodatki.map((e, sort) => ({ ...e, sort })))]);
+    await c.query(`insert into extras (org_id, code, name, rodzaj, wartosc, usluga, sort) values ($1,'montaz','Montaż (za sztukę)','za_szt',60,true,0) on conflict do nothing`, [orgId]);
+    await audit(c, orgId, actor, 'Wgrano cennik dostawcy', { id: l.id, cennik: `${d.supplier} – ${d.name}` });
     return l.id as string;
   });
 }

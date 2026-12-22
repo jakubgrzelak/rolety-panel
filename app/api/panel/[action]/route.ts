@@ -84,6 +84,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'cennik-cena': await cen.ustawCeneReczna(org, who, String(b.id), b.cena); break;
       case 'cennik-ustaw': owner(); await cen.ustawCennik(org, who, String(b.id), b); break;
       case 'cennik-dodatek': owner(); await cen.ustawDodatek(org, who, String(b.id), b.wartosc); break;
+      case 'cennik-dostawcy': owner(); return json({ ok: true, id: await cen.wgrajCennikDostawcy(org, who, String(b.plik)) });
       case 'cennik-przyklad': owner(); return json({ ok: true, id: await cen.wgrajPrzykladowyCennik(org, who) });
       default: return json({ blad: 'Nieznana akcja.' }, 404);
     }

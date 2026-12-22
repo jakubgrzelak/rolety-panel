@@ -248,7 +248,7 @@ export async function pobierzOferte(orgId: string, id: string, db: Db = pool, lo
 
 /** Przeliczenie z aktualnym cennikiem i zapis wyniku. */
 export async function przelicz(db: Db, orgId: string, o: Pick<Oferta, 'id' | 'pozycje' | 'montaz' | 'rabat_pct' | 'vat_pct' | 'klient'>) {
-  const w = policzOferte(await wczytajKatalog(orgId, db), o);
+  const w = policzOferte(await wczytajKatalog(orgId, db, o.pozycje.flatMap(p => p.produkt ?? [])), o);
   await db.query('update offers set wyliczenie = $3, updated_at = now() where id = $1 and org_id = $2', [o.id, orgId, JSON.stringify(w)]);
   return w;
 }

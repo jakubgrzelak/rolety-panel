@@ -27,10 +27,10 @@ export const ROLE_PL: Record<string, string> = { wlasciciel: 'właściciel', biu
 export const ROLE_OPIS: Record<string, string> = { wlasciciel: 'wszystko', biuro: 'wszystko poza ustawieniami i zespołem', zaklad: 'produkcja, bez cen', monter: 'montaże, bez cen' };
 export interface KlientRow { id: string; name: string; phone: string; email: string; address: string; note: string; created_at: string; zlecenia: number; ostatnie: string | null; obrot: number }
 export interface Cennik {
-  lists: { id: string; supplier: string; name: string; valid_from: string | null; narzut_pct: number; rabat_pct: number; active: boolean; source: string; produkty: number }[];
-  products: { id: string; price_list_id: string; code: string; name: string; category: string; tryb: 'siatka' | 'm2'; min_m2: number | null; min_w: number | null; max_w: number | null; min_h: number | null; max_h: number | null; reczne: number; niepewne: number }[];
-  fabrics: { price_list_id: string; code: string; name: string; grupa: string; products: string[] }[];
-  extras: { id: string; price_list_id: string | null; product_id: string | null; code: string; name: string; rodzaj: string; wartosc: number | null; wartosc_reczna: number | null; usluga: boolean }[];
+  lists: { id: string; supplier: string; name: string; valid_from: string | null; narzut_pct: number; rabat_pct: number; ceny_z_vat: number | null; active: boolean; source: string; produkty: number }[];
+  products: { id: string; price_list_id: string; code: string; name: string; category: string; tryb: 'siatka' | 'm2' | 'szt'; notes: string; min_m2: number | null; min_w: number | null; max_w: number | null; min_h: number | null; max_h: number | null; reczne: number; niepewne: number }[];
+  fabrics: { price_list_id: string; code: string; name: string; grupa: string; products: string[]; max_w: number | null }[];
+  extras: { id: string; price_list_id: string | null; product_id: string | null; code: string; name: string; rodzaj: string; wartosc: number | null; wartosc_reczna: number | null; usluga: boolean; progi: [number, number][] | null; wybor: string | null; auto_od: number | null }[];
 }
 export interface Data {
   settings: { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string };
