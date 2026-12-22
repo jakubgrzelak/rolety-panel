@@ -523,7 +523,7 @@ function SprawdzianBota() {
         {w && w !== 'trwa' && !w.ok && <ul className="spr-p">{w.problemy.map((p, i) => <li key={i}>{p}</li>)}</ul>}
         {otw === x.id && <div className="spr-d">
           <p className="meta">{x.opis}</p>
-          {x.zdjecie && <img src="/sprawdzian/kartka-pelna.jpg" alt="Kartka z pomiaru" className="spr-img" />}
+          {x.zdjecie && <img src="/sprawdzian/kartka-pomiar.jpg" alt="Kartka z pomiaru" className="spr-img" />}
           <p><span className="meta">{x.rodzaj === 'glos' ? '🎤 Głosówka' : x.rodzaj === 'zdjecie' ? '📷 Zdjęcie z podpisem' : '✍️ Tekst'}:</span> „{x.tekst}”</p>
           {w && w !== 'trwa' && <>
             <p><span className="meta">Bot zrozumiał:</span> {w.podsumowanie}{w.pytanie ? <><br /><span className="meta">Pyta:</span> {w.pytanie}</> : null}</p>

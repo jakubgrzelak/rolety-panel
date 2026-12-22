@@ -6,7 +6,7 @@ import { obraz, type Tresc } from './ai.ts';
 import { tekstDlaAI, zapytajAI, type KontekstAI } from './asystent.ts';
 import { katalogDlaAI, wczytajKatalog } from './cennik.ts';
 import { terazDlaAI } from './czas.ts';
-import { podobneProdukty, policzOferte, znajdzProdukt, type Katalog, type Pozycja } from './wycena.ts';
+import { kodProduktu, podobneProdukty, policzOferte, znajdzProdukt, type Katalog, type Pozycja } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 
 // Stała chwila rozmowy: poniedziałek 14.12.2026, 10:00 – „w czwartek”, „jutro” mają jedną poprawną odpowiedź.
@@ -53,13 +53,14 @@ export const PRZYPADKI: Przypadek[] = [
   {
     id: 'glos-2-pokoje', tytul: 'Głosówka z pomiaru: dwa pomieszczenia', rodzaj: 'glos',
     opis: 'Klient, adres, telefon, dwa pomieszczenia, montaż – liczby słowami jak z transkrypcji.',
-    tekst: 'Jan Kowalski, Lipowa pięć w Krakowie, telefon sześćset sto dwieście. Salon dwa okna sto dwadzieścia na sto pięćdziesiąt, dzień noc w kasecie, bambus. Kuchnia osiemdziesiąt na sto dwadzieścia, plisa biała. Z montażem.',
+    tekst: 'Jan Kowalski, Lipowa pięć w Krakowie, telefon sześćset sto dwieście. Salon dwa okna sto dwadzieścia na sto pięćdziesiąt, rolety zewnętrzne, antracyt, napęd na klawisz. Kuchnia osiemdziesiąt na sto dwadzieścia, moskitiera okienna lux biała. Z montażem.',
     sprawdz: (d, k) => {
       const o: string[] = []; akcja(d, 'oferta', o); ile(d, 2, o);
       const s = pokoj(d, 'salon'), ku = pokoj(d, 'kuch');
       wym(s, 120, 150, 'salon', o); jest(s?.ilosc === 2, `salon: ${s?.ilosc} szt. zamiast 2`, o);
-      jest(kat(k, s?.produkt ?? null).includes('dzień-noc'), 'salon: to nie roleta dzień-noc', o); jest(tkan(k, s?.tkanina ?? null).includes('bambus'), 'salon: tkanina nie bambus', o);
-      wym(ku, 80, 120, 'kuchnia', o); jest(kat(k, ku?.produkt ?? null).includes('plisa'), 'kuchnia: to nie plisa', o);
+      jest(kat(k, s?.produkt ?? null).includes('zewnętrzna'), 'salon: to nie roleta zewnętrzna', o); jest(tkan(k, s?.tkanina ?? null).includes('standard'), 'salon: antracyt to kolor standardowy', o);
+      jest(s?.dodatki.includes('naped-klawisz'), 'salon: brak napędu na klawisz', o);
+      wym(ku, 80, 120, 'kuchnia', o); jest(kat(k, ku?.produkt ?? null).includes('moskitiera'), 'kuchnia: to nie moskitiera', o); jest(tkan(k, ku?.tkanina ?? null).includes('biały'), 'kuchnia: kolor nie biały', o);
       jest(d.oferta.montaz === true, 'montaż nie zaznaczony', o);
       jest(norm(d.oferta.klient.imie_nazwisko).includes('kowalski'), 'brak nazwiska klienta', o);
       jest(String(d.oferta.klient.telefon ?? '').replace(/\D/g, '').endsWith('600100200'), `telefon „${d.oferta.klient.telefon}”`, o);
@@ -67,16 +68,16 @@ export const PRZYPADKI: Przypadek[] = [
     },
   },
   {
-    id: 'zdjecie-kartki', tytul: 'Zdjęcie odręcznej kartki z pomiaru', rodzaj: 'zdjecie', zdjecie: 'kartka-pelna.jpg',
-    opis: 'Kartka pisana ręcznie: 3 pomieszczenia, przekreślony wymiar, silnik, montaż.',
+    id: 'zdjecie-kartki', tytul: 'Zdjęcie odręcznej kartki z pomiaru', rodzaj: 'zdjecie', zdjecie: 'kartka-pomiar.jpg',
+    opis: 'Kartka pisana ręcznie: 3 pomieszczenia, przekreślony wymiar, napęd na pilota, montaż.',
     tekst: 'z pomiaru',
     sprawdz: (d, k) => {
       const o: string[] = []; akcja(d, 'oferta', o); ile(d, 3, o);
       wym(pokoj(d, 'salon'), 120, 150, 'salon', o); jest(pokoj(d, 'salon')?.ilosc === 2, 'salon: nie 2 szt.', o);
       wym(pokoj(d, 'kuch'), 80, 120, 'kuchnia', o);
       const sy = pokoj(d, 'sypial'); wym(sy, 100, 140, 'sypialnia (przekreślone 145)', o);
-      jest(sy?.dodatki.some(x => /silnik|napęd|elektr/i.test(x)), 'sypialnia: brak silnika', o);
-      jest(tkan(k, sy?.tkanina ?? null).includes('blackout'), 'sypialnia: tkanina nie blackout', o);
+      jest(sy?.dodatki.includes('naped-radio'), 'sypialnia: brak napędu na pilota', o);
+      jest(tkan(k, sy?.tkanina ?? null).includes('drewnopodobny'), 'sypialnia: złoty dąb to kolor drewnopodobny', o);
       jest(d.oferta.montaz === true, 'montaż nie zaznaczony', o);
       jest(norm(d.oferta.klient.imie_nazwisko).includes('kowalski'), 'brak nazwiska', o);
       bezBrakow(d, k, o); return o;
@@ -91,7 +92,7 @@ export const PRZYPADKI: Przypadek[] = [
   {
     id: 'mm', tytul: 'Wymiary w milimetrach', rodzaj: 'tekst',
     opis: '„1250 na 1600” – bot ma przeliczyć na cm.',
-    tekst: 'Nowak, salon 1250 na 1600 mm, dzień-noc w kasecie bambus, bez montażu',
+    tekst: 'Nowak, salon 1250 na 1600 mm, moskitiera okienna LUX brązowa, bez montażu',
     sprawdz: (d, k) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 1, o); wym(d.oferta.pozycje[0], 125, 160, 'salon', o); jest(d.oferta.montaz === false, 'montaż powinien być „nie”', o); bezBrakow(d, k, o); return o; },
   },
   {
@@ -108,9 +109,9 @@ export const PRZYPADKI: Przypadek[] = [
   },
   {
     id: 'literowki', tytul: 'Błędy w transkrypcji', rodzaj: 'glos',
-    opis: '„dzień i noc”, „osiem dziesiąt”, „plisę białom” – ma zrozumieć mimo błędów.',
-    tekst: 'Salon dwa okna sto dwadzieścia na sto pięćdziesiąt dzień i noc w kasecie bambusowa. Kuchnia osiem dziesiąt na sto dwadzieścia plisę białom.',
-    sprawdz: (d, k) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 2, o); wym(pokoj(d, 'kuch'), 80, 120, 'kuchnia', o); jest(kat(k, pokoj(d, 'salon')?.produkt ?? null).includes('dzień-noc'), 'salon: nie dzień-noc', o); return o; },
+    opis: '„rolety zewnętrze”, „osiem dziesiąt”, „żaluzję aluminiowom” – ma zrozumieć mimo błędów.',
+    tekst: 'Salon dwa okna sto dwadzieścia na sto pięćdziesiąt rolety zewnętrze antracytowe na klawisz. Kuchnia osiem dziesiąt na sto dwadzieścia żaluzję aluminiowom dwadzieścia pięć milimetrów.',
+    sprawdz: (d, k) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 2, o); wym(pokoj(d, 'kuch'), 80, 120, 'kuchnia', o); jest(kat(k, pokoj(d, 'salon')?.produkt ?? null).includes('zewnętrzna'), 'salon: to nie roleta zewnętrzna', o); jest(kat(k, pokoj(d, 'kuch')?.produkt ?? null).includes('żaluzja'), 'kuchnia: to nie żaluzja', o); return o; },
   },
   {
     id: 'brak-tkaniny', tytul: 'Brak tkaniny → dopytanie', rodzaj: 'tekst',
@@ -313,6 +314,7 @@ export async function sprawdzJeden(orgId: string, id: string, katalog?: Katalog)
   tresc.push({ type: 'text', text: tekstDlaAI({ ...pusty(), ...c.kontekst }, { tekst: c.tekst, rodzaj: c.rodzaj }, terazDlaAI(TERAZ)) });
   try {
     const { dane } = await zapytajAI(katalogDlaAI(k), tresc);
+    for (const p of dane.oferta.pozycje) p.produkt = kodProduktu(k, p.produkt);   // jak w bocie: pełna nazwa → kod
     const problemy = c.sprawdz(dane, k);
     return {
       id: c.id, tytul: c.tytul, ok: !problemy.length, problemy, podsumowanie: dane.podsumowanie, pytanie: dane.pytanie, sekundy: Math.round((Date.now() - t0) / 100) / 10,

@@ -15,7 +15,8 @@ export const obraz = (buf: Buffer, mime: string): Tresc => ({
 });
 
 export class AIBlad extends Error {
-  constructor(message: string, public ponow = false) { super(message); }
+  ponow: boolean;   // bez „public” w konstruktorze: node --test tylko wycina typy
+  constructor(message: string, ponow = false) { super(message); this.ponow = ponow; }
 }
 
 /** Wywołanie z wymuszonym formatem JSON. effort: low do ekstrakcji/klasyfikacji, medium do podsumowań dnia.
