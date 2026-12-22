@@ -1,5 +1,5 @@
 import { handle, json } from '@/lib/api.ts';
-import { currentUser } from '@/lib/auth.ts';
+import { currentUser, przelaczFirme } from '@/lib/auth.ts';
 import * as svc from '@/lib/service.ts';
 import { zdecyduj, zatwierdzSzkic, odrzucSzkic } from '@/lib/asystent.ts';
 import * as rol from '@/lib/rolety.ts';
@@ -20,6 +20,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     if (!(req.headers.get('content-type') ?? '').includes('application/json')) return json({ blad: 'Zły format.' }, 415);
     const b = await req.json();
     const { action } = await ctx.params;
+    if (action === 'firma-przelacz') {
+      if (!(await przelaczFirme(u.id, String(b.org_id)))) throw new svc.UserError('Nie masz dostępu do tej firmy.');
+      return json({ ok: true });
+    }
+    // karta otwarta jeszcze na poprzedniej firmie nie może nic zapisać w nowej
+    const firma = req.headers.get('x-firma');
+    if (firma && firma !== u.org_id) return json({ blad: 'W innej karcie przełączono firmę. Odśwież stronę.', inna_firma: true }, 409);
     const org = u.org_id, who = u.email;
     const owner = () => { if (u.role !== 'wlasciciel') throw new svc.UserError('Tylko właściciel może to zmienić.'); };
     // zakład: produkcja → gotowe do montażu; monter: termin montażu, „zamontowane” i cofnięcie tej pomyłki. Nic więcej.
@@ -38,6 +45,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'propozycja': return json({ ok: true, ...(await zdecyduj(org, who, u.id, String(b.id), !!b.zatwierdz)) });
       case 'alert-widziane': return json({ ok: true, ...(await svc.seeAlerts(org, who, b.id)) });
       case 'telegram-kod': if (u.role !== 'wlasciciel' && u.role !== 'biuro') throw new svc.UserError('Bot jest na razie dla właściciela i biura.'); return json(await svc.createTelegramCode(org, u.id, who));
+      case 'telegram-tutaj': if (u.role !== 'wlasciciel' && u.role !== 'biuro') throw new svc.UserError('Bot jest na razie dla właściciela i biura.'); await svc.telegramTutaj(org, u.id, who); break;
       case 'telegram-odlacz': owner(); await svc.unlinkTelegram(org, who, String(b.chat_id)); break;
       case 'ustawienia': owner(); await svc.saveSettings(org, who, b); break;
       case 'zespol-dodaj': owner(); return json({ ok: true, ...(await svc.addMember(org, who, b)) });

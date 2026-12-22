@@ -355,7 +355,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
     select to_char(t at time zone 'Europe/Warsaw', 'HH24:MI') kiedy, co from (
       select p.created_at t, p.summary || coalesce(' [' || p.action || case when (p.data->>'nr_oferty') is not null then ', oferta nr ' || (p.data->>'nr_oferty') else '' end
              || coalesce(', zlecenie nr ' || coalesce(p.data->>'nr_zlecenia', (select z.nr::text from offers f join orders z on z.id = f.order_id where f.org_id = p.org_id and f.nr = (p.data->>'nr_oferty')::int)), '') || ', ' || p.status || ']', '') co
-        from proposals p where p.chat_id = $1 and p.created_at > now() - interval '6 hours'
+        from proposals p where p.org_id = $3 and p.chat_id = $1 and p.created_at > now() - interval '6 hours'
       union all
       select a.at, 'Pokazałem (pytanie): ' || (a.details->>'skrot') from audit_log a
         where a.org_id = $3 and a.action = 'Bot: odpowiedź' and (a.details->>'chat_id')::bigint = $1 and a.at > now() - interval '6 hours'

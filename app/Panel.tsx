@@ -2,7 +2,7 @@
 // Szkielet panelu: nagłówek z liczbami, zakładki, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
 // Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Btn, P, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, zl, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
+import { Btn, P, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, zl, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
 import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
 import { Dzis } from './dzis.tsx';
 import { Znak } from './logo.tsx';
@@ -102,7 +102,11 @@ export default function Panel() {
   }, []);
 
   // podświetlenie tego, co zmieniło się od ostatniego odświeżenia (np. nowa wiadomość z Telegrama w szkicu oferty)
+  const firma = useRef('');
   const apply = useCallback((d: Data) => {
+    // sesję przełączono na inną firmę w drugiej karcie: ta karta zaczyna od nowa, zamiast mieszać dane dwóch firm
+    if (firma.current && firma.current !== d.user.org_id) { niezapisane.current = false; location.replace('/'); return; }
+    firma.current = d.user.org_id; ustawFirme(d.user.org_id);
     const fp = new Map<string, string>([
       ...d.tasks.map(t => [t.id, `${t.title}|${t.done_at}`] as const), ...d.proposals.map(p => [p.id, p.status] as const),
       ...d.oferty.map(o => [o.id, o.updated_at] as const), ...d.zlecenia.map(z => [z.id, z.updated_at] as const),
@@ -175,6 +179,11 @@ export default function Panel() {
   ]) as [Tab, string, number, string][];
   // oferta nie ma już swojej zakładki: otwiera się jako strona w obrębie zleceń (#oferty/<id>)
   const wyloguj = async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; };
+  const przelacz = (org_id: string) => {
+    const idz = async () => { niezapisane.current = false; try { await api('firma-przelacz', { org_id }); location.replace('/'); } catch (e) { setToast({ t: (e as Error).message, bad: true }); } };
+    if (niezapisane.current) setAsk({ title: 'Masz niezapisane zmiany w ofercie', text: 'Jeśli przełączysz firmę teraz, zmiany przepadną.', yes: 'Przełącz bez zapisu', no: 'Zostań', bad: true, onYes: idz });
+    else idz();
+  };
   // telefon: na dole tylko to, czego używa się co chwilę; reszta pod „Więcej”
   const naDole = tabs.filter(([k]) => ['dzis', 'zlecenia', 'klienci'].includes(k)), reszta = tabs.filter(([k]) => !['dzis', 'zlecenia', 'klienci'].includes(k));
   const widoczna = tab === 'oferty' && !ogr ? 'oferty' : tabs.some(([k]) => k === tab) ? tab : 'dzis';
@@ -183,7 +192,9 @@ export default function Panel() {
     <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel, niezapisane }}>
       <header className="top">
         <div className="bar">
-          <div className="wm"><Znak /><span className="nm">{data.settings.firm_name || data.user.org}<small>panel firmy</small></span></div>
+          <div className="wm"><Znak /><span className="nm">{data.firmy.length > 1
+            ? <select className="firma" aria-label="Firma" value={data.user.org_id} onChange={e => przelacz(e.target.value)}>{data.firmy.map(f => <option key={f.org_id} value={f.org_id}>{f.name}</option>)}</select>
+            : data.settings.firm_name || data.user.org}<small>panel firmy</small></span></div>
           {data.settings.test_mode && <span className="tag">TRYB TESTOWY</span>}
           <div className="conn">
             <span className="ci live"><span className={'dot sm' + (live ? ' pulse' : ' off')} />{live ? 'na żywo' : 'brak połączenia'}</span>
@@ -427,7 +438,7 @@ function Zespol({ data }: { data: Data }) {
           {Object.entries(ROLE_PL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
         <td className="meta">{m.last_login ? temu(m.last_login) : m.link_valid_to ? 'czeka na hasło' : 'nigdy'}</td>
         <td className="row">{m.id !== data.user.id && <>
-          <Btn k={'l' + m.id} cls="xs" onClick={async () => show(m.name || m.email, (await act('l' + m.id, 'zespol-link', { id: m.id }))?.token)}>Nowy link</Btn>
+          {!m.z_innej_firmy && <Btn k={'l' + m.id} cls="xs" onClick={async () => show(m.name || m.email, (await act('l' + m.id, 'zespol-link', { id: m.id }))?.token)}>Nowy link</Btn>}
           <button className="btn xs bad" onClick={() => ask({ title: `Odebrać dostęp: ${m.name || m.email}?`, yes: 'Usuń dostęp', bad: true, onYes: () => act('d' + m.id, 'zespol-usun', { id: m.id }, { ok: 'Usunięto' }) })}>Usuń</button>
         </>}</td>
       </tr>)}
@@ -451,7 +462,8 @@ function Ustawienia({ data }: { data: Data }) {
     <div className="card pad">
       <h3 className="mt0">Telegram</h3>
       <p className="meta">Połącz swój Telegram z kontem: wtedy głosówki, tekst i zdjęcia wysłane do bota zamienią się w propozycje do zatwierdzenia.</p>
-      {kod ? <div className="note info">Wyślij botowi ten kod (ważny do {godz(kod.wazny_do)}): <b className="big">{kod.code}</b></div>
+      {data.telegram_inna_firma && !kod && <div className="note info">Twój Telegram pisze teraz do firmy <b>{data.telegram_inna_firma}</b>. <Btn k="tgt" cls="xs" onClick={() => act('tgt', 'telegram-tutaj', {}, { ok: 'Telegram pisze teraz do tej firmy' })}>Przenieś tutaj</Btn></div>}
+      {data.telegram_inna_firma ? null : kod ? <div className="note info">Wyślij botowi ten kod (ważny do {godz(kod.wazny_do)}): <b className="big">{kod.code}</b></div>
         : <Btn k="kod" cls="pri" onClick={async () => setKod(await act('kod', 'telegram-kod', {}))}>Połącz Telegram</Btn>}
       {data.chats.length > 0 && <ul className="mt12">{data.chats.map(c => <li key={c.chat_id} className="row between">
         <span>{c.tg_name || '—'} → {c.name || c.email} <span className="meta">od {kiedy(c.created_at)}</span></span>

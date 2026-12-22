@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useState, type RefObject } from '
 export interface Task { id: string; title: string; note: string; day: string; starts_at: string | null; duration_min?: number | null; done_at: string | null; done_by: string | null; source: string; auto_key: string | null; assignee_name: string | null; assignee_id?: string | null; assignee_role?: string | null; done_name?: string | null; pilne?: boolean; order_id?: string | null; offer_id?: string | null; zl_nr?: number | null; zl_klient?: string; of_nr?: number | null; of_status?: string; of_klient?: string }
 export interface Proposal { id: string; input_kind: string; input_text: string; photo_ids: string[]; action: string; data: any; summary: string; status: 'czeka' | 'zatwierdzona' | 'odrzucona' | 'blad'; error: string | null; decided_by: string | null; decided_at: string | null; created_at: string; author: string | null }
 export interface Alert { id: string; kind: string; title: string; created_at: string; seen_at: string | null }
-export interface Member { id: string; email: string; name: string; role: string; last_login: string | null; link_valid_to: string | null }
+export interface Member { id: string; email: string; name: string; role: string; last_login: string | null; link_valid_to: string | null; z_innej_firmy: boolean }
 export interface Chat { chat_id: string; tg_name: string; name: string; email: string; created_at: string }
 export interface Pozycja { pomieszczenie: string | null; produkt: string | null; tkanina: string | null; szer_cm: number | null; wys_cm: number | null; ilosc: number | null; dodatki: string[]; uwagi: string | null; cena_reczna?: number | null }
 export interface WynikPoz { nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
@@ -36,7 +36,8 @@ export interface Data {
   settings: { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string };
   tasks: Task[]; proposals: Proposal[]; alerts: Alert[]; owner: boolean;
   oferty: Oferta[]; zlecenia: Zlecenie[]; klienci: KlientRow[]; cennik: Cennik;
-  user: { id: string; email: string; name: string; role: string; org: string };
+  user: { id: string; email: string; name: string; role: string; org: string; org_id: string };
+  firmy: { org_id: string; name: string }[]; telegram_inna_firma: string | null;
   team: Member[]; chats: Chat[]; zdjecia: Record<string, string>; ludzie: Osoba[];
 }
 export type Tab = 'dzis' | 'zadania' | 'oferty' | 'zlecenia' | 'klienci' | 'cennik' | 'propozycje' | 'zespol' | 'ustawienia';
@@ -55,8 +56,12 @@ export function temu(iso: string) {
 export const zl = (n: number | null | undefined, frac = true) => n == null ? '—' : new Intl.NumberFormat('pl-PL', { minimumFractionDigits: frac ? 2 : 0, maximumFractionDigits: frac ? 2 : 0, useGrouping: 'always' } as Intl.NumberFormatOptions).format(n) + ' zł';
 export const nrOferty = (o: Pick<Oferta, 'nr' | 'approved_at'>) => o.nr ? `${o.nr}/${(o.approved_at ?? '').slice(0, 4)}` : 'szkic';
 
+// firma, której dane pokazuje ta karta; serwer odrzuca zapis, gdy sesję przełączono w międzyczasie na inną
+let firma = '';
+export const ustawFirme = (id: string) => { firma = id; };
+
 export async function api(action: string, payload: unknown) {
-  const r = await fetch('/api/panel/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload ?? {}) });
+  const r = await fetch('/api/panel/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(firma ? { 'x-firma': firma } : {}) }, body: JSON.stringify(payload ?? {}) });
   const d = await r.json().catch(() => ({}));
   if (r.status === 401) { location.href = '/login'; throw new Error('Zaloguj się.'); }
   if (!r.ok) throw new Error(d.blad ?? 'Nie udało się.');

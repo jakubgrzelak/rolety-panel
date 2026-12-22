@@ -18,7 +18,7 @@ export function tooManyAttempts(key: string): boolean {
 }
 
 export async function login(email: string, password: string): Promise<boolean> {
-  const [u] = await q('select id, password_hash from users where email = lower($1)', [email.trim()]);
+  const [u] = await q('select id, password_hash from users where email = lower($1) and konto_id is null', [email.trim()]);
   if (!u || !verifyPassword(password, u.password_hash)) return false;
   const token = randomToken();
   const expires = new Date(Date.now() + DAYS * 864e5);
@@ -37,6 +37,28 @@ export async function logout() {
   const t = c.get(COOKIE)?.value;
   if (t) await q('delete from sessions where id = $1', [sha256(t)]);
   c.delete(COOKIE);
+}
+
+/** Wszystkie firmy, do których ta osoba ma dostęp (przełącznik w nagłówku panelu). */
+export async function mojeFirmy(userId: string) {
+  return q<{ org_id: string; name: string }>(
+    `select u.org_id, coalesce(nullif(s.firm_name, ''), o.name) as name
+     from users ja join users u on coalesce(u.konto_id, u.id) = coalesce(ja.konto_id, ja.id)
+       join organizations o on o.id = u.org_id left join settings s on s.org_id = o.id
+     where ja.id = $1 order by u.konto_id is not null, u.created_at`, [userId]);
+}
+
+/** Przełącza bieżącą sesję na wiersz tej samej osoby w innej firmie. Obca firma = brak zmiany. */
+export async function przelaczFirme(userId: string, orgId: string): Promise<boolean> {
+  const t = (await cookies()).get(COOKIE)?.value;
+  if (!t) return false;
+  const [cel] = await q<{ id: string }>(
+    `select u.id from users ja join users u on coalesce(u.konto_id, u.id) = coalesce(ja.konto_id, ja.id)
+     where ja.id = $1 and u.org_id = $2`, [userId, orgId]);
+  if (!cel) return false;
+  await q('update sessions set user_id = $2 where id = $1', [sha256(t), cel.id]);
+  await q('update users set last_login_at = now() where id = $1', [cel.id]);
+  return true;
 }
 
 export async function currentUser(): Promise<User | null> {
