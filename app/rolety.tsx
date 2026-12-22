@@ -6,6 +6,7 @@ import { Galeria } from './galeria.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
+import { montazWCenie } from '../lib/wycena.ts';
 
 // ======================= OFERTY =======================
 /** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
@@ -107,6 +108,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
     <div className={'sumbox' + (dirty ? ' stale' : '')}>
       {dirty ? <p className="meta">Zmiany niezapisane. Kliknij „Zapisz i przelicz”.</p> : <>
         {w?.montaz && <div className="row between"><span>Montaż ({w.montaz.ilosc} szt.)</span><span>{zl(w.montaz.razem)}</span></div>}
+        {w && montazWCenie(w) && <div className="row between"><span>{montazWCenie(w)}</span></div>}
         {o.rabat_pct > 0 && <div className="row between"><span>Rabat {o.rabat_pct}%</span><span>−{zl(w?.rabat)}</span></div>}
         <div className="row between"><span>Netto</span><span>{zl(w?.netto)}</span></div>
         <div className="row between"><span>VAT {o.vat_pct}%</span><span>{zl(w?.vat)}</span></div>
@@ -424,6 +426,7 @@ export function CennikTab({ d }: { d: Data }) {
         <Procent label="Narzut na cenę katalogową" v={l.narzut_pct} disabled={!d.owner} onSave={v => act('nz' + l.id, 'cennik-ustaw', { id: l.id, narzut_pct: v }, { ok: 'Narzut zapisany' })} help="Cena dla klienta = katalogowa + narzut" />
         <Procent label="Nasz rabat u dostawcy" v={l.rabat_pct} disabled={!d.owner} onSave={v => act('rb' + l.id, 'cennik-ustaw', { id: l.id, rabat_pct: v }, { ok: 'Rabat zapisany' })} help="Tylko do liczenia marży" />
         <Procent label="VAT w cenach cennika" v={l.ceny_z_vat ?? 0} disabled={!d.owner} onSave={v => act('vz' + l.id, 'cennik-ustaw', { id: l.id, ceny_z_vat: v }, { ok: 'Zapisane' })} help="Ile VAT jest już w cenach dostawcy. 0 = ceny netto. Przed wyceną odejmujemy ten VAT." />
+        <label className="pct" title="Gdy zaznaczone, oferta nie dolicza montażu osobno do produktów z tego cennika"><span>Montaż wliczony w narzut</span><input type="checkbox" checked={l.montaz_w_cenie} disabled={!d.owner} onChange={e => act('mc' + l.id, 'cennik-ustaw', { id: l.id, montaz_w_cenie: e.target.checked }, { ok: 'Zapisane' })} /></label>
       </div>
     </div>)}
     {wgraj && <div className="card pad mb10"><b>Cenniki dostawców</b> <span className="meta">przepisane z PDF</span>{wgraj}</div>}

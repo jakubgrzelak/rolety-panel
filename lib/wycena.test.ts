@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog } from './wycena.ts';
+import { montazWCenie, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
 
 const K: Katalog = {
   produkty: [
@@ -114,10 +114,29 @@ test('Kallipso: żaluzja elektryczna pyta o napęd, Premium wg szerokości, bł�
   assert.equal(policzPozycje(k, poz({ produkt: 'K-ZD50', tkanina: '50-001', szer_cm: 300, wys_cm: 150 }), 1).cena_jedn, zN(1720));
 });
 
-test('Kallipso: pilot bez wymiarów nie liczy się do montażu', async () => {
+test('pilot bez wymiarów nie liczy się do montażu', async () => {
   const k = await wczytaj('kallipso-zaluzje');
   const o = policzOferte(k, { pozycje: [poz({ produkt: 'K-SOMFY', tkanina: 'SITUO1', szer_cm: null, wys_cm: null }), poz({ produkt: 'K-ZA25', tkanina: 'A25-900', szer_cm: 60, wys_cm: 60, ilosc: 2 })], montaz: true, rabat_pct: 0, vat_pct: 8, klient: { telefon: '1' } });
   assert.equal(o.kompletna, true);
   assert.equal(o.pozycje[0].cena_jedn, zN(254));
   assert.equal(o.montaz?.ilosc, 2);
+});
+
+test('montaż w narzucie cennika: bez osobnej kwoty i bez pytania, w mieszanej ofercie płatny tylko za resztę', async () => {
+  const kal = await wczytaj('kallipso-zaluzje');
+  kal.produkty.forEach(p => { p.montaz_w_cenie = true; });
+  const k: Katalog = { produkty: [...K.produkty, ...kal.produkty], tkaniny: [...K.tkaniny, ...kal.tkaniny], komorki: [...K.komorki, ...kal.komorki], dodatki: [...K.dodatki, ...kal.dodatki.filter(d => !d.usluga)] };
+  const zal = poz({ produkt: 'K-ZA25', tkanina: 'A25-900', szer_cm: 60, wys_cm: 60, ilosc: 2 });
+  const licz = (pozycje: Pozycja[], montaz: boolean | null) => policzOferte(k, { pozycje, montaz, rabat_pct: 0, vat_pct: 8, klient: { telefon: '1' } });
+  const sam = licz([zal], null);
+  assert.equal(sam.kompletna, true);
+  assert.equal(sam.montaz, null);
+  assert.equal(sam.netto, sam.pozycje[0].razem);
+  assert.equal(montazWCenie(sam), 'Montaż w cenie');
+  assert.equal(licz([zal], true).netto, sam.netto);
+  assert.equal(montazWCenie(licz([zal], false)), null);
+  const mix = licz([zal, poz({ ilosc: 3 })], true);
+  assert.deepEqual(mix.montaz, { ilosc: 3, cena: 60, razem: 180 });
+  assert.equal(montazWCenie(mix), 'Montaż pozostałych (2 szt.) w cenie');
+  assert.match(licz([zal, poz({})], null).braki.join(), /montażem/);
 });

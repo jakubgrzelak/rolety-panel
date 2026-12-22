@@ -5,6 +5,7 @@ export interface Produkt {
   id: string; code: string; name: string; category: string; tryb: 'siatka' | 'm2' | 'szt'; notes?: string; min_m2: number | null;
   min_w: number | null; max_w: number | null; min_h: number | null; max_h: number | null;
   price_list_id: string; cennik: string; narzut_pct: number; rabat_pct: number; grupy: string[];
+  montaz_w_cenie?: boolean;                 // narzut cennika obejmuje już montaż
 }
 export interface Tkanina { code: string; name: string; grupa: string; products: string[]; price_list_id: string; max_w?: number | null }
 export interface Komorka { product_id: string; grupa: string; szer_do: number; wys_do: number; cena: number | null; reczna: boolean; pewnosc?: string | null }
@@ -36,6 +37,7 @@ export interface WynikPozycji {
 export interface Wyliczenie {
   pozycje: WynikPozycji[];
   montaz: { ilosc: number; cena: number | null; razem: number } | null;
+  montaz_w_cenie: number;                   // ile sztuk ma montaż wliczony w cenę (0 = żadna albo oferta bez montażu)
   netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number;
   koszt: number | null; marza: number | null;
   do_uzupelnienia: number;                  // ile pozycji bez ceny
@@ -172,12 +174,16 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   if (!o.klient?.imie_nazwisko && !o.klient?.telefon) braki.push('Dla kogo ta oferta (imię i nazwisko albo telefon klienta)?');
   if (!o.pozycje.length) braki.push('Co wyceniamy? Podaj produkt, wymiary i ilość.');
   for (const p of pozycje) braki.push(...p.braki);
-  if (o.montaz == null && o.pozycje.length) braki.push('Czy oferta ma być z montażem?');
+  // cenniki z montażem w narzucie: cena jest ta sama z montażem i bez, więc nie ma o co pytać
+  const produkty = o.pozycje.map(x => znajdzProdukt(k, x.produkt));
+  if (o.montaz == null && produkty.some(p => !p?.montaz_w_cenie)) braki.push('Czy oferta ma być z montażem?');
 
   // montaż liczymy od sztuk do zamontowania: pilot czy zasilacz to nie kolejne okno
-  const szt = pozycje.reduce((s, p, i) => s + (znajdzProdukt(k, o.pozycje[i].produkt)?.tryb === 'szt' ? 0 : p.ilosc), 0);
+  const sztuki = (wCenie: boolean) => pozycje.reduce((s, p, i) => s + (produkty[i]?.tryb === 'szt' || !!produkty[i]?.montaz_w_cenie !== wCenie ? 0 : p.ilosc), 0);
+  const szt = sztuki(false);
+  const montaz_w_cenie = o.montaz === false ? 0 : sztuki(true);
   const m = montazUsluga(k);
-  const montaz = o.montaz ? { ilosc: szt, cena: m?.wartosc ?? null, razem: zl((m?.wartosc ?? 0) * szt) } : null;
+  const montaz = o.montaz && szt ? { ilosc: szt, cena: m?.wartosc ?? null, razem: zl((m?.wartosc ?? 0) * szt) } : null;
   const przed = zl(pozycje.reduce((s, p) => s + (p.razem ?? 0), 0) + (montaz?.razem ?? 0));
   const rabat = zl(przed * (o.rabat_pct || 0) / 100);
   const netto = zl(przed - rabat);
@@ -185,12 +191,16 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   const koszty = pozycje.map(p => p.koszt);
   const koszt = koszty.every(c => c != null) && koszty.length ? zl(koszty.reduce((s, c) => s + c!, 0)) : null;
   return {
-    pozycje, montaz, netto_przed_rabatem: przed, rabat, netto, vat, brutto: zl(netto + vat),
+    pozycje, montaz, montaz_w_cenie, netto_przed_rabatem: przed, rabat, netto, vat, brutto: zl(netto + vat),
     koszt, marza: koszt == null ? null : zl(netto - (montaz?.razem ?? 0) - koszt),
     do_uzupelnienia: pozycje.filter(p => p.razem == null).length,
     braki, kompletna: braki.length === 0,
   };
 }
+
+/** Dopisek do oferty, gdy montaż jest w cenie produktów; null = nie ma o czym pisać. Starsze zapisane wyliczenia nie mają tego pola. */
+export const montazWCenie = (w: { montaz?: unknown; montaz_w_cenie?: number }) =>
+  !w.montaz_w_cenie ? null : w.montaz ? `Montaż pozostałych (${w.montaz_w_cenie} szt.) w cenie` : 'Montaż w cenie';
 
 /** Normalizacja numeru telefonu do szukania: same cyfry, ostatnie 9. */
 export const telNorm = (t: string | null | undefined) => String(t ?? '').replace(/\D/g, '').slice(-9);

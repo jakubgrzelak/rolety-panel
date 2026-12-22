@@ -4,7 +4,7 @@ import path from 'node:path';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { esc } from './telegram.ts';
-import { kwota, type Wyliczenie } from './wycena.ts';
+import { kwota, montazWCenie, type Wyliczenie } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 import type { Settings } from './service.ts';
 import { STREFA } from './czas.ts';
@@ -28,6 +28,7 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
     '',
     ...linieTelegram(w),
     w.montaz && `🔧 Montaż: ${w.montaz.ilosc} szt × ${kwota(w.montaz.cena)} = ${kwota(w.montaz.razem)}`,
+    montazWCenie(w) && `🔧 ${montazWCenie(w)}`,
     o.montaz === false && '🔧 Bez montażu',
     '',
     o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat)}` : null,
@@ -50,6 +51,7 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
     '',
     ...w.pozycje.map((p, i) => `${i + 1}. ${p.nazwa}${p.opis.includes(',') ? ` – ${p.opis.replace(/^[^,]+, ?/, '')}` : ''}${p.dodatki.length ? `, ${p.dodatki.map(d => d.name.toLowerCase()).join(', ')}` : ''}: ${p.ilosc} szt.${p.razem != null ? ` – ${kwota(p.razem * (1 + o.vat_pct / 100))} brutto` : ''}`),
     w.montaz ? `Montaż: ${kwota(w.montaz.razem * (1 + o.vat_pct / 100))} brutto` : null,
+    montazWCenie(w) && `${montazWCenie(w)}.`,
     o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat * (1 + o.vat_pct / 100))}` : null,
     '',
     `Razem do zapłaty: ${kwota(w.brutto)} brutto (VAT ${o.vat_pct}%).`,
@@ -138,6 +140,8 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
     wiersz(String(i + 1), p.nazwa, opis, `${p.ilosc} szt.`, p.cena_jedn == null ? 'do ustalenia' : kwota(p.cena_jedn), p.razem == null ? '—' : kwota(p.razem));
   });
   if (w.montaz) wiersz(String(w.pozycje.length + 1), 'Montaż', [], `${w.montaz.ilosc} szt.`, kwota(w.montaz.cena), kwota(w.montaz.razem));
+  const wCenie = montazWCenie(w);
+  if (wCenie) { txt(wCenie, cols[1].x, y, { size: 9, color: SOFT }); y -= 16; }
 
   // sumy
   y -= 6;

@@ -13,7 +13,7 @@ const netto = (v: number | null, vat: unknown) => (v == null || !Number(vat) ? v
 export async function wczytajKatalog(orgId: string, db: Db = pool, kody: string[] | null = null): Promise<Katalog> {
   // po kolei: na jednym połączeniu (transakcja, pula 1 na Vercelu) i tak nie pójdą równolegle
   const zapytania: [string, unknown[]][] = [
-    [`select p.*, l.supplier || ' – ' || l.name as cennik, l.narzut_pct, l.rabat_pct,
+    [`select p.*, l.supplier || ' – ' || l.name as cennik, l.narzut_pct, l.rabat_pct, l.montaz_w_cenie,
                      coalesce((select array_agg(distinct c.grupa order by c.grupa) from price_cells c where c.product_id = p.id), '{}') as grupy
               from products p join price_lists l on l.id = p.price_list_id
               where p.org_id = $1 and l.active order by l.created_at, p.sort, p.name`, [orgId]],
@@ -64,7 +64,7 @@ export function katalogDlaAI(k: Katalog) {
 
 // ---------- panel: przegląd i ręczne poprawki ----------
 export async function listCenniki(orgId: string) {
-  const lists = await q(`select l.id, l.supplier, l.name, l.valid_from, l.narzut_pct::float, l.rabat_pct::float, l.ceny_z_vat::float, l.active, l.source, l.created_at,
+  const lists = await q(`select l.id, l.supplier, l.name, l.valid_from, l.narzut_pct::float, l.rabat_pct::float, l.ceny_z_vat::float, l.montaz_w_cenie, l.active, l.source, l.created_at,
                                 (select count(*)::int from products p where p.price_list_id = l.id) as produkty
                          from price_lists l where l.org_id = $1 order by l.active desc, l.created_at desc`, [orgId]);
   const products = await q(`select p.id, p.price_list_id, p.code, p.name, p.category, p.tryb, p.min_m2::float, p.min_w, p.max_w, p.min_h, p.max_h, p.sort, p.notes,
@@ -92,7 +92,7 @@ export async function ustawCeneReczna(orgId: string, actor: string, cellId: stri
   await audit(pool, orgId, actor, v == null ? 'Cofnięto ręczną cenę' : 'Ręczna cena w cenniku', { cellId, ...c, cena_reczna: v });
 }
 
-export async function ustawCennik(orgId: string, actor: string, id: string, d: { narzut_pct?: unknown; rabat_pct?: unknown; ceny_z_vat?: unknown; active?: unknown }) {
+export async function ustawCennik(orgId: string, actor: string, id: string, d: { narzut_pct?: unknown; rabat_pct?: unknown; ceny_z_vat?: unknown; montaz_w_cenie?: unknown; active?: unknown }) {
   const pct = (v: unknown) => { const n = Number(String(v).replace(',', '.')); if (!isFinite(n) || n < -50 || n > 500) throw new UserError('Zły procent.'); return n; };
   const sets: string[] = [], vals: unknown[] = [id, orgId];
   if (d.narzut_pct !== undefined) { vals.push(pct(d.narzut_pct)); sets.push(`narzut_pct = $${vals.length}`); }
@@ -102,6 +102,7 @@ export async function ustawCennik(orgId: string, actor: string, id: string, d: {
     if (v < 0 || v > 30) throw new UserError('Zły VAT.');
     vals.push(v || null); sets.push(`ceny_z_vat = $${vals.length}`);
   }
+  if (d.montaz_w_cenie !== undefined) { vals.push(!!d.montaz_w_cenie); sets.push(`montaz_w_cenie = $${vals.length}`); }
   if (d.active !== undefined) { vals.push(!!d.active); sets.push(`active = $${vals.length}`); }
   if (!sets.length) return;
   const { rowCount } = await pool.query(`update price_lists set ${sets.join(', ')} where id = $1 and org_id = $2`, vals);
@@ -205,7 +206,7 @@ const PLIKI: Record<string, () => Promise<{ default: unknown }>> = {
   'kallipso-moskitiery': () => import('./cenniki/kallipso-moskitiery.json', { with: { type: 'json' } }),
   'kallipso-zaluzje': () => import('./cenniki/kallipso-zaluzje.json', { with: { type: 'json' } }),
 };
-/** Narzut na start: Sławek, 22.12.2026 („do tych cen trzeba doliczyć 30%”). Właściciel zmienia go w zakładce Cennik. */
+/** Narzut na start: Sławek, 22.12.2026 („do tych cen trzeba doliczyć 30%”). Montaż jest już w tym narzucie. Właściciel zmienia oba w zakładce Cennik. */
 const NARZUT_START = 30;
 
 export async function wgrajCennikDostawcy(orgId: string, actor: string, plik: string) {
@@ -215,8 +216,8 @@ export async function wgrajCennikDostawcy(orgId: string, actor: string, plik: st
     await c.query(`select pg_advisory_xact_lock(hashtext($1))`, [`cennik:${orgId}`]);
     const { rowCount } = await c.query(`select 1 from price_lists where org_id = $1 and supplier = $2 and name = $3`, [orgId, d.supplier, d.name]);
     if (rowCount) throw new UserError('Ten cennik już jest wgrany.');
-    const { rows: [l] } = await c.query(`insert into price_lists (org_id, supplier, name, valid_from, narzut_pct, rabat_pct, ceny_z_vat, source, created_by)
-                                         values ($1,$2,$3,$4,$5,0,$6,'pdf',$7) returning id`, [orgId, d.supplier, d.name, d.valid_from, NARZUT_START, d.vat, actor]);
+    const { rows: [l] } = await c.query(`insert into price_lists (org_id, supplier, name, valid_from, narzut_pct, rabat_pct, ceny_z_vat, montaz_w_cenie, source, created_by)
+                                         values ($1,$2,$3,$4,$5,0,$6,true,'pdf',$7) returning id`, [orgId, d.supplier, d.name, d.valid_from, NARZUT_START, d.vat, actor]);
     await c.query(`insert into products (org_id, price_list_id, code, name, category, tryb, min_w, max_w, min_h, max_h, notes, sort)
                    select $1, $2, x.code, x.name, x.category, x.tryb, x.min_w, x.max_w, x.min_h, x.max_h, x.notes, x.sort
                    from jsonb_to_recordset($3::jsonb) x(code text, name text, category text, tryb text, min_w int, max_w int, min_h int, max_h int, notes text, sort int)`,

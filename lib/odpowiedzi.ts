@@ -7,6 +7,7 @@ import { znajdzOsobe, DZIAL_PL } from './akcje.ts';
 import { UserError } from './service.ts';
 import { ETAP_PL } from './rolety.ts';
 import { numerOferty } from './oferta-pdf.ts';
+import { montazWCenie } from './wycena.ts';
 
 export const TEMATY = ['plan', 'pomiary', 'montaze', 'zadania', 'oferty', 'zlecenia', 'klient', 'podsumowanie'] as const;
 export const STATUSY_PYTANIA = ['', 'pilne', 'zalegle', 'otwarte', 'zrobione', 'czeka_na_odpowiedz', 'przyjete', 'odrzucone', 'szkic',
@@ -221,6 +222,7 @@ function szczegolyOferty(f: OfRow, ile: number): Wynik {
       [k.imie_nazwisko && `👤 ${esc(k.imie_nazwisko)}`, tel(k.telefon), k.adres && mapa(k.adres)].filter(Boolean).join(' · '),
       ...poz.map(p => `• ${p.ilosc}× ${esc(p.nazwa)}${opisPoz(p)}: ${zl(p.razem)}`),
       w.montaz?.razem ? `• montaż: ${zl(w.montaz.razem)}` : null,
+      montazWCenie(w) && `• ${montazWCenie(w)!.toLowerCase()}`,
       Number(w.rabat) ? `Rabat ${Number(f.rabat_pct)}%: −${zl(w.rabat)}` : null,
       `<b>Netto ${zl(w.netto)} · brutto ${zl(w.brutto)}</b>`,
       f.approved_at ? `Zatwierdzona ${esc(dzienPl(new Date(f.approved_at).toLocaleDateString('sv-SE', { timeZone: STREFA })))}` : null,
