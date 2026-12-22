@@ -140,3 +140,22 @@ test('montaż w narzucie cennika: bez osobnej kwoty i bez pytania, w mieszanej o
   assert.equal(montazWCenie(mix), 'Montaż pozostałych (2 szt.) w cenie');
   assert.match(licz([zal, poz({})], null).braki.join(), /montażem/);
 });
+
+test('klient płaci cenę brutto z cennika + 30% co do grosza, przy każdej stawce VAT', async () => {
+  const k = await wczytaj('kallipso-zaluzje');
+  const cena = 123, dokladnie = cena / 1.23;
+  k.produkty.forEach(p => { p.montaz_w_cenie = true; p.klient_brutto = true; p.vat_cennika = 23; });
+  const kod = k.produkty.find(p => p.code === 'K-ZA25')!.id;
+  k.komorki.filter(c => c.product_id === kod).forEach(c => { c.cena = dokladnie; });
+  const zal = (ilosc: number) => poz({ produkt: 'K-ZA25', tkanina: 'A25-900', szer_cm: 60, wys_cm: 60, ilosc });
+  for (const vat_pct of [8, 23, 0]) for (const ilosc of [1, 3, 7]) {
+    const licz = (rabat_pct: number) => policzOferte(k, { pozycje: [zal(ilosc)], montaz: true, rabat_pct, vat_pct, klient: { telefon: '1' } });
+    const w = licz(0);
+    assert.equal(w.brutto, Math.round(15990 * ilosc) / 100);
+    assert.equal(Math.round((w.netto + w.vat) * 100), Math.round(w.brutto * 100));
+    assert.equal(w.koszt, 100 * ilosc);
+    const r = licz(10);
+    assert.equal(r.brutto, Math.round(14391 * ilosc) / 100);
+    assert.equal(Math.round((r.netto_przed_rabatem - r.rabat) * 100), Math.round(r.netto * 100));
+  }
+});

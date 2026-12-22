@@ -427,6 +427,7 @@ export function CennikTab({ d }: { d: Data }) {
         <Procent label="Nasz rabat u dostawcy" v={l.rabat_pct} disabled={!d.owner} onSave={v => act('rb' + l.id, 'cennik-ustaw', { id: l.id, rabat_pct: v }, { ok: 'Rabat zapisany' })} help="Tylko do liczenia marży" />
         <Procent label="VAT w cenach cennika" v={l.ceny_z_vat ?? 0} disabled={!d.owner} onSave={v => act('vz' + l.id, 'cennik-ustaw', { id: l.id, ceny_z_vat: v }, { ok: 'Zapisane' })} help="Ile VAT jest już w cenach dostawcy. 0 = ceny netto. Przed wyceną odejmujemy ten VAT." />
         <label className="pct" title="Gdy zaznaczone, oferta nie dolicza montażu osobno do produktów z tego cennika"><span>Montaż wliczony w narzut</span><input type="checkbox" checked={l.montaz_w_cenie} disabled={!d.owner} onChange={e => act('mc' + l.id, 'cennik-ustaw', { id: l.id, montaz_w_cenie: e.target.checked }, { ok: 'Zapisane' })} /></label>
+        <label className="pct" title="Klient płaci cenę brutto z cennika + narzut, np. 123 zł + 30% = 159,90 zł, przy każdej stawce VAT na ofercie"><span>Narzut od ceny brutto</span><input type="checkbox" checked={l.klient_brutto} disabled={!d.owner} onChange={e => act('kb' + l.id, 'cennik-ustaw', { id: l.id, klient_brutto: e.target.checked }, { ok: 'Zapisane' })} /></label>
       </div>
     </div>)}
     {wgraj && <div className="card pad mb10"><b>Cenniki dostawców</b> <span className="meta">przepisane z PDF</span>{wgraj}</div>}

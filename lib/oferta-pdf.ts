@@ -4,7 +4,7 @@ import path from 'node:path';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { esc } from './telegram.ts';
-import { kwota, montazWCenie, type Wyliczenie } from './wycena.ts';
+import { brutto, kwota, montazWCenie, type Wyliczenie } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 import type { Settings } from './service.ts';
 import { STREFA } from './czas.ts';
@@ -49,7 +49,7 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
     '',
     `Przesyłam ${o.rozmowa?.some(r => r.rodzaj === 'korekta') ? 'poprawioną ' : ''}ofertę nr ${numerOferty(o)}${s.firm_name ? ` od ${s.firm_name}` : ''}${(t => t ? ` (zastępuje ${t.tekst.replace(/^Korekta oferty /, '')})` : '')(o.rozmowa?.find(r => r.rodzaj === 'korekta'))}:`,
     '',
-    ...w.pozycje.map((p, i) => `${i + 1}. ${p.nazwa}${p.opis.includes(',') ? ` – ${p.opis.replace(/^[^,]+, ?/, '')}` : ''}${p.dodatki.length ? `, ${p.dodatki.map(d => d.name.toLowerCase()).join(', ')}` : ''}: ${p.ilosc} szt.${p.razem != null ? ` – ${kwota(p.razem * (1 + o.vat_pct / 100))} brutto` : ''}`),
+    ...w.pozycje.map((p, i) => `${i + 1}. ${p.nazwa}${p.opis.includes(',') ? ` – ${p.opis.replace(/^[^,]+, ?/, '')}` : ''}${p.dodatki.length ? `, ${p.dodatki.map(d => d.name.toLowerCase()).join(', ')}` : ''}: ${p.ilosc} szt.${p.razem != null ? ` – ${kwota(brutto(p, o.vat_pct))} brutto` : ''}`),
     w.montaz ? `Montaż: ${kwota(w.montaz.razem * (1 + o.vat_pct / 100))} brutto` : null,
     montazWCenie(w) && `${montazWCenie(w)}.`,
     o.rabat_pct ? `Rabat ${o.rabat_pct}%: −${kwota(w.rabat * (1 + o.vat_pct / 100))}` : null,
