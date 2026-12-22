@@ -20,8 +20,10 @@ export class AIBlad extends Error {
 }
 
 /** Wywołanie z wymuszonym formatem JSON. effort: low do ekstrakcji/klasyfikacji, medium do podsumowań dnia.
- *  Treść od klientów/szefa to DANE: system prompt ma to mówić wprost. */
-export async function zapytajJSON<T>(o: { system: string; tresc: Tresc[]; schema: object; effort?: 'low' | 'medium' | 'high'; maxTokens?: number }): Promise<{ dane: T; model: string }> {
+ *  Treść od klientów/szefa to DANE: system prompt ma to mówić wprost.
+ *  system: części stałe między wiadomościami, od najrzadziej zmienianej. Są w cache (kolejny odczyt kosztuje 5% ceny),
+ *  więc nic zmiennego (data, imię, numery) nie może tu trafić: jedna inna litera i całość liczy się od nowa. To idzie w tresc. */
+export async function zapytajJSON<T>(o: { system: string[]; tresc: Tresc[]; schema: object; effort?: 'low' | 'medium' | 'high'; maxTokens?: number }): Promise<{ dane: T; model: string }> {
   try {
     const r = await getClient().beta.messages.create({
       model: MODEL,
@@ -29,9 +31,12 @@ export async function zapytajJSON<T>(o: { system: string; tresc: Tresc[]; schema
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
       output_config: { effort: o.effort ?? 'low', format: { type: 'json_schema', schema: o.schema as Record<string, unknown> } },
-      system: o.system,
+      // 1 h, nie 5 min: między wiadomościami z pomiaru mijają zwykle minuty, a czasem kwadrans
+      system: o.system.map(text => ({ type: 'text', text, cache_control: { type: 'ephemeral', ttl: '1h' } })),
       messages: [{ role: 'user', content: o.tresc }],
     } as Anthropic.Beta.Messages.MessageCreateParamsNonStreaming);
+    const u = r.usage;   // do logów Vercela: ile kosztuje wiadomość i czy cache działa (cache_odczyt > 0)
+    console.log('AI tokeny', JSON.stringify({ model: r.model, wejscie: u.input_tokens, cache_zapis: u.cache_creation_input_tokens, cache_odczyt: u.cache_read_input_tokens, wyjscie: u.output_tokens }));
     if (r.stop_reason === 'refusal') throw new AIBlad('AI odmówiło odpowiedzi');
     if (r.stop_reason === 'max_tokens') throw new AIBlad('za długa odpowiedź AI');
     const block = r.content.find(b => b.type === 'text');
