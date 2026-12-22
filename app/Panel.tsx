@@ -494,22 +494,26 @@ function SprawdzianBota() {
     try { const r = await api('bot-test', { id }); setWyn(w => ({ ...w, [id]: r })); }
     catch (e) { setWyn(w => ({ ...w, [id]: { ok: false, problemy: [(e as Error).message], podsumowanie: '', pytanie: null, sekundy: 0, pozycje: [] } })); }
   };
-  const wszystkie = async () => {
+  const wszystkie = async (tylko?: string[]) => {
     setBlad('');
     let l = lista;
     if (!l) { try { l = await api('bot-test-lista', {}) as Scen[]; setLista(l); } catch (e) { setBlad((e as Error).message); return; } }
-    setWyn(Object.fromEntries(l.map(x => [x.id, null])));
-    const kolejka = [...l];
+    const kolejka = l.filter(x => !tylko || tylko.includes(x.id));
+    setWyn(w => ({ ...w, ...Object.fromEntries(kolejka.map(x => [x.id, null])) }));
+    const pierwszy = kolejka.shift();
+    if (pierwszy) await jeden(pierwszy.id);   // sam: zapisuje cennik w cache AI, reszta czyta go za ułamek ceny
     await Promise.all([0, 1, 2].map(async () => { for (let x = kolejka.shift(); x; x = kolejka.shift()) await jeden(x.id); }));
   };
   const zrob = Object.values(wyn).filter(w => w && w !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
   const trwa = Object.values(wyn).some(w => w === 'trwa' || w === null) && zrob.length < (lista?.length ?? 0);
   const ok = zrob.filter(w => w.ok).length;
+  const zle = Object.entries(wyn).filter(([, w]) => w && w !== 'trwa' && !w.ok).map(([id]) => id);
   return <div className="card pad">
     <h3 className="mt0">Sprawdzian bota</h3>
     <p className="meta">Kilkanaście typowych wiadomości (głosówki z liczbami słowami, zdjęcie odręcznej kartki, wymiary w mm, poprawka po zatwierdzeniu, „materiał jest”, terminy) puszczonych przez prawdziwe AI. Nic nie zapisuje w danych firmy. Trwa ok. 1–2 minuty.</p>
     <div className="row mt8">
-      <Btn k="spr" cls="pri" disabled={trwa} onClick={wszystkie}>{trwa ? `Sprawdzam… ${zrob.length}/${lista?.length ?? '?'}` : zrob.length ? 'Sprawdź jeszcze raz' : 'Uruchom sprawdzian'}</Btn>
+      <Btn k="spr" cls="pri" disabled={trwa} onClick={() => wszystkie()}>{trwa ? `Sprawdzam… ${zrob.length}/${lista?.length ?? '?'}` : zrob.length ? 'Sprawdź jeszcze raz' : 'Uruchom sprawdzian'}</Btn>
+      {zle.length > 0 && !trwa && <button className="btn" onClick={() => wszystkie(zle)}>Powtórz tylko niezaliczone ({zle.length})</button>}
       {zrob.length > 0 && !trwa && <span className={'pill ' + (ok === zrob.length ? 'st-gotowa' : 'st-odrzucona')}>{ok}/{zrob.length} zaliczone</span>}
     </div>
     {blad && <div className="note bad mt10">{blad}</div>}
