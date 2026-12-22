@@ -4,6 +4,18 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 export const MODEL = 'claude-opus-5-5';
+/** Modele do porównania w sprawdzianie. Bot zawsze używa MODEL. Ceny w $ za mln tokenów (cennik Claude, 12.2026); zapis cache na 1 h = 2× wejście. */
+export const MODELE: Record<string, { nazwa: string; wejscie: number; odczyt: number; wyjscie: number }> = {
+  'claude-opus-5-5': { nazwa: 'Opus 5.5', wejscie: 4, odczyt: 0.2, wyjscie: 20 },
+  'claude-sonnet-5-6': { nazwa: 'Sonnet 5.6', wejscie: 2, odczyt: 0.1, wyjscie: 10 },
+};
+type Zuzycie = { input_tokens: number; output_tokens: number; cache_creation_input_tokens: number | null; cache_read_input_tokens: number | null };
+/** Koszt wywołania w dolarach; null, gdy odpowiedział model spoza listy (zapasowy). */
+export function kosztAI(model: string, u: Zuzycie) {
+  const c = MODELE[model];
+  if (!c) return null;
+  return ((u.input_tokens + 2 * (u.cache_creation_input_tokens ?? 0)) * c.wejscie + (u.cache_read_input_tokens ?? 0) * c.odczyt + u.output_tokens * c.wyjscie) / 1e6;
+}
 export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY;
 
 let client: Anthropic | null = null;
@@ -23,10 +35,10 @@ export class AIBlad extends Error {
  *  Treść od klientów/szefa to DANE: system prompt ma to mówić wprost.
  *  system: części stałe między wiadomościami, od najrzadziej zmienianej. Są w cache (kolejny odczyt kosztuje 5% ceny),
  *  więc nic zmiennego (data, imię, numery) nie może tu trafić: jedna inna litera i całość liczy się od nowa. To idzie w tresc. */
-export async function zapytajJSON<T>(o: { system: string[]; tresc: Tresc[]; schema: object; effort?: 'low' | 'medium' | 'high'; maxTokens?: number }): Promise<{ dane: T; model: string }> {
+export async function zapytajJSON<T>(o: { system: string[]; tresc: Tresc[]; schema: object; effort?: 'low' | 'medium' | 'high'; maxTokens?: number; model?: string }): Promise<{ dane: T; model: string; koszt: number | null }> {
   try {
     const r = await getClient().beta.messages.create({
-      model: MODEL,
+      model: o.model ?? MODEL,
       max_tokens: o.maxTokens ?? 8000,
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
@@ -39,9 +51,11 @@ export async function zapytajJSON<T>(o: { system: string[]; tresc: Tresc[]; sche
     console.log('AI tokeny', JSON.stringify({ model: r.model, wejscie: u.input_tokens, cache_zapis: u.cache_creation_input_tokens, cache_odczyt: u.cache_read_input_tokens, wyjscie: u.output_tokens }));
     if (r.stop_reason === 'refusal') throw new AIBlad('AI odmówiło odpowiedzi');
     if (r.stop_reason === 'max_tokens') throw new AIBlad('za długa odpowiedź AI');
+    // nowsze modele (Sonnet 5.6): odpowiedź niezgodna ze schematem, druga próba zwykle pomaga
+    if ((r.stop_reason as string) === 'schema_enforcement_failed') throw new AIBlad('odpowiedź AI w złym formacie', true);
     const block = r.content.find(b => b.type === 'text');
     if (!block || block.type !== 'text') throw new AIBlad('pusta odpowiedź AI');
-    return { dane: JSON.parse(block.text) as T, model: r.model };
+    return { dane: JSON.parse(block.text) as T, model: r.model, koszt: kosztAI(r.model, u) };
   } catch (e) {
     if (e instanceof AIBlad) throw e;
     if (e instanceof Anthropic.RateLimitError) throw new AIBlad('AI jest chwilowo przeciążone', true);

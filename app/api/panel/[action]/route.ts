@@ -55,7 +55,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'zespol-link': owner(); return json({ ok: true, ...(await svc.newMemberLink(org, who, b.id)) });
       case 'zespol-usun': owner(); await svc.removeMember(org, who, u.id, b.id); break;
       case 'bot-test-lista': owner(); return json(PRZYPADKI.map(({ id, tytul, opis, rodzaj, tekst, zdjecie }) => ({ id, tytul, opis, rodzaj, tekst, zdjecie: !!zdjecie })));
-      case 'bot-test': owner(); return json(await sprawdzJeden(org, String(b.id)));
+      case 'bot-test': owner(); return json(await sprawdzJeden(org, String(b.id), undefined, b.model ? String(b.model) : undefined));
       case 'demo-stan': owner(); return json(await demo.stanDemo(org, u.id));
       case 'demo-utworz': owner(); return json(await demo.utworzDemo(org, who));
       case 'demo-haslo': owner(); return json(await demo.noweHasloDemo(org, who));
