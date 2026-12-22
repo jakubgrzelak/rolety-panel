@@ -33,7 +33,7 @@ export interface Cennik {
   extras: { id: string; price_list_id: string | null; product_id: string | null; code: string; name: string; rodzaj: string; wartosc: number | null; wartosc_reczna: number | null; usluga: boolean; progi: [number, number][] | null; wybor: string | null; auto_od: number | null }[];
 }
 export interface Data {
-  settings: { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string };
+  settings: { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string; narzedzia_test: boolean };
   tasks: Task[]; proposals: Proposal[]; alerts: Alert[]; owner: boolean;
   oferty: Oferta[]; zlecenia: Zlecenie[]; klienci: KlientRow[]; cennik: Cennik;
   user: { id: string; email: string; name: string; role: string; org: string; org_id: string };

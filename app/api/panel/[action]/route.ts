@@ -36,6 +36,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
         : (action === 'zlecenie-etap' && ['zamontowane', 'gotowe_do_montazu'].includes(b.stage)) || (action === 'zlecenie-termin' && b.rodzaj === 'montaz'));
       if (!ok) return json({ blad: 'Brak uprawnień do tej zmiany.' }, 403);
     }
+    // sprawdzian bota i firma demo: tylko w firmach testowych (settings.narzedzia_test)
+    if (/^(bot-test|demo-)/.test(action) && !(await svc.getSettings(pool, org)).narzedzia_test) return json({ blad: 'Ta funkcja jest wyłączona w tej firmie.' }, 403);
     switch (action) {
       case 'zadanie': return json({ ok: true, id: await svc.saveTask(org, who, b) });
       case 'zadania-wszystkie': return json(await svc.listTasksWszystkie(org));

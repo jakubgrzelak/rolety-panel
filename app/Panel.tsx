@@ -476,8 +476,8 @@ function Ustawienia({ data }: { data: Data }) {
       <label className="chk"><input type="checkbox" checked={s.test_mode} onChange={e => act('tm', 'ustawienia', { test_mode: e.target.checked }, { ok: 'Zapisane' })} /> Tryb testowy (nic nie wychodzi do klientów)</label>
       <label className="chk mt8"><input type="checkbox" checked={s.ai_enabled} onChange={e => act('ai', 'ustawienia', { ai_enabled: e.target.checked }, { ok: 'Zapisane' })} /> AI włączone (bot i podpowiedzi)</label>
     </div>}
-    {data.owner && <SprawdzianBota />}
-    {data.owner && <FirmaDemo />}
+    {data.owner && s.narzedzia_test && <SprawdzianBota />}
+    {data.owner && s.narzedzia_test && <FirmaDemo />}
   </div>;
 }
 

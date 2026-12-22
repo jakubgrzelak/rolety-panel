@@ -151,9 +151,9 @@ export async function removeMember(orgId: string, actor: string, actorId: string
 
 
 // ---------- ustawienia ----------
-export interface Settings { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string }
+export interface Settings { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string; narzedzia_test: boolean }
 export async function getSettings(db: Db, orgId: string): Promise<Settings> {
-  const { rows: [s] } = await db.query('select firm_name, address, phone, test_mode, ai_enabled, vat_pct::float, oferta_wazna_dni, oferta_stopka from settings where org_id = $1', [orgId]);
+  const { rows: [s] } = await db.query('select firm_name, address, phone, test_mode, ai_enabled, vat_pct::float, oferta_wazna_dni, oferta_stopka, narzedzia_test from settings where org_id = $1', [orgId]);
   return s;
 }
 export async function saveSettings(orgId: string, actor: string, p: Partial<Settings>) {
@@ -167,6 +167,7 @@ export async function saveSettings(orgId: string, actor: string, p: Partial<Sett
     vat_pct: [0, 5, 8, 23].includes(Number(p.vat_pct ?? s.vat_pct)) ? Number(p.vat_pct ?? s.vat_pct) : s.vat_pct,
     oferta_wazna_dni: Math.min(90, Math.max(1, Math.round(Number(p.oferta_wazna_dni ?? s.oferta_wazna_dni)) || 14)),
     oferta_stopka: String(p.oferta_stopka ?? s.oferta_stopka).slice(0, 1000),
+    narzedzia_test: s.narzedzia_test,   // tylko w bazie, nie z panelu
   };
   await q('update settings set firm_name=$2, address=$3, test_mode=$4, ai_enabled=$5, phone=$6, vat_pct=$7, oferta_wazna_dni=$8, oferta_stopka=$9 where org_id=$1',
     [orgId, n.firm_name, n.address, n.test_mode, n.ai_enabled, n.phone, n.vat_pct, n.oferta_wazna_dni, n.oferta_stopka]);

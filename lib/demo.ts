@@ -35,7 +35,7 @@ export async function utworzDemo(orgId: string, actor: string) {
   const s = await getSettings(pool, orgId);
   const nazwa = `${s.firm_name || 'Firma'} – demo`;
   const demoId = await createOrganization(nazwa, { firm_name: s.firm_name, address: s.address });
-  await q(`update settings set demo_dla = $2, phone = $3, vat_pct = $4, oferta_wazna_dni = $5, oferta_stopka = $6, test_mode = true, ai_enabled = true where org_id = $1`,
+  await q(`update settings set demo_dla = $2, phone = $3, vat_pct = $4, oferta_wazna_dni = $5, oferta_stopka = $6, narzedzia_test = true, test_mode = true, ai_enabled = true where org_id = $1`,
     [demoId, orgId, s.phone, s.vat_pct, s.oferta_wazna_dni, s.oferta_stopka]);
   const [ja] = await q<{ name: string }>(`select name from users where org_id = $1 and email = $2`, [orgId, actor]);
   const pw = haslo(), tag = randomToken(4).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'demo';
