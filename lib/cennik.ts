@@ -21,16 +21,16 @@ export async function wczytajKatalog(orgId: string, db: Db = pool, kody: string[
     [`select p.*, l.supplier || ' – ' || l.name as cennik, l.narzut_pct, l.rabat_pct, l.montaz_w_cenie, l.klient_brutto, l.montaz_pct, l.ceny_sprzedazy, l.vat_osoba, l.vat_firma, l.ceny_z_vat as vat_cennika,
                      coalesce((select array_agg(distinct c.grupa order by c.grupa) from price_cells c where c.product_id = p.id), '{}') as grupy
               from products p join price_lists l on l.id = p.price_list_id
-              where p.org_id = $1 and l.active order by l.created_at, p.sort, p.name`, [orgId]],
+              where p.org_id = $1 and l.active order by l.created_at, p.sort, p.name, p.code`, [orgId]],
     [`select f.code, f.name, f.grupa, f.products, f.price_list_id, f.max_w from fabrics f join price_lists l on l.id = f.price_list_id
-              where f.org_id = $1 and l.active order by f.grupa, f.name`, [orgId]],
+              where f.org_id = $1 and l.active order by f.grupa, f.name, f.code, f.products`, [orgId]],
     [`select c.product_id, c.grupa, c.szer_do, c.wys_do, coalesce(c.cena_reczna, c.cena) as cena, c.cena_reczna is not null as reczna, c.pewnosc, l.ceny_z_vat, l.klient_brutto
               from price_cells c join products p on p.id = c.product_id join price_lists l on l.id = p.price_list_id
               where c.org_id = $1 and l.active and ($2::text[] is null or lower(p.code) = any($2))`, [orgId, kody && kody.map(x => x.trim().toLowerCase())]],
     [`select e.code, e.name, e.rodzaj, coalesce(e.wartosc_reczna, e.wartosc) as wartosc, e.product_id, e.price_list_id, e.usluga,
                      e.progi, e.wybor, e.auto_od, l.ceny_z_vat, l.klient_brutto
               from extras e left join price_lists l on l.id = e.price_list_id
-              where e.org_id = $1 and (e.price_list_id is null or l.active) order by e.sort, e.name`, [orgId]],
+              where e.org_id = $1 and (e.price_list_id is null or l.active) order by e.sort, e.name, e.code, e.product_id`, [orgId]],
   ];
   const wyniki: { rows: any[] }[] = [];
   for (const [sql, p] of zapytania) wyniki.push(await db.query(sql, p));
@@ -53,9 +53,24 @@ export function katalogDlaAI(k: Katalog) {
   const lines = ['KATALOG PRODUKTÓW (pole produkt = kod):'];
   for (const p of k.produkty) {
     const zakres = p.min_w || p.max_w ? `, szer. ${p.min_w ?? '?'}–${p.max_w ?? '?'} cm, wys. ${p.min_h ?? '?'}–${p.max_h ?? '?'} cm` : '';
-    const dod = k.dodatki.filter(d => !d.usluga && (d.product_id === p.id || (!d.product_id && d.price_list_id === p.price_list_id)));
     const tk = p.tryb === 'szt' ? 'bez wymiarów; tkanina = kod modelu' : p.grupy.some(g => g) ? 'wymaga tkaniny' : 'bez wyboru tkaniny';
-    lines.push(`- ${p.code}: ${p.name} [${p.category}] (${tk}${zakres})${dod.length ? `; dodatki: ${dod.map(d => `${d.code} = ${d.name}`).join(', ')}` : ''}${p.notes ? `. ${p.notes}` : ''}`);
+    lines.push(`- ${p.code}: ${p.name} [${p.category}] (${tk}${zakres})${p.notes ? `. ${p.notes}` : ''}`);
+  }
+  // dodatki tak jak kolory: jedna linia na zestaw produktów (te same dodatki ma po kilkanaście żaluzji)
+  const dodatki = new Map<string, Set<string>>();
+  for (const d of k.dodatki) if (!d.usluga) {
+    const opis = `${d.code} = ${d.name}`;
+    const kody = k.produkty.filter(p => d.product_id ? d.product_id === p.id : d.price_list_id === p.price_list_id).map(p => p.code);
+    dodatki.set(opis, new Set([...(dodatki.get(opis) ?? []), ...kody]));
+  }
+  const zestawyDod = new Map<string, string[]>();
+  for (const [opis, kody] of dodatki) {
+    const z = k.produkty.filter(p => kody.has(p.code)).map(p => p.code).join(', ');
+    if (z) zestawyDod.set(z, [...(zestawyDod.get(z) ?? []), opis]);
+  }
+  if (zestawyDod.size) {
+    lines.push('DODATKI (pole dodatki = kody; w nawiasie na początku linii produkty, do których pasują; produkt może być w kilku liniach):');
+    for (const [z, d] of zestawyDod) lines.push(`- (${z}) ${d.join('; ')}`);
   }
   if (k.tkaniny.length) {
     lines.push('TKANINY / KOLORY (pole tkanina = kod; w nawiasie na początku linii produkty, w których są dostępne):');

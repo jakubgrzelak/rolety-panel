@@ -3,16 +3,17 @@
 import { pool, q, type Tx } from './db.ts';
 import { getSettings, saveSettings, UserError, type Settings } from './service.ts';
 import { ustawCeneReczna, ustawCennik, ustawDodatek, wczytajKatalog } from './cennik.ts';
-import { kwota, podobneProdukty, zl, znajdzProdukt, type Katalog } from './wycena.ts';
+import { ileLat, kwota, podobneProdukty, zl, znajdzProdukt, type Gwarancja, type Katalog } from './wycena.ts';
 import type { Zmiana } from './dopasuj.ts';
 
-export const USTAWIENIA = ['vat', 'narzut', 'rabat_dostawcy', 'montaz_procent', 'montaz_za_sztuke', 'cena', 'waznosc_oferty', 'stopka_oferty', 'telefon_firmy', 'adres_firmy', 'nazwa_firmy'] as const;
+export const USTAWIENIA = ['vat', 'narzut', 'rabat_dostawcy', 'montaz_procent', 'montaz_za_sztuke', 'cena', 'waznosc_oferty', 'gwarancja', 'stopka_oferty', 'telefon_firmy', 'adres_firmy', 'nazwa_firmy'] as const;
 export interface Ustawienie { co: string | null; czego: string | null; wartosc: string | null }
 /** Gotowa do wykonania zmiana: AI wskazało, co i na ile, a kod dopasował to do rekordów w bazie. */
 export type Krok =
   | { typ: 'cennik'; id: string; pole: 'narzut_pct' | 'rabat_pct' | 'montaz_pct' | 'vat_osoba' | 'vat_firma'; wartosc: number }
   | { typ: 'dodatek'; id: string; wartosc: number }
   | { typ: 'komorka'; id: string; wartosc: number }
+  | { typ: 'gwarancja'; nazwa: string; lata: number }
   | { typ: 'firma'; pole: 'oferta_wazna_dni' | 'oferta_stopka' | 'phone' | 'address' | 'firm_name'; wartosc: string | number };
 export type PlanUstawienia = { pytanie: string } | { pytanie?: undefined; kroki: Krok[]; zmiany: Zmiana[] };
 
@@ -40,8 +41,20 @@ export function ktoreCenniki(listy: Lista[], k: Katalog, czego: string | null): 
   return oba.length ? oba : poProdukcie.length ? poProdukcie : dostawca;
 }
 
+/** „na silniki”, „na napęd”, „montażu” → pozycja z listy gwarancji firmy. */
+export function ktoraGwarancja(lista: Gwarancja[], czego: string | null): Gwarancja | null {
+  const t = (czego ?? '').toLowerCase().trim();
+  if (!t) return lista.length === 1 ? lista[0] : null;
+  const rdzen = (s: string) => s.toLowerCase().split(/[^\p{L}]+/u).filter(w => w.length > 3).map(w => w.slice(0, 5));
+  const slowa = rdzen(t);
+  let pasuje = lista.filter(g => g.nazwa.toLowerCase() === t);
+  if (!pasuje.length) pasuje = lista.filter(g => rdzen(g.nazwa).some(w => slowa.includes(w)));
+  if (!pasuje.length) pasuje = lista.filter(g => g.kiedy === 'naped' ? /nap[ęe]d|silni/.test(t) : g.kiedy === 'montaz' && /monta/.test(t));
+  return pasuje.length === 1 ? pasuje[0] : null;
+}
+
 export async function przygotujUstawienie(orgId: string, u: Ustawienie, firma: boolean | null): Promise<PlanUstawienia> {
-  if (!u.co) return { pytanie: 'Które ustawienie firmy zmienić? Mogę zmienić VAT, narzut, ceny rolet zewnętrznych i napędów, montaż, ważność oferty, dopisek na ofercie i dane firmy.' };
+  if (!u.co) return { pytanie: 'Które ustawienie firmy zmienić? Mogę zmienić VAT, narzut, ceny rolet zewnętrznych i napędów, montaż, ważność oferty, gwarancję, dopisek na ofercie i dane firmy.' };
   if (!u.wartosc && u.co !== 'stopka_oferty') return { pytanie: 'Na jaką wartość zmienić?' };
   const n = liczbaZ(u.wartosc);
   const tekstowe = { stopka_oferty: ['oferta_stopka', 'Dopisek na każdej ofercie'], telefon_firmy: ['phone', 'Telefon firmy na ofercie'], adres_firmy: ['address', 'Adres firmy na ofercie'], nazwa_firmy: ['firm_name', 'Nazwa firmy na ofercie'] } as const;
@@ -55,6 +68,12 @@ export async function przygotujUstawienie(orgId: string, u: Ustawienie, firma: b
     if (n < 1 || n > 90 || !Number.isInteger(n)) throw new UserError('Oferta może być ważna od 1 do 90 dni.');
     const s = await getSettings(pool, orgId);
     return { kroki: [{ typ: 'firma', pole: 'oferta_wazna_dni', wartosc: n }], zmiany: [{ co: 'Ważność ofert', przed: `${s.oferta_wazna_dni} dni`, po: `${n} dni` }] };
+  }
+  if (u.co === 'gwarancja') {
+    if (n < 1 || n > 50 || !Number.isInteger(n)) throw new UserError('Gwarancja może trwać od 1 do 50 lat. Usuniesz ją w panelu, w Ustawieniach.');
+    const { gwarancje } = await getSettings(pool, orgId), g = ktoraGwarancja(gwarancje, u.czego);
+    if (!g) return { pytanie: gwarancje.length ? `Której gwarancji to dotyczy: ${gwarancje.map(x => x.nazwa).join('; ')}? Nową dodasz w panelu, w Ustawieniach.` : 'Nie ma jeszcze żadnej gwarancji. Dodaj ją w panelu, w Ustawieniach.' };
+    return { kroki: [{ typ: 'gwarancja', nazwa: g.nazwa, lata: n }], zmiany: [{ co: `Gwarancja na ofercie, ${g.nazwa}`, przed: ileLat(g.lata), po: ileLat(n) }] };
   }
   if (u.co === 'montaz_za_sztuke') {
     const [e] = await q<{ id: string; w: number | null }>(`select id, coalesce(wartosc_reczna, wartosc)::float as w from extras where org_id = $1 and usluga and code = 'montaz'`, [orgId]);
@@ -119,6 +138,11 @@ export async function wykonajUstawienie(c: Tx, orgId: string, actor: string, kro
     if (x.typ === 'cennik') await ustawCennik(orgId, actor, x.id, { [x.pole]: x.wartosc }, c);
     else if (x.typ === 'dodatek') await ustawDodatek(orgId, actor, x.id, x.wartosc, c);
     else if (x.typ === 'komorka') await ustawCeneReczna(orgId, actor, x.id, x.wartosc, c);
+    else if (x.typ === 'gwarancja') {
+      const { gwarancje } = await getSettings(c, orgId);
+      if (!gwarancje.some(g => g.nazwa === x.nazwa)) throw new UserError(`Gwarancji „${x.nazwa}” nie ma już w ustawieniach.`);
+      await saveSettings(orgId, actor, { gwarancje: gwarancje.map(g => g.nazwa === x.nazwa ? { ...g, lata: x.lata } : g) }, c);
+    }
     else await saveSettings(orgId, actor, { [x.pole]: x.wartosc } as Partial<Settings>, c);
   }
 }

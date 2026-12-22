@@ -4,6 +4,7 @@ import { pool, q, tx, type Tx } from './db.ts';
 import { hashPassword, randomToken, sha256 } from './crypto.ts';
 import { randomInt } from 'node:crypto';
 import { dzis } from './czas.ts';
+import type { Gwarancja } from './wycena.ts';
 
 type Db = Tx | typeof pool;
 
@@ -151,10 +152,20 @@ export async function removeMember(orgId: string, actor: string, actorId: string
 
 
 // ---------- ustawienia ----------
-export interface Settings { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string; narzedzia_test: boolean }
+export interface Settings { firm_name: string; address: string; phone: string; test_mode: boolean; ai_enabled: boolean; vat_pct: number; oferta_wazna_dni: number; oferta_stopka: string; gwarancje: Gwarancja[]; narzedzia_test: boolean }
 export async function getSettings(db: Db, orgId: string): Promise<Settings> {
-  const { rows: [s] } = await db.query('select firm_name, address, phone, test_mode, ai_enabled, vat_pct::float, oferta_wazna_dni, oferta_stopka, narzedzia_test from settings where org_id = $1', [orgId]);
+  const { rows: [s] } = await db.query('select firm_name, address, phone, test_mode, ai_enabled, vat_pct::float, oferta_wazna_dni, oferta_stopka, gwarancje, narzedzia_test from settings where org_id = $1', [orgId]);
   return s;
+}
+function czyscGwarancje(lista: unknown): Gwarancja[] {
+  const g = (Array.isArray(lista) ? lista : []).map(x => ({ nazwa: String(x?.nazwa ?? '').trim().slice(0, 60), lata: Number(x?.lata) || 0, kiedy: ['naped', 'montaz'].includes(x?.kiedy) ? x.kiedy : 'zawsze' }))
+    .filter(x => x.nazwa || x.lata);
+  if (g.length > 6) throw new UserError('Najwyżej 6 gwarancji.');
+  for (const x of g) {
+    if (!x.nazwa) throw new UserError('Wpisz, na co jest gwarancja.');
+    if (!Number.isInteger(x.lata) || x.lata < 1 || x.lata > 50) throw new UserError(`Gwarancja „${x.nazwa}”: podaj liczbę lat (od 1 do 50).`);
+  }
+  return g;
 }
 export async function saveSettings(orgId: string, actor: string, p: Partial<Settings>, db: Db = pool) {
   const s = await getSettings(db, orgId);
@@ -167,10 +178,11 @@ export async function saveSettings(orgId: string, actor: string, p: Partial<Sett
     vat_pct: [0, 5, 8, 23].includes(Number(p.vat_pct ?? s.vat_pct)) ? Number(p.vat_pct ?? s.vat_pct) : s.vat_pct,
     oferta_wazna_dni: Math.min(90, Math.max(1, Math.round(Number(p.oferta_wazna_dni ?? s.oferta_wazna_dni)) || 14)),
     oferta_stopka: String(p.oferta_stopka ?? s.oferta_stopka).slice(0, 1000),
+    gwarancje: p.gwarancje === undefined ? s.gwarancje : czyscGwarancje(p.gwarancje),
     narzedzia_test: s.narzedzia_test,   // tylko w bazie, nie z panelu
   };
-  await db.query('update settings set firm_name=$2, address=$3, test_mode=$4, ai_enabled=$5, phone=$6, vat_pct=$7, oferta_wazna_dni=$8, oferta_stopka=$9 where org_id=$1',
-    [orgId, n.firm_name, n.address, n.test_mode, n.ai_enabled, n.phone, n.vat_pct, n.oferta_wazna_dni, n.oferta_stopka]);
+  await db.query('update settings set firm_name=$2, address=$3, test_mode=$4, ai_enabled=$5, phone=$6, vat_pct=$7, oferta_wazna_dni=$8, oferta_stopka=$9, gwarancje=$10 where org_id=$1',
+    [orgId, n.firm_name, n.address, n.test_mode, n.ai_enabled, n.phone, n.vat_pct, n.oferta_wazna_dni, n.oferta_stopka, JSON.stringify(n.gwarancje)]);
   await audit(db, orgId, actor, 'Zmieniono ustawienia', n);
 }
 

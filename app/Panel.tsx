@@ -2,7 +2,7 @@
 // Szkielet panelu: nagłówek z liczbami, zakładki, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
 // Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Btn, P, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, zl, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
+import { Btn, P, PoleLiczba, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, zl, type Act, type Ask, type Data, type Gwarancja, type Proposal, type Tab, type Task } from './ui.tsx';
 import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
 import { Dzis } from './dzis.tsx';
 import { Znak } from './logo.tsx';
@@ -474,6 +474,7 @@ function Ustawienia({ data }: { data: Data }) {
       </li>)}</ul>}
     </div>
     {data.owner && <FirmaOferta data={data} />}
+    {data.owner && <Gwarancje key={JSON.stringify(data.settings.gwarancje)} zapisane={data.settings.gwarancje} />}
     {data.owner && <div className="card pad">
       <h3 className="mt0">Firma</h3>
       <label className="chk"><input type="checkbox" checked={s.test_mode} onChange={e => act('tm', 'ustawienia', { test_mode: e.target.checked }, { ok: 'Zapisane' })} /> Tryb testowy (nic nie wychodzi do klientów)</label>
@@ -497,22 +498,26 @@ function SprawdzianBota() {
     try { const r = await api('bot-test', { id }); setWyn(w => ({ ...w, [id]: r })); }
     catch (e) { setWyn(w => ({ ...w, [id]: { ok: false, problemy: [(e as Error).message], podsumowanie: '', pytanie: null, sekundy: 0, pozycje: [] } })); }
   };
-  const wszystkie = async () => {
+  const wszystkie = async (tylko?: string[]) => {
     setBlad('');
     let l = lista;
     if (!l) { try { l = await api('bot-test-lista', {}) as Scen[]; setLista(l); } catch (e) { setBlad((e as Error).message); return; } }
-    setWyn(Object.fromEntries(l.map(x => [x.id, null])));
-    const kolejka = [...l];
+    const kolejka = l.filter(x => !tylko || tylko.includes(x.id));
+    setWyn(w => ({ ...w, ...Object.fromEntries(kolejka.map(x => [x.id, null])) }));
+    const pierwszy = kolejka.shift();
+    if (pierwszy) await jeden(pierwszy.id);   // sam: zapisuje cennik w cache AI, reszta czyta go za ułamek ceny
     await Promise.all([0, 1, 2].map(async () => { for (let x = kolejka.shift(); x; x = kolejka.shift()) await jeden(x.id); }));
   };
   const zrob = Object.values(wyn).filter(w => w && w !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
   const trwa = Object.values(wyn).some(w => w === 'trwa' || w === null) && zrob.length < (lista?.length ?? 0);
   const ok = zrob.filter(w => w.ok).length;
+  const zle = Object.entries(wyn).filter(([, w]) => w && w !== 'trwa' && !w.ok).map(([id]) => id);
   return <div className="card pad">
     <h3 className="mt0">Sprawdzian bota</h3>
     <p className="meta">Kilkanaście typowych wiadomości (głosówki z liczbami słowami, zdjęcie odręcznej kartki, wymiary w mm, poprawka po zatwierdzeniu, „materiał jest”, terminy) puszczonych przez prawdziwe AI. Nic nie zapisuje w danych firmy. Trwa ok. 1–2 minuty.</p>
     <div className="row mt8">
-      <Btn k="spr" cls="pri" disabled={trwa} onClick={wszystkie}>{trwa ? `Sprawdzam… ${zrob.length}/${lista?.length ?? '?'}` : zrob.length ? 'Sprawdź jeszcze raz' : 'Uruchom sprawdzian'}</Btn>
+      <Btn k="spr" cls="pri" disabled={trwa} onClick={() => wszystkie()}>{trwa ? `Sprawdzam… ${zrob.length}/${lista?.length ?? '?'}` : zrob.length ? 'Sprawdź jeszcze raz' : 'Uruchom sprawdzian'}</Btn>
+      {zle.length > 0 && !trwa && <button className="btn" onClick={() => wszystkie(zle)}>Powtórz tylko niezaliczone ({zle.length})</button>}
       {zrob.length > 0 && !trwa && <span className={'pill ' + (ok === zrob.length ? 'st-gotowa' : 'st-odrzucona')}>{ok}/{zrob.length} zaliczone</span>}
     </div>
     {blad && <div className="note bad mt10">{blad}</div>}
@@ -573,6 +578,31 @@ function FirmaDemo() {
         {!st.mamTelegram && <span className="meta"> najpierw połącz Telegram (wyżej)</span>}</>}
     <div className="row mt12">
       <Btn k="dres" onClick={() => ask({ title: 'Wyczyścić demo i wgrać dane od nowa?', yes: 'Resetuj', onYes: () => act('dres', 'demo-reset', {}, { ok: 'Demo zresetowane' }) })}>Resetuj demo</Btn>
+    </div>
+  </div>;
+}
+
+// ---------- gwarancja na ofercie ----------
+type GwarWiersz = { nazwa: string; lata: number | null; kiedy: Gwarancja['kiedy'] };
+function Gwarancje({ zapisane }: { zapisane: Gwarancja[] }) {
+  const { act } = useP();
+  const [l, setL] = useState<GwarWiersz[]>(zapisane);
+  const zm = JSON.stringify(l) !== JSON.stringify(zapisane);
+  const set = (i: number, p: Partial<GwarWiersz>) => setL(l.map((x, j) => j === i ? { ...x, ...p } : x));
+  return <div className="card pad">
+    <h3 className="mt0">Gwarancja na ofercie</h3>
+    <p className="meta">Wyróżniona w PDF pod kwotą do zapłaty i dopisana do tekstu dla klienta. Zmiana działa od następnego przeliczenia; oferty już zatwierdzone zostają bez zmian.</p>
+    {l.map((g, i) => <div key={i} className="gwar-w mt8">
+      <label className="fld">Na co<input className="in" value={g.nazwa} maxLength={60} placeholder="np. silniki elektryczne" onChange={e => set(i, { nazwa: e.target.value })} /></label>
+      <label className="fld">Ile lat<PoleLiczba calkowita value={g.lata} onChange={v => set(i, { lata: v })} /></label>
+      <label className="fld">Kiedy pokazać<select className="in" value={g.kiedy} onChange={e => set(i, { kiedy: e.target.value as Gwarancja['kiedy'] })}>
+        <option value="naped">gdy jest napęd</option><option value="montaz">gdy jest montaż</option><option value="zawsze">zawsze</option></select></label>
+      <button className="btn xs" onClick={() => setL(l.filter((_, j) => j !== i))} aria-label={`Usuń gwarancję: ${g.nazwa}`}>Usuń</button>
+    </div>)}
+    {!l.length && <p className="meta mt8">Oferty są teraz bez informacji o gwarancji.</p>}
+    <div className="row mt12">
+      <Btn k="gwar" cls="pri" disabled={!zm} onClick={() => act('gwar', 'ustawienia', { gwarancje: l }, { ok: 'Zapisane' })}>Zapisz</Btn>
+      {l.length < 6 && <button className="btn" onClick={() => setL([...l, { nazwa: '', lata: null, kiedy: 'zawsze' }])}>+ Dodaj gwarancję</button>}
     </div>
   </div>;
 }

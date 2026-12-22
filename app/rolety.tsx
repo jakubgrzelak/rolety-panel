@@ -6,7 +6,7 @@ import { Galeria } from './galeria.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
-import { inneDodatki, montazWCenie, opisM2, opisM2Pozycji, opisRabatu, stawkiVat } from '../lib/wycena.ts';
+import { inneDodatki, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisRabatu, stawkiVat } from '../lib/wycena.ts';
 
 // ======================= OFERTY =======================
 /** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
@@ -127,6 +127,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
         <div className="row between"><span>Netto</span><span>{zl(w?.netto)}</span></div>
         {w && stawkiVat(w, o.vat_pct).map((s, _, a) => <div key={s.stawka} className="row between"><span>VAT {s.stawka}%{a.length > 1 ? ` od ${zl(s.netto)}` : ''}</span><span>{zl(s.vat)}</span></div>)}
         <div className="row between tot"><b>Razem brutto</b><b>{zl(w?.brutto)}</b></div>
+        {w && opisGwarancji(w) && <p className="gwar mt6">🛡 {opisGwarancji(w)}</p>}
         {w?.marza != null && <div className="row between meta"><button className="lnk marza" aria-expanded={marza} onClick={() => setMarza(!marza)}>{marza ? 'Ukryj marżę' : 'Pokaż marżę'}</button>{marza && <span>{zl(w.marza)}</span>}</div>}
         {w?.do_uzupelnienia > 0 && <p className="warn mt6">⚠️ Bez ceny: {w.do_uzupelnienia} poz. Wpisz cenę ręcznie albo popraw wymiar.</p>}
         {w?.braki?.length > 0 && <ul className="braki">{w.braki.map(b => <li key={b}>{b}</li>)}</ul>}
