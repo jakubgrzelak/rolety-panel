@@ -15,10 +15,10 @@ export const ETAP_PL: Record<Etap, string> = {
 const STATUSY_OFERTY = ['szkic', 'gotowa', 'wyslana', 'przyjeta', 'odrzucona', 'anulowana'] as const;
 
 // ---------- klienci ----------
-export interface KlientDane { imie_nazwisko?: string | null; telefon?: string | null; adres?: string | null }
+export interface KlientDane { imie_nazwisko?: string | null; telefon?: string | null; adres?: string | null; firma?: boolean | null }   // firma: null = nie podano, liczymy jak dla osoby prywatnej
 
 export async function listKlienci(orgId: string) {
-  return q(`select c.id, c.name, c.phone, c.email, c.address, c.note, c.created_at,
+  return q(`select c.id, c.name, c.phone, c.email, c.address, c.note, c.firma, c.created_at,
                    (select count(*)::int from orders o where o.client_id = c.id) as zlecenia,
                    (select max(o.created_at) from orders o where o.client_id = c.id) as ostatnie,
                    (select coalesce(sum((f.wyliczenie->>'brutto')::numeric), 0)::float from offers f where f.client_id = c.id and f.status = 'przyjeta') as obrot
@@ -30,10 +30,10 @@ export async function szukajKlientow(orgId: string, fraza: string, db: Db = pool
   const f = fraza.trim();
   if (f.length < 2) return [];
   const tel = telNorm(f);
-  const { rows } = await db.query(`select id, name, phone, address from clients where org_id = $1
+  const { rows } = await db.query(`select id, name, phone, address, firma from clients where org_id = $1
                                    and ((length($2) >= 5 and phone_norm like '%' || $2 || '%') or name ilike '%' || $3 || '%' or address ilike '%' || $3 || '%')
                                    order by updated_at desc limit 10`, [orgId, tel, f.replace(/[%_]/g, '')]);
-  return rows as { id: string; name: string; phone: string; address: string }[];
+  return rows as { id: string; name: string; phone: string; address: string; firma: boolean }[];
 }
 
 /** Istniejący klient po telefonie, potem po dokładnym imieniu i nazwisku (bez zakładania nowego). */
@@ -79,32 +79,32 @@ export async function znajdzLubDodajKlienta(c: Tx, orgId: string, actor: string,
   const istId = await istniejacyKlient(c, orgId, k);
   if (istId) {
     await c.query(`update clients set phone = case when phone = '' then $3 else phone end, phone_norm = case when phone_norm = '' then $4 else phone_norm end,
-                   address = case when address = '' then $5 else address end, updated_at = now() where id = $1 and org_id = $2`, [istId, orgId, phone, tel, address]);
+                   address = case when address = '' then $5 else address end, firma = coalesce($6, firma), updated_at = now() where id = $1 and org_id = $2`, [istId, orgId, phone, tel, address, k.firma ?? null]);
     return { id: istId, nowy: false };
   }
-  const { rows: [n] } = await c.query(`insert into clients (org_id, name, phone, phone_norm, address, created_by) values ($1,$2,$3,$4,$5,$6) returning id`,
-    [orgId, name || phone, phone, tel, address, actor]);
+  const { rows: [n] } = await c.query(`insert into clients (org_id, name, phone, phone_norm, address, created_by, firma) values ($1,$2,$3,$4,$5,$6,$7) returning id`,
+    [orgId, name || phone, phone, tel, address, actor, !!k.firma]);
   await audit(c, orgId, actor, 'Dodano klienta', { id: n.id, name: name || phone });
   return { id: n.id as string, nowy: true };
 }
 
-export async function zapiszKlienta(orgId: string, actor: string, d: { id?: string; name?: string; phone?: string; email?: string; address?: string; note?: string }) {
+export async function zapiszKlienta(orgId: string, actor: string, d: { id?: string; name?: string; phone?: string; email?: string; address?: string; note?: string; firma?: boolean }) {
   const name = String(d.name ?? '').trim().slice(0, 120);
   if (!name) throw new UserError('Wpisz imię i nazwisko albo nazwę klienta.');
-  const v = [name, String(d.phone ?? '').trim(), telNorm(d.phone), String(d.email ?? '').trim(), String(d.address ?? '').trim(), String(d.note ?? '')];
+  const v = [name, String(d.phone ?? '').trim(), telNorm(d.phone), String(d.email ?? '').trim(), String(d.address ?? '').trim(), String(d.note ?? ''), d.firma ?? null];
   if (d.id) {
-    const { rowCount } = await pool.query(`update clients set name=$3, phone=$4, phone_norm=$5, email=$6, address=$7, note=$8, updated_at=now() where id=$1 and org_id=$2`, [d.id, orgId, ...v]);
+    const { rowCount } = await pool.query(`update clients set name=$3, phone=$4, phone_norm=$5, email=$6, address=$7, note=$8, firma=coalesce($9, firma), updated_at=now() where id=$1 and org_id=$2`, [d.id, orgId, ...v]);
     if (!rowCount) throw new UserError('Nie ma takiego klienta.');
     await audit(pool, orgId, actor, 'Zmieniono klienta', { id: d.id, name });
     return d.id;
   }
-  const [n] = await q(`insert into clients (org_id, name, phone, phone_norm, email, address, note, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`, [orgId, ...v, actor]);
+  const [n] = await q(`insert into clients (org_id, name, phone, phone_norm, email, address, note, firma, created_by) values ($1,$2,$3,$4,$5,$6,$7,coalesce($8,false),$9) returning id`, [orgId, ...v, actor]);
   await audit(pool, orgId, actor, 'Dodano klienta', { id: n.id, name });
   return n.id as string;
 }
 
 export async function kartaKlienta(orgId: string, id: string) {
-  const [k] = await q(`select id, name, phone, email, address, note, created_at, created_by from clients where id = $1 and org_id = $2`, [id, orgId]);
+  const [k] = await q(`select id, name, phone, email, address, note, firma, created_at, created_by from clients where id = $1 and org_id = $2`, [id, orgId]);
   if (!k) throw new UserError('Nie ma takiego klienta.');
   const [zlecenia, oferty] = await Promise.all([
     q(`select id, nr, title, stage, stage_changed_at, created_at from orders where org_id = $1 and client_id = $2 order by created_at desc`, [orgId, id]),
@@ -246,8 +246,16 @@ export async function pobierzOferte(orgId: string, id: string, db: Db = pool, lo
   return o ? OF(o) : null;
 }
 
-/** Przeliczenie z aktualnym cennikiem i zapis wyniku. */
+/** Przeliczenie z aktualnym cennikiem i zapis wyniku. Gdy na ofercie nie podano, czy klient to firma, bierzemy to z bazy klientów (stawka VAT). */
 export async function przelicz(db: Db, orgId: string, o: Pick<Oferta, 'id' | 'pozycje' | 'montaz' | 'rabat_pct' | 'vat_pct' | 'klient'>) {
+  if (o.klient.firma == null && (o.klient.imie_nazwisko || o.klient.telefon)) {
+    const klientId = await istniejacyKlient(db, orgId, o.klient);
+    const { rows: [c] } = klientId ? await db.query('select firma from clients where id = $1', [klientId]) : { rows: [] };
+    if (c?.firma) {
+      o.klient = { ...o.klient, firma: true };
+      await db.query('update offers set klient = $3 where id = $1 and org_id = $2', [o.id, orgId, JSON.stringify(o.klient)]);
+    }
+  }
   const w = policzOferte(await wczytajKatalog(orgId, db, o.pozycje.flatMap(p => p.produkt ?? [])), o);
   await db.query('update offers set wyliczenie = $3, updated_at = now() where id = $1 and org_id = $2', [o.id, orgId, JSON.stringify(w)]);
   return w;
@@ -267,14 +275,14 @@ export async function nowaOferta(orgId: string, actor: string, userId: string | 
   const [s] = await q(`select vat_pct from settings where org_id = $1`, [orgId]);
   let klient: KlientDane = {};
   if (d.client_id) {
-    const [c] = await q(`select name, phone, address from clients where id = $1 and org_id = $2`, [d.client_id, orgId]);
-    if (c) klient = { imie_nazwisko: c.name, telefon: c.phone, adres: c.address };
+    const [c] = await q(`select name, phone, address, firma from clients where id = $1 and org_id = $2`, [d.client_id, orgId]);
+    if (c) klient = { imie_nazwisko: c.name, telefon: c.phone, adres: c.address, firma: c.firma || null };
   }
   let orderId = d.order_id || null;
   if (orderId) {
     const [z] = await q(`select client_id from orders where id = $1 and org_id = $2`, [orderId, orgId]);
     if (!z) throw new UserError('Nie ma takiego zlecenia.');
-    if (!d.client_id && z.client_id) { d.client_id = z.client_id; const [c] = await q(`select name, phone, address from clients where id = $1`, [z.client_id]); if (c) klient = { imie_nazwisko: c.name, telefon: c.phone, adres: c.address }; }
+    if (!d.client_id && z.client_id) { d.client_id = z.client_id; const [c] = await q(`select name, phone, address, firma from clients where id = $1`, [z.client_id]); if (c) klient = { imie_nazwisko: c.name, telefon: c.phone, adres: c.address, firma: c.firma || null }; }
   } else if (d.client_id) {
     // oferta dla klienta: trafia do jego otwartego zlecenia, a gdy takiego nie ma, zakładamy nowe
     orderId = (await otwarteZlecenie(pool, orgId, d.client_id))?.id
@@ -314,7 +322,7 @@ export async function zapiszOferte(orgId: string, actor: string, d: { id: string
     const pct = (v: unknown, def: number, max: number) => { if (v === undefined) return def; const n = Number(String(v).replace(',', '.')); if (!isFinite(n) || n < 0 || n > max) throw new UserError('Zły procent.'); return n; };
     const n: Oferta = {
       ...o,
-      klient: d.klient ? { imie_nazwisko: d.klient.imie_nazwisko?.trim() || null, telefon: d.klient.telefon?.trim() || null, adres: d.klient.adres?.trim() || null } : o.klient,
+      klient: d.klient ? { imie_nazwisko: d.klient.imie_nazwisko?.trim() || null, telefon: d.klient.telefon?.trim() || null, adres: d.klient.adres?.trim() || null, firma: d.klient.firma ?? null } : o.klient,
       pozycje: d.pozycje ? czyscPozycje(d.pozycje) : o.pozycje,
       montaz: d.montaz === undefined ? o.montaz : d.montaz,
       rabat_pct: pct(d.rabat_pct, o.rabat_pct, 50), vat_pct: pct(d.vat_pct, o.vat_pct, 23),
@@ -338,6 +346,7 @@ export async function zatwierdzOferte(orgId: string, actor: string, id: string) 
     const blokuje = w.braki.filter(b => !/montażem/.test(b));
     if (blokuje.length) throw new UserError(`Brakuje: ${blokuje[0]}`);
     const klient = o.client_id ? { id: o.client_id } : await znajdzLubDodajKlienta(c, orgId, actor, o.klient);
+    if (o.client_id && o.klient.firma != null) await c.query('update clients set firma = $3 where id = $1 and org_id = $2', [o.client_id, orgId, o.klient.firma]);
     let orderId = o.order_id;
     if (!orderId) {
       // zapytanie / pomiar tego klienta już jest w systemie: oferta trafia do niego zamiast tworzyć nowe zlecenie

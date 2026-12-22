@@ -49,6 +49,7 @@ Zasady dla akcji „oferta”:
 - Wymiary w centymetrach (liczby). „120 na 150” = szerokość 120, wysokość 150. Milimetry przelicz na cm, metry też. Zawsze najpierw szerokość.
 - dodatki: kody dodatków z katalogu, tylko jeśli wymienione (np. napęd elektryczny, kolor profilu antracyt).
 - montaz: "tak" / "nie" tylko, gdy padło wprost; inaczej zostaw jak w otwartej ofercie ("", jeśli nie było).
+- klient.firma: "tak", gdy klient to firma lub instytucja (nazwa firmy, sp. z o.o., NIP, hotel, szkoła, wspólnota, „faktura na firmę”); "nie" tylko, gdy padło, że to osoba prywatna; inaczej zostaw jak w otwartej ofercie ("", jeśli nie było). Od tego zależy VAT, stawki dobiera kod: nie pytaj o to i nie pisz o stawkach.
 - rabat_pct: tylko, gdy szef poda rabat (inaczej jak w otwartej ofercie, 0 = bez rabatu). uwagi: rzeczy ważne dla oferty, które nie pasują do pól (np. termin, piętro, parapet).
 - Gdy NIE MA otwartej oferty, a jest OSTATNIA ZATWIERDZONA OFERTA i wiadomość ją poprawia („pomyliłem się”, „jednak trzy okna”, „zmień tkaninę”, „dodaj montaż”, „klient chce jeszcze żaluzje”), ustaw korekta=true, akcja=oferta i zwróć PEŁNY poprawiony stan tej oferty (wszystkie pozycje, z poprawką). Nie pytaj, której oferty to dotyczy. W pozostałych przypadkach korekta=false.
 - nowa=true tylko, gdy szef wyraźnie zaczyna wycenę dla INNEGO klienta, a otwarta oferta jest dla kogoś innego.
@@ -71,14 +72,14 @@ const NUL = (t: string) => ({ type: t });
 function zNulami(v: unknown, klucz = ''): unknown {
   if (Array.isArray(v)) return v.map(x => zNulami(x, klucz)).filter(x => !(klucz === 'dodatki' && x == null));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, zNulami(x, k)]));
-  if (klucz === 'montaz') return typeof v === 'boolean' ? v : v === 'tak' ? true : v === 'nie' ? false : null;
+  if (klucz === 'montaz' || klucz === 'firma') return typeof v === 'boolean' ? v : v === 'tak' ? true : v === 'nie' ? false : null;
   if (typeof v === 'string') return v.trim() === '' && klucz !== 'podsumowanie' ? null : v;
   if (typeof v === 'number') return v === 0 && klucz !== 'rabat_pct' ? null : v;
   return v;
 }
 const KLIENT = {
-  type: 'object', additionalProperties: false, required: ['imie_nazwisko', 'telefon', 'adres'],
-  properties: { imie_nazwisko: NUL('string'), telefon: NUL('string'), adres: NUL('string') },
+  type: 'object', additionalProperties: false, required: ['imie_nazwisko', 'telefon', 'adres', 'firma'],
+  properties: { imie_nazwisko: { ...NUL('string'), description: 'Imię i nazwisko albo nazwa firmy' }, telefon: NUL('string'), adres: NUL('string'), firma: { type: 'string', enum: ['tak', 'nie', ''], description: 'Czy klient to firma. "" gdy nie wiadomo' } },
 };
 const SCHEMA = {
   type: 'object', additionalProperties: false,
@@ -282,7 +283,7 @@ type Wejscie = { tekst: string; rodzaj: 'glos' | 'tekst' | 'zdjecie'; zdjecia: Z
 
 /** Kontekst rozmowy dla AI (z bazy w przetworz, a w sprawdzianie bota: z gotowych scenariuszy). */
 export interface KontekstAI {
-  od: string; klienci: { name: string; phone: string; address: string }[];
+  od: string; klienci: { name: string; phone: string; address: string; firma?: boolean }[];
   szkic: Oferta | null; pend?: { text: string; question: string } | null; ostatnia?: Oferta | null;
   otwarte: { nr: number; status: string; klient: string; zl: number | null; etap: string | null }[];
   zlecenia: { nr: number; stage: string; name: string | null; title: string; pomiar: string | null; montaz: string | null }[];
@@ -290,20 +291,21 @@ export interface KontekstAI {
   zespol?: { name: string; role: string }[];
 }
 const ROLA_AI: Record<string, string> = { wlasciciel: 'szef', biuro: 'biuro', zaklad: 'zakład', monter: 'monter' };
-const montazAI = (m: boolean | null) => m === true ? 'tak' : m === false ? 'nie' : '';
+const montazAI = (m: boolean | null | undefined) => m === true ? 'tak' : m === false ? 'nie' : '';
+const klientAI = (k: Oferta['klient']) => ({ ...k, firma: montazAI(k.firma) });
 export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, teraz = terazDlaAI()) {
   const { szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, klienci } = k;
   return [
     `Chwila wiadomości: ${teraz}`,
     `Od: ${k.od}`,
     k.zespol?.length ? `ZESPÓŁ (do pola dla):\n${k.zespol.map(u => `- ${u.name} (${ROLA_AI[u.role] ?? u.role})`).join('\n')}` : null,
-    klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address].filter(Boolean).join(', ')}`).join('\n')}` : null,
-    szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: szkic.klient, pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(szkic.montaz), rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
+    klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address, k.firma && 'firma'].filter(Boolean).join(', ')}`).join('\n')}` : null,
+    szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${JSON.stringify({ klient: klientAI(szkic.klient), pozycje: szkic.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(szkic.montaz), rabat_pct: szkic.rabat_pct, uwagi: szkic.uwagi })}`,
     szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
     ostatnieSprawy.length && `OSTATNIE SPRAWY W TEJ ROZMOWIE (najnowsza pierwsza). Wiadomość bez nazwiska i numeru dotyczy najnowszej z nich:\n${ostatnieSprawy.map(r => `- ${r.kiedy} ${r.co}`).join('\n')}`,
     otwarte.length && `OTWARTE OFERTY (do akcji status):\n${otwarte.map(o => `- oferta nr ${o.nr}: ${o.klient || 'bez klienta'}, status ${o.status}${o.zl ? `, zlecenie nr ${o.zl} (${o.etap})` : ''}`).join('\n')}`,
     zlecenia.length && `ZLECENIA W TOKU:\n${zlecenia.map(z => `- zlecenie nr ${z.nr}: ${z.name ?? ''} ${z.title}, etap ${z.stage}${z.pomiar ? `, pomiar ${z.pomiar}` : ''}${z.montaz ? `, montaż ${z.montaz}` : ''}`).join('\n')}`,
-    ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: ostatnia.klient, pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(ostatnia.montaz), rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
+    ostatnia && `OSTATNIA ZATWIERDZONA OFERTA nr ${ostatnia.nr} (już wysłana klientowi; jeśli wiadomość ją poprawia, ustaw korekta=true):\n${JSON.stringify({ klient: klientAI(ostatnia.klient), pozycje: ostatnia.pozycje.map(({ cena_reczna, ...p }) => p), montaz: montazAI(ostatnia.montaz), rabat_pct: Number(ostatnia.rabat_pct), uwagi: ostatnia.uwagi })}`,
     !szkic && pend && `NIEDOKOŃCZONA NOTATKA:\n${pend.text}\n\nTwoje pytanie: ${pend.question}`,
     `${szkic || pend ? 'NOWA WIADOMOŚĆ' : 'Wiadomość'} (${w.rodzaj === 'glos' ? 'transkrypcja głosówki' : w.rodzaj}):\n${w.tekst || '(samo zdjęcie, bez podpisu)'}`,
   ].filter(Boolean).join('\n\n');
@@ -365,7 +367,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie) {
         from offers f left join orders z on z.id = f.order_id where f.user_id = $2 and f.updated_at > now() - interval '6 hours' and f.status <> 'anulowana'
     ) x order by t desc limit 6`, [ctx.chat_id, ctx.user_id, ctx.org_id]);
   const katalog = await wczytajKatalog(ctx.org_id, undefined, []);   // AI nie dostaje cen, więc bez siatek
-  const klienci = await q<{ name: string; phone: string; address: string }>(`select name, phone, address from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
+  const klienci = await q<{ name: string; phone: string; address: string; firma: boolean }>(`select name, phone, address, firma from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
 
   const tresc: Tresc[] = [];
   for (const id of (pend?.photo_ids ?? []).slice(-2)) {
@@ -424,7 +426,7 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
     // ręczne ceny wpisane w panelu zostają przy pozycjach o tych samych wymiarach i produkcie
     const reczne = new Map(o.pozycje.filter(p => p.cena_reczna != null).map(p => [`${p.produkt}|${p.szer_cm}|${p.wys_cm}`, p.cena_reczna]));
     o.pozycje = st.pozycje.map(p => ({ ...p, dodatki: p.dodatki ?? [], cena_reczna: reczne.get(`${p.produkt}|${p.szer_cm}|${p.wys_cm}`) ?? null }));
-    o.klient = { imie_nazwisko: st.klient.imie_nazwisko ?? o.klient.imie_nazwisko ?? null, telefon: st.klient.telefon ?? o.klient.telefon ?? null, adres: st.klient.adres ?? o.klient.adres ?? null };
+    o.klient = { imie_nazwisko: st.klient.imie_nazwisko ?? o.klient.imie_nazwisko ?? null, telefon: st.klient.telefon ?? o.klient.telefon ?? null, adres: st.klient.adres ?? o.klient.adres ?? null, firma: st.klient.firma ?? o.klient.firma ?? null };
     o.montaz = st.montaz ?? o.montaz;
     if (st.rabat_pct != null && st.rabat_pct >= 0 && st.rabat_pct <= 50) o.rabat_pct = st.rabat_pct;
     if (st.uwagi) o.uwagi = st.uwagi;
@@ -461,8 +463,9 @@ const jednaLinia = (t: string) => t.replace(/\s*\n\s*/g, ' ');
 /** Informacja, że wymiary podane w mm albo metrach zostały przeliczone na cm (żeby szef mógł to wyłapać). */
 const uwagaWymiarow = (w: Wejscie) => w.uwagaWymiary?.length ? `ℹ️ Przeliczyłem na cm: ${esc(w.uwagaWymiary.join('; '))}` : null;
 
-const przyciskiOferty = (id: string): Button[][] => [
+const przyciskiOferty = ({ id, klient }: Oferta, w: Oferta['wyliczenie']): Button[][] => [
   [{ text: '✅ Zatwierdź', callback_data: `of:ok:${id}` }, { text: '✏️ Popraw', callback_data: `of:fix:${id}` }],
+  ...(w.vat_wg_klienta ? [[klient.firma ? { text: '👤 To osoba prywatna (inny VAT)', callback_data: `of:fi0:${id}` } : { text: '🏢 To firma (inny VAT)', callback_data: `of:fi1:${id}` }]] : []),
   [{ text: '✖️ Odrzuć', callback_data: `of:no:${id}` }],
 ];
 
@@ -475,7 +478,7 @@ async function pokazSzkic(ctx: ChatCtx, o: Oferta, replyTo?: number, uslyszalem?
     return;
   }
   const tekst = [podgladSzkicu(o, w), dopisek && `\n${dopisek}`, uslyszalem && `\n<i>Usłyszałem: „${esc(jednaLinia(uslyszalem).slice(0, 300))}”</i>`].filter(Boolean).join('\n');
-  const msg = await send(ctx.chat_id, tekst, { html: true, replyTo, buttons: przyciskiOferty(o.id) });
+  const msg = await send(ctx.chat_id, tekst, { html: true, replyTo, buttons: przyciskiOferty(o, w) });
   await q('update offers set tg_message_id = $2 where id = $1', [o.id, msg.message_id]);
 }
 
@@ -561,6 +564,13 @@ async function przyciskOferty(ctx: ChatCtx, cb: any, op: string, id: string) {
     } else if (op === 'fix') {
       await answerCallback(cb.id);
       await send(ctx.chat_id, '✏️ Napisz albo nagraj, co zmienić (np. „w kuchni jednak antracyt”, „dodaj rabat 5%”, „sypialnia 3 sztuki”). Potem pokażę nową wycenę.');
+    } else if (op === 'fi1' || op === 'fi0') {
+      await answerCallback(cb.id, op === 'fi1' ? 'Firma' : 'Osoba prywatna');
+      await q(`update offers set klient = klient || $2::jsonb, rozmowa = rozmowa || $3::jsonb, updated_at = now() where id = $1`,
+        [id, JSON.stringify({ firma: op === 'fi1' }), JSON.stringify([{ kto: 'szef', rodzaj: 'przycisk', tekst: op === 'fi1' ? 'Klient to firma' : 'Klient to osoba prywatna', at: new Date().toISOString() }])]);
+      const n = (await pobierzOferte(ctx.org_id, id))!;
+      n.wyliczenie = await przelicz(pool, ctx.org_id, n);
+      await pokazSzkic(ctx, n);
     } else if (op === 'mz1' || op === 'mz0') {
       await answerCallback(cb.id, op === 'mz1' ? 'Z montażem' : 'Bez montażu');
       await q(`update offers set montaz = $2, rozmowa = rozmowa || $3::jsonb, updated_at = now() where id = $1`,

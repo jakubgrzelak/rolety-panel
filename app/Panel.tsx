@@ -587,7 +587,7 @@ function FirmaOferta({ data }: { data: Data }) {
     <div className="g2">
       <div><label className="f">Adres</label><input className="in" value={f.address} onChange={e => setF({ ...f, address: e.target.value })} /></div>
       <div><label className="f">Telefon</label><input className="in" value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} /></div>
-      <div><label className="f">Domyślny VAT</label><select className="in" value={f.vat_pct} onChange={e => setF({ ...f, vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option></select></div>
+      <div><label className="f">Domyślny VAT (gdy cennik nie ma stawki)</label><select className="in" value={f.vat_pct} onChange={e => setF({ ...f, vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option></select></div>
       <div><label className="f">Oferta ważna (dni)</label><input className="in" inputMode="numeric" value={f.oferta_wazna_dni} onChange={e => setF({ ...f, oferta_wazna_dni: Number(e.target.value) || 0 })} /></div>
     </div>
     <label className="f">Stopka oferty (warunki, zaliczka, termin)</label>

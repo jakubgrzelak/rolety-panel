@@ -9,11 +9,11 @@ export interface Alert { id: string; kind: string; title: string; created_at: st
 export interface Member { id: string; email: string; name: string; role: string; last_login: string | null; link_valid_to: string | null; z_innej_firmy: boolean }
 export interface Chat { chat_id: string; tg_name: string; name: string; email: string; created_at: string }
 export interface Pozycja { pomieszczenie: string | null; produkt: string | null; tkanina: string | null; szer_cm: number | null; wys_cm: number | null; ilosc: number | null; dodatki: string[]; uwagi: string | null; cena_reczna?: number | null }
-export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null }
-export interface WynikPoz { napedy?: (Kwoty & { code: string; name: string })[]; bez_napedu?: Kwoty; m2?: { liczone: number; z_wymiarow: number }; nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
+export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null; vat?: number }
+export interface WynikPoz { napedy?: (Kwoty & { code: string; name: string })[]; bez_napedu?: Kwoty; m2?: { liczone: number; z_wymiarow: number }; nazwa: string; opis: string; ilosc: number; cena_bazowa: number | null; dodatki: { code: string; name: string; kwota: number }[]; cena_jedn: number | null; razem: number | null; vat?: number; zrodlo: string; reczna: boolean; braki: string[]; uwagi: string[] }
 export interface Montaz { ilosc: number; cena: number | null; razem: number; razem_brutto?: number; pct?: number[] }
-export interface Wyliczenie { pozycje: WynikPoz[]; montaz: Montaz | null; montaz_w_cenie?: number; m2?: { liczone: number; z_wymiarow: number } | null; netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number; koszt: number | null; marza: number | null; do_uzupelnienia: number; braki: string[]; kompletna: boolean }
-export interface Klient { imie_nazwisko: string | null; telefon: string | null; adres: string | null }
+export interface Wyliczenie { pozycje: WynikPoz[]; montaz: Montaz | null; montaz_w_cenie?: number; m2?: { liczone: number; z_wymiarow: number } | null; netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number; stawki?: { stawka: number; netto: number; vat: number; brutto: number }[]; koszt: number | null; marza: number | null; do_uzupelnienia: number; braki: string[]; kompletna: boolean }
+export interface Klient { imie_nazwisko: string | null; telefon: string | null; adres: string | null; firma?: boolean | null }
 export interface Oferta {
   id: string; nr: number | null; status: 'szkic' | 'gotowa' | 'wyslana' | 'przyjeta' | 'odrzucona' | 'anulowana'; order_id: string | null; client_id: string | null;
   klient: Klient; pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number; uwagi: string; wyliczenie: Wyliczenie;
@@ -27,9 +27,9 @@ export interface Zlecenie { id: string; nr: number; title: string; address: stri
 export interface Osoba { id: string; name: string; role: string }
 export const ROLE_PL: Record<string, string> = { wlasciciel: 'właściciel', biuro: 'biuro', zaklad: 'zakład', monter: 'monter' };
 export const ROLE_OPIS: Record<string, string> = { wlasciciel: 'wszystko', biuro: 'wszystko poza ustawieniami i zespołem', zaklad: 'produkcja, bez cen', monter: 'montaże, bez cen' };
-export interface KlientRow { id: string; name: string; phone: string; email: string; address: string; note: string; created_at: string; zlecenia: number; ostatnie: string | null; obrot: number }
+export interface KlientRow { id: string; name: string; phone: string; email: string; address: string; note: string; firma: boolean; created_at: string; zlecenia: number; ostatnie: string | null; obrot: number }
 export interface Cennik {
-  lists: { id: string; supplier: string; name: string; valid_from: string | null; narzut_pct: number; rabat_pct: number; ceny_z_vat: number | null; montaz_w_cenie: boolean; klient_brutto: boolean; montaz_pct: number | null; ceny_sprzedazy: boolean; active: boolean; source: string; produkty: number }[];
+  lists: { id: string; supplier: string; name: string; valid_from: string | null; narzut_pct: number; rabat_pct: number; ceny_z_vat: number | null; montaz_w_cenie: boolean; klient_brutto: boolean; montaz_pct: number | null; ceny_sprzedazy: boolean; vat_osoba: number | null; vat_firma: number | null; active: boolean; source: string; produkty: number }[];
   products: { id: string; price_list_id: string; code: string; name: string; category: string; tryb: 'siatka' | 'm2' | 'szt'; notes: string; min_m2: number | null; min_w: number | null; max_w: number | null; min_h: number | null; max_h: number | null; reczne: number; niepewne: number }[];
   fabrics: { price_list_id: string; code: string; name: string; grupa: string; products: string[]; max_w: number | null }[];
   extras: { id: string; price_list_id: string | null; product_id: string | null; code: string; name: string; rodzaj: string; wartosc: number | null; wartosc_reczna: number | null; usluga: boolean; progi: [number, number][] | null; wybor: string | null; auto_od: number | null }[];

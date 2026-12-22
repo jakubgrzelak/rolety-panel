@@ -227,3 +227,52 @@ test('rolety zewnętrzne: cena brutto za m², minimum 1,5 m², napęd obowiązko
   assert.equal(licz([rz({ cena_reczna: 1000 })], true).brutto, 1296);
   assert.equal(kodProduktu(k, 'rolety zewnętrzne'), 'RZ');
 });
+
+test('VAT wg produktu i klienta: moskitiery i żaluzje 23%, rolety zewnętrzne 8% osoba / 23% firma, także w jednej ofercie', async () => {
+  const kal = await wczytaj('kallipso-zaluzje');
+  kal.produkty.forEach(p => Object.assign(p, { montaz_w_cenie: true, klient_brutto: true, vat_cennika: 23, vat_osoba: 23, vat_firma: 23 }));
+  const kod = kal.produkty.find(p => p.code === 'K-ZA25')!.id;
+  kal.komorki.filter(c => c.product_id === kod).forEach(c => { c.cena = 100; });   // 123 brutto + 30% = 159,90
+  const k: Katalog = {
+    produkty: [...K.produkty, ...kal.produkty, { id: 'RZ', code: 'RZ', name: 'Roleta zewnętrzna', category: 'roleta zewnętrzna', tryb: 'm2', min_m2: 1.5, min_w: null, max_w: null, min_h: null, max_h: null, price_list_id: 'R', cennik: 'Własny',
+      narzut_pct: 0, rabat_pct: 0, grupy: [''], klient_brutto: true, vat_cennika: 0, montaz_pct: 20, ceny_sprzedazy: true, vat_osoba: 8, vat_firma: 23 }],
+    tkaniny: [...K.tkaniny, ...kal.tkaniny], dodatki: K.dodatki,
+    komorki: [...K.komorki, ...kal.komorki, { product_id: 'RZ', grupa: '', szer_do: 0, wys_do: 0, cena: 400, reczna: false }],
+  };
+  const zal = poz({ produkt: 'K-ZA25', tkanina: 'A25-900', szer_cm: 60, wys_cm: 60 }), rz = poz({ produkt: 'RZ', tkanina: null, szer_cm: 100, wys_cm: 200 });
+  const licz = (pozycje: Pozycja[], firma: boolean | null, rabat_pct = 0, vat_pct = 8) => policzOferte(k, { pozycje, montaz: true, rabat_pct, vat_pct, klient: { telefon: '1', firma } });
+  const stawki = (w: ReturnType<typeof licz>) => w.stawki!.map(s => s.stawka);
+  for (const vat_pct of [8, 23, 0]) {   // stawka z oferty nie ma tu znaczenia
+    assert.deepEqual(stawki(licz([zal], null, 0, vat_pct)), [23]);
+    assert.deepEqual(stawki(licz([zal], true, 0, vat_pct)), [23]);
+    assert.deepEqual(stawki(licz([rz], null, 0, vat_pct)), [8]);
+    assert.deepEqual(stawki(licz([rz], true, 0, vat_pct)), [23]);
+  }
+  assert.equal(licz([zal], null).vat_wg_klienta, false);
+  const mix = licz([zal, rz], false);
+  assert.equal(mix.brutto, 159.9 + 960);                                    // kwota brutto bez zmian: 159,90 + (800 + 20%)
+  assert.deepEqual(mix.stawki, [{ stawka: 8, netto: 888.89, vat: 71.11, brutto: 960 }, { stawka: 23, netto: 130, vat: 29.9, brutto: 159.9 }]);
+  assert.equal(mix.netto, 1018.89);
+  assert.equal(mix.vat, 101.01);
+  assert.equal(mix.vat_wg_klienta, true);
+  assert.deepEqual(stawki(licz([zal, rz], true)), [23]);
+  assert.equal(licz([zal, rz], true).brutto, mix.brutto);
+  const rab = licz([zal, rz], false, 10);
+  assert.equal(rab.brutto, 143.91 + 864);
+  assert.equal(rab.rabat_brutto, 111.99);
+  assert.equal(Math.round((rab.netto_przed_rabatem - rab.rabat) * 100), Math.round(rab.netto * 100));
+  // produkt bez stawki w cenniku: stawka z oferty, jego montaż (60 zł netto) też
+  const trzy = licz([zal, rz, poz({})], false, 0, 0);
+  assert.deepEqual(stawki(trzy), [0, 8, 23]);
+  assert.equal(trzy.montaz?.razem_brutto, 60 + 160);
+  assert.equal(trzy.brutto, mix.brutto + 275 + 60);
+  // cena ręczna jest netto, VAT wg produktu
+  assert.equal(licz([{ ...zal, cena_reczna: 100 }], false).brutto, 123);
+});
+
+test('cenniki w plikach mają stawki VAT dla osoby i firmy', async () => {
+  for (const [plik, osoba, firma] of [['kallipso-moskitiery', 23, 23], ['kallipso-zaluzje', 23, 23], ['rolety-zewnetrzne', 8, 23]] as const) {
+    const d = JSON.parse(await (await import('node:fs/promises')).readFile(new URL(`./cenniki/${plik}.json`, import.meta.url), 'utf8'));
+    assert.deepEqual([d.vat_osoba, d.vat_firma], [osoba, firma]);
+  }
+});
