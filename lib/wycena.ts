@@ -8,6 +8,8 @@ export interface Produkt {
   montaz_w_cenie?: boolean;                 // narzut cennika obejmuje już montaż
   klient_brutto?: boolean;                  // klient płaci cenę brutto z cennika + narzut, bez względu na VAT oferty
   vat_cennika?: number;                     // VAT zawarty w cenach dostawcy (do klient_brutto)
+  montaz_pct?: number | null;               // montaż jako % ceny produktu z dodatkami, zamiast kwoty za sztukę
+  ceny_sprzedazy?: boolean;                 // własny cennik: ceny końcowe dla klienta, koszt zakupu nieznany
 }
 export interface Tkanina { code: string; name: string; grupa: string; products: string[]; price_list_id: string; max_w?: number | null }
 export interface Komorka { product_id: string; grupa: string; szer_do: number; wys_do: number; cena: number | null; reczna: boolean; pewnosc?: string | null }
@@ -37,9 +39,16 @@ export interface WynikPozycji {
   braki: string[];                          // czego brakuje (blokuje)
   uwagi: string[];                          // ostrzeżenia (nie blokują, np. cena do uzupełnienia)
 }
+export interface Montaz {
+  ilosc: number;
+  cena: number | null;                      // stawka za sztukę; null = brak stawki albo montaż liczony (też) procentem
+  razem: number;                            // netto
+  razem_brutto?: number;                    // gdy jest procent: dokładna kwota dla klienta
+  pct?: number[];                           // procenty ceny produktów, z których policzono montaż
+}
 export interface Wyliczenie {
   pozycje: WynikPozycji[];
-  montaz: { ilosc: number; cena: number | null; razem: number } | null;
+  montaz: Montaz | null;
   montaz_w_cenie: number;                   // ile sztuk ma montaż wliczony w cenę (0 = żadna albo oferta bez montażu)
   netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number;
   koszt: number | null; marza: number | null;
@@ -89,7 +98,7 @@ export const dodatkiDla = DODATKI_PRODUKTU;
 /** Kolory/tkaniny produktu. */
 export const tkaninyDla = (k: Katalog, p: Produkt) => k.tkaniny.filter(f => f.price_list_id === p.price_list_id && (!f.products.length || f.products.includes(p.code)));
 /** Jak nazywać wybór „tkaniny”: w żaluzjach i moskitierach to kolor, w pilotach konkretny model. */
-export const nazwaTkaniny = (p: Pick<Produkt, 'category' | 'tryb'>) => p.tryb === 'szt' ? 'model' : /żaluz|moskit/i.test(p.category) ? 'kolor' : 'tkanina';
+export const nazwaTkaniny = (p: Pick<Produkt, 'category' | 'tryb'>) => p.tryb === 'szt' ? 'model' : /żaluz|moskit|zewn/i.test(p.category) ? 'kolor' : 'tkanina';
 export const montazUsluga = (k: Katalog) => k.dodatki.find(d => d.usluga && d.code === 'montaz') ?? null;
 
 // ---------- ogólna nazwa („żaluzja”) zamiast konkretnego produktu ----------
@@ -148,6 +157,10 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8)
   if (!p && x.cena_reczna != null && x.produkt) return pusty(x.produkt);   // produkt spoza cennika z ceną wpisaną ręcznie
   if (!p) {
     const podobne = x.produkt ? podobneProdukty(k, x.produkt) : [];
+    if (podobne.length === 1) {
+      braki.push(`Pozycja ${nr}${gdzie}: nie mam w cenniku „${x.produkt}”. Czy chodzi o: ${podobne[0].name.toLowerCase()}?`);
+      return pusty(x.produkt!);
+    }
     if (podobne.length) {
       braki.push(`Pozycja ${nr}${gdzie}: ${x.produkt}, ale jaki rodzaj? Mam: ${opisRodzajow(podobne)}.`);
       return pusty(x.produkt!);
@@ -224,7 +237,7 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8)
     ...w, cena_bazowa: bazaKlient == null ? null : naNetto(bazaKlient), dodatki: dodatki.map(d => ({ ...d, kwota: naNetto(d.kwota) })), cena_jedn,
     razem: razem_brutto != null ? naNetto(razem_brutto) : cena_jedn == null ? null : zl(cena_jedn * ilosc), razem_brutto, reczna,
     zrodlo: reczna ? 'cena ręczna' : baza ? `${p.cennik}: ${t ? `gr. ${t.grupa}, ` : ''}${baza.opis}${baza.reczna ? ' (poprawiona ręcznie)' : ''}` : 'do uzupełnienia',
-    koszt: baza && !reczna ? zl((baza.cena + kosztDod) * (1 - (p.rabat_pct || 0) / 100) * ilosc) : null,
+    koszt: baza && !reczna && !p.ceny_sprzedazy ? zl((baza.cena + kosztDod) * (1 - (p.rabat_pct || 0) / 100) * ilosc) : null,
     uwagi,
   };
 }
@@ -240,19 +253,29 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   if (o.montaz == null && produkty.some(p => !p?.montaz_w_cenie)) braki.push('Czy oferta ma być z montażem?');
 
   // montaż liczymy od sztuk do zamontowania: pilot czy zasilacz to nie kolejne okno
-  const sztuki = (wCenie: boolean) => pozycje.reduce((s, p, i) => s + (produkty[i]?.tryb === 'szt' || !!produkty[i]?.montaz_w_cenie !== wCenie ? 0 : p.ilosc), 0);
-  const szt = sztuki(false);
-  const montaz_w_cenie = o.montaz === false ? 0 : sztuki(true);
-  const m = montazUsluga(k);
-  const montaz = o.montaz && szt ? { ilosc: szt, cena: m?.wartosc ?? null, razem: zl((m?.wartosc ?? 0) * szt) } : null;
+  type Rodzaj = 'w_cenie' | 'procent' | 'za_sztuke';
+  const rodzaj = (p: Produkt | null): Rodzaj => p?.montaz_w_cenie ? 'w_cenie' : p?.montaz_pct ? 'procent' : 'za_sztuke';
+  const sztuki = (r: Rodzaj) => pozycje.reduce((s, p, i) => s + (produkty[i]?.tryb === 'szt' || rodzaj(produkty[i]) !== r ? 0 : p.ilosc), 0);
+  const montaz_w_cenie = o.montaz === false ? 0 : sztuki('w_cenie');
   const stawka = 1 + (o.vat_pct ?? 8) / 100;
+  const montaz = o.montaz ? policzMontaz() : null;
+  function policzMontaz(): Montaz | null {
+    const szt = sztuki('za_sztuke'), sztPct = sztuki('procent');
+    const cena = montazUsluga(k)?.wartosc ?? null;
+    const zaSztuki = zl((cena ?? 0) * szt);
+    if (!sztPct) return szt ? { ilosc: szt, cena, razem: zaSztuki } : null;
+    // procent od ceny brutto pozycji (z napędem i dodatkami), żeby klient widział równe kwoty
+    const procentowe = pozycje.flatMap((p, i) => rodzaj(produkty[i]) === 'procent' && produkty[i]!.tryb !== 'szt' ? [{ p, pct: produkty[i]!.montaz_pct! }] : []);
+    const razem_brutto = zl(zl(zaSztuki * stawka) + procentowe.reduce((s, { p, pct }) => s + zl(brutto(p, o.vat_pct ?? 8) * pct / 100), 0));
+    return { ilosc: szt + sztPct, cena: null, razem: zl(razem_brutto / stawka), razem_brutto, pct: [...new Set(procentowe.map(x => x.pct))] };
+  }
   let przed = zl(pozycje.reduce((s, p) => s + (p.razem ?? 0), 0) + (montaz?.razem ?? 0));
   let rabat = zl(przed * (o.rabat_pct || 0) / 100);
   let netto = zl(przed - rabat);
   let vat = zl(netto * (o.vat_pct ?? 8) / 100);
   if (pozycje.some(p => p.razem_brutto != null)) {
     // liczymy od brutto, żeby klient zapłacił co do grosza cenę z cennika + narzut
-    const suma = pozycje.reduce((s, p) => s + brutto(p, o.vat_pct ?? 8), 0) + zl((montaz?.razem ?? 0) * stawka);
+    const suma = pozycje.reduce((s, p) => s + brutto(p, o.vat_pct ?? 8), 0) + (montaz ? brutto(montaz, o.vat_pct ?? 8) : 0);
     const doZaplaty = zl(suma * (1 - (o.rabat_pct || 0) / 100));
     netto = zl(doZaplaty / stawka);
     vat = zl(doZaplaty - netto);
@@ -268,7 +291,10 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   };
 }
 
-/** Kwota brutto pozycji dla klienta. */
+/** Jak policzono montaż, bez kwoty łącznej: „2 szt × 60,00 zł” albo „2 szt (20% ceny)”. */
+export const opisMontazu = (m: Montaz) => `${m.ilosc} szt${m.pct ? m.pct.length === 1 ? ` (${m.pct[0]}% ceny)` : '' : ` × ${kwota(m.cena)}`}`;
+
+/** Kwota brutto pozycji (albo montażu) dla klienta. */
 export const brutto = (p: { razem: number | null; razem_brutto?: number | null }, vatOferty: number) => p.razem_brutto ?? zl((p.razem ?? 0) * (1 + vatOferty / 100));
 
 /** Dopisek do oferty, gdy montaż jest w cenie produktów; null = nie ma o czym pisać. Starsze zapisane wyliczenia nie mają tego pola. */

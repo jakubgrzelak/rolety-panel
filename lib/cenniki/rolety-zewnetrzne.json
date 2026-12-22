@@ -1,0 +1,28 @@
+{
+  "supplier": "Cennik własny",
+  "name": "Rolety zewnętrzne 2026",
+  "valid_from": "2026-12-22",
+  "vat": null,
+  "narzut_pct": 0,
+  "montaz_w_cenie": false,
+  "montaz_pct": 20,
+  "ceny_sprzedazy": true,
+  "source": "reczny",
+  "produkty": [
+    {
+      "code": "RZ", "name": "Roleta zewnętrzna", "category": "roleta zewnętrzna", "tryb": "m2", "min_m2": 1.5,
+      "min_w": null, "max_w": null, "min_h": null, "max_h": null,
+      "notes": "STANDARD = kolory jednolite, DREWNO = drewnopodobne (np. złoty dąb, orzech). Konkretny kolor wpisz w uwagi pozycji.",
+      "komorki": [["standard", 0, 0, 400], ["drewnopodobna", 0, 0, 440]]
+    }
+  ],
+  "tkaniny": [
+    { "code": "STANDARD", "name": "Standardowy", "grupa": "standard", "products": ["RZ"], "max_w": null },
+    { "code": "DREWNO", "name": "Drewnopodobny", "grupa": "drewnopodobna", "products": ["RZ"], "max_w": null }
+  ],
+  "dodatki": [
+    { "products": ["RZ"], "code": "naped-klawisz", "name": "Napęd zwykły na klawisz", "rodzaj": "za_szt", "wartosc": 330, "wybor": "naped" },
+    { "products": ["RZ"], "code": "naped-radio", "name": "Napęd radiowy z przeciążeniem", "rodzaj": "za_szt", "wartosc": 490, "wybor": "naped" },
+    { "products": ["RZ"], "code": "naped-aplikacja", "name": "Napęd radiowy z przeciążeniem, pod aplikację, z informacją dwukierunkową", "rodzaj": "za_szt", "wartosc": 580, "wybor": "naped" }
+  ]
+}

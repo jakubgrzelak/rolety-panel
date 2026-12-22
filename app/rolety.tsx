@@ -107,7 +107,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
 
     <div className={'sumbox' + (dirty ? ' stale' : '')}>
       {dirty ? <p className="meta">Zmiany niezapisane. Kliknij „Zapisz i przelicz”.</p> : <>
-        {w?.montaz && <div className="row between"><span>Montaż ({w.montaz.ilosc} szt.)</span><span>{zl(w.montaz.razem)}</span></div>}
+        {w?.montaz && <div className="row between"><span>Montaż ({w.montaz.ilosc} szt.{w.montaz.pct?.length === 1 ? `, ${w.montaz.pct[0]}% ceny` : ''})</span><span>{zl(w.montaz.razem)}</span></div>}
         {w && montazWCenie(w) && <div className="row between"><span>{montazWCenie(w)}</span></div>}
         {o.rabat_pct > 0 && <div className="row between"><span>Rabat {o.rabat_pct}%</span><span>−{zl(w?.rabat)}</span></div>}
         <div className="row between"><span>Netto</span><span>{zl(w?.netto)}</span></div>
@@ -400,8 +400,9 @@ function FormKlienta({ v, set, onSave }: { v: any; set: (v: any) => void; onSave
 }
 
 // ======================= CENNIK =======================
-/** Cenniki przepisane z PDF: pliki w lib/cenniki, wgrywa lib/cennik.ts wgrajCennikDostawcy. */
+/** Gotowe cenniki: pliki w lib/cenniki, wgrywa lib/cennik.ts wgrajCennikDostawcy. */
 const DOSTAWCY = [
+  { plik: 'rolety-zewnetrzne', supplier: 'Cennik własny', name: 'Rolety zewnętrzne 2026' },
   { plik: 'kallipso-moskitiery', supplier: 'Kallipso', name: 'Moskitiery 2026' },
   { plik: 'kallipso-zaluzje', supplier: 'Kallipso', name: 'Żaluzje poziome 2026' },
 ];
@@ -414,7 +415,7 @@ export function CennikTab({ d }: { d: Data }) {
   if (!k.lists.length) return <div className="main"><div className="card pad">
     <div className="empty"><b>Nie ma jeszcze cennika</b>Na start wgraj przykładowy cennik (wymyślony dostawca: rolety, dzień-noc, plisy, żaluzje, moskitiery). Wycena i bot od razu zaczną liczyć ceny.
       <div className="row mt12" style={{ justifyContent: 'center' }}>{d.owner ? <Btn k="przyklad" cls="pri" onClick={() => act('przyklad', 'cennik-przyklad', {}, { ok: 'Przykładowy cennik wgrany' })}>Wgraj przykładowy cennik</Btn> : <span className="meta">Cennik wgrywa właściciel.</span>}</div>
-      {wgraj && <><p className="meta mt12">Albo od razu prawdziwe cenniki dostawcy, przepisane z PDF:</p>{wgraj}</>}</div>
+      {wgraj && <><p className="meta mt12">Albo od razu prawdziwe cenniki:</p>{wgraj}</>}</div>
   </div></div>;
   const prod = k.products.find(p => p.id === prodId) ?? null;
   return <div className="main">
@@ -424,13 +425,14 @@ export function CennikTab({ d }: { d: Data }) {
           {d.owner && <Btn k={'akt' + l.id} cls="xs" onClick={() => act('akt' + l.id, 'cennik-ustaw', { id: l.id, active: !l.active }, { ok: l.active ? 'Cennik wyłączony' : 'Cennik włączony' })}>{l.active ? 'Wyłącz' : 'Włącz'}</Btn>}</span></div>
       <div className="row mt8">
         <Procent label="Narzut na cenę katalogową" v={l.narzut_pct} disabled={!d.owner} onSave={v => act('nz' + l.id, 'cennik-ustaw', { id: l.id, narzut_pct: v }, { ok: 'Narzut zapisany' })} help="Cena dla klienta = katalogowa + narzut" />
+        {l.ceny_sprzedazy ? <Procent label="Montaż (% ceny z napędem)" v={l.montaz_pct ?? 0} disabled={!d.owner} onSave={v => act('mp' + l.id, 'cennik-ustaw', { id: l.id, montaz_pct: v }, { ok: 'Montaż zapisany' })} help="Doliczany, gdy oferta jest z montażem. 0 = montaż za sztukę z usług firmy." /> : <>
         <Procent label="Nasz rabat u dostawcy" v={l.rabat_pct} disabled={!d.owner} onSave={v => act('rb' + l.id, 'cennik-ustaw', { id: l.id, rabat_pct: v }, { ok: 'Rabat zapisany' })} help="Tylko do liczenia marży" />
         <Procent label="VAT w cenach cennika" v={l.ceny_z_vat ?? 0} disabled={!d.owner} onSave={v => act('vz' + l.id, 'cennik-ustaw', { id: l.id, ceny_z_vat: v }, { ok: 'Zapisane' })} help="Ile VAT jest już w cenach dostawcy. 0 = ceny netto. Przed wyceną odejmujemy ten VAT." />
         <label className="pct" title="Gdy zaznaczone, oferta nie dolicza montażu osobno do produktów z tego cennika"><span>Montaż wliczony w narzut</span><input type="checkbox" checked={l.montaz_w_cenie} disabled={!d.owner} onChange={e => act('mc' + l.id, 'cennik-ustaw', { id: l.id, montaz_w_cenie: e.target.checked }, { ok: 'Zapisane' })} /></label>
-        <label className="pct" title="Klient płaci cenę brutto z cennika + narzut, np. 123 zł + 30% = 159,90 zł, przy każdej stawce VAT na ofercie"><span>Narzut od ceny brutto</span><input type="checkbox" checked={l.klient_brutto} disabled={!d.owner} onChange={e => act('kb' + l.id, 'cennik-ustaw', { id: l.id, klient_brutto: e.target.checked }, { ok: 'Zapisane' })} /></label>
+        <label className="pct" title="Klient płaci cenę brutto z cennika + narzut, np. 123 zł + 30% = 159,90 zł, przy każdej stawce VAT na ofercie"><span>Narzut od ceny brutto</span><input type="checkbox" checked={l.klient_brutto} disabled={!d.owner} onChange={e => act('kb' + l.id, 'cennik-ustaw', { id: l.id, klient_brutto: e.target.checked }, { ok: 'Zapisane' })} /></label></>}
       </div>
     </div>)}
-    {wgraj && <div className="card pad mb10"><b>Cenniki dostawców</b> <span className="meta">przepisane z PDF</span>{wgraj}</div>}
+    {wgraj && <div className="card pad mb10"><b>Gotowe cenniki</b> <span className="meta">do wgrania</span>{wgraj}</div>}
     <div className="grid2c">
       <div className="card pad">
         <h3 className="mt0">Produkty</h3>
@@ -483,7 +485,7 @@ function Siatka({ p, k, owner }: { p: Cennik['products'][number]; k: Cennik; own
     {p.tryb === 'szt' ? <table className="mt8"><tbody>{cells.map(c => <tr key={c.id}><td>{tk.find(t => t.grupa === c.grupa)?.name ?? c.grupa}</td><Cell c={c} /></tr>)}</tbody></table> : p.tryb === 'm2' ? <table className="mt8"><tbody>{cg.map(c => <tr key={c.id}><td>Cena za m² (min. {p.min_m2 ?? 0} m²)</td><Cell c={c} /></tr>)}</tbody></table> :
       <div className="scroll mt8"><table className="grid"><thead><tr><th>wys. \ szer.</th>{sz.map(s => <th key={s} className="r">do {s}</th>)}</tr></thead>
         <tbody>{wy.map(h => <tr key={h}><th>do {h}</th>{sz.map(s => <Cell key={s} c={cg.find(c => c.szer_do === s && c.wys_do === h)} />)}</tr>)}</tbody></table></div>}
-    <p className="meta mt8">Ceny katalogowe {lista?.ceny_z_vat ? `z VAT ${lista.ceny_z_vat}%` : 'netto'} w zł. Kliknij komórkę, żeby poprawić cenę ręcznie (zostanie przy kolejnych wersjach cennika). <span className="man-l">Pogrubione</span> = poprawione ręcznie.{cells.some(c => c.pewnosc === 'niepewne') && ' Żółte = wygląda na błąd druku, sprawdź u dostawcy.'}{cells.some(c => c.pewnosc === 'bez_gwarancji') && ' Szare = ponad limit gwarancji producenta.'}</p>
+    <p className="meta mt8">{lista?.ceny_sprzedazy ? 'Końcowe ceny dla klienta, brutto' : 'Ceny katalogowe'} {lista?.ceny_sprzedazy ? '' : lista?.ceny_z_vat ? `z VAT ${lista.ceny_z_vat}%` : 'netto'} w zł. Kliknij komórkę, żeby poprawić cenę ręcznie (zostanie przy kolejnych wersjach cennika). <span className="man-l">Pogrubione</span> = poprawione ręcznie.{cells.some(c => c.pewnosc === 'niepewne') && ' Żółte = wygląda na błąd druku, sprawdź u dostawcy.'}{cells.some(c => c.pewnosc === 'bez_gwarancji') && ' Szare = ponad limit gwarancji producenta.'}</p>
     {tk.length > 0 && p.tryb !== 'szt' && <><h3 className="sec">Tkaniny i kolory</h3><div className="chips">{tk.filter(t => !grupa || t.grupa === grupa).map(t => <span key={t.code} className="ctag">{t.name} <b>{t.code}</b></span>)}</div></>}
     {dod.length > 0 && <><h3 className="sec">Dodatki</h3>{dod.map(e => e.progi ? <p key={e.id} className="meta"><b>{e.name}</b>: {e.progi.map(([s, v]) => `do ${String(s).replace('.', ',')} cm ${v} zł`).join(', ')}</p> : <Kwota key={e.id} label={e.name} jed={e.rodzaj === 'procent' ? '%' : e.rodzaj === 'za_m2' ? 'zł/m²' : e.rodzaj === 'za_mb' ? 'zł/mb' : 'zł/szt.'} v={e.wartosc_reczna ?? e.wartosc} disabled={!owner}
       onSave={v => act('ex' + e.id, 'cennik-dodatek', { id: e.id, wartosc: v }, { ok: 'Zapisane' })} />)}</>}

@@ -44,6 +44,7 @@ Zasady dla akcji „oferta”:
 - Ogólna nazwa, do której pasuje wiele produktów („żaluzje”, „moskitiera”): nie wybieraj za szefa. Wpisz rodzaj i cechy, które padły (np. „żaluzja drewniana 50 mm”), a kod dopyta. Gdy szef odpowiada na takie pytanie („aluminiowa 25”), połącz to z pozycją, o którą pytałeś, i wpisz już KOD.
 - W żaluzjach i moskitierach pole tkanina = kod koloru. Kody kolorów zależą od produktu (grubości lameli): bierz tylko z linii z danym produktem. Pilot, zasilacz, centralka = osobna pozycja bez wymiarów (produkt „sterowanie”, tkanina = kod modelu).
 - Żaluzja z napędem / na pilota / elektryczna: produkt „elektryczna” i dodatek naped-… tylko, gdy padł konkretny napęd; inaczej kod dopyta.
+- Roleta zewnętrzna: tkanina = STANDARD albo DREWNO, gdy padł kolor lub rodzaj (biały, brąz, antracyt = STANDARD; drewnopodobna, złoty dąb, orzech = DREWNO), inaczej zostaw puste. Konkretny kolor wpisz w uwagi pozycji. Napęd: na klawisz / przełącznik = naped-klawisz; radiowy / na pilota = naped-radio; pod aplikację / na telefon / dwukierunkowy = naped-aplikacja; sama „elektryczna” = bez napędu, kod dopyta.
 - „Roleta dzień-noc” bez dopowiedzenia: w kasecie (z prowadnicami), jeśli mowa o kasecie/prowadnicach, inaczej wolnowisząca. Gdy naprawdę niejasne, zostaw puste.
 - Wymiary w centymetrach (liczby). „120 na 150” = szerokość 120, wysokość 150. Milimetry przelicz na cm, metry też. Zawsze najpierw szerokość.
 - dodatki: kody dodatków z katalogu, tylko jeśli wymienione (np. napęd elektryczny, kolor profilu antracyt).

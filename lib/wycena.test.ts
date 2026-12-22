@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { kodProduktu, montazWCenie, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
+import { kodProduktu, montazWCenie, opisMontazu, opisRodzajow, podobneProdukty, policzOferte, policzPozycje, cenaZSiatki, telNorm, type Katalog, type Pozycja } from './wycena.ts';
 
 const K: Katalog = {
   produkty: [
@@ -175,4 +175,38 @@ test('ogólna nazwa: pyta o rodzaj żaluzji, a nie wymienia moskitier', async ()
     assert.match(pytanie(obce), /nie mam w cenniku.*\(mam: moskitiera, żaluzja\)/);
   }
   assert.match(pytanie(null), /jaki produkt \(mam: moskitiera, żaluzja\)/);
+});
+
+test('rolety zewnętrzne: cena brutto za m², minimum 1,5 m², napęd obowiązkowy, montaż 20% od rolety z napędem', async () => {
+  const d = JSON.parse(await (await import('node:fs/promises')).readFile(new URL('./cenniki/rolety-zewnetrzne.json', import.meta.url), 'utf8'));
+  const r = d.produkty[0];
+  const k: Katalog = {
+    produkty: [...K.produkty, { ...r, id: 'RZ', price_list_id: 'R', cennik: 'Własny', narzut_pct: 0, rabat_pct: 0, grupy: r.komorki.map((c: any) => c[0]), klient_brutto: true, vat_cennika: 0, montaz_pct: d.montaz_pct, ceny_sprzedazy: true }],
+    tkaniny: [...K.tkaniny, ...d.tkaniny.map((t: any) => ({ ...t, price_list_id: 'R' }))],
+    komorki: [...K.komorki, ...r.komorki.map(([grupa, szer_do, wys_do, cena]: any) => ({ product_id: 'RZ', grupa, szer_do, wys_do, cena, reczna: false }))],
+    dodatki: [...K.dodatki, ...d.dodatki.map((e: any) => ({ ...e, product_id: 'RZ', price_list_id: 'R', usluga: false }))],
+  };
+  const rz = (o: object) => poz({ produkt: 'RZ', tkanina: 'STANDARD', szer_cm: 100, wys_cm: 100, dodatki: ['naped-klawisz'], ...o });
+  const licz = (pozycje: Pozycja[], montaz: boolean | null, vat_pct = 8, rabat_pct = 0) => policzOferte(k, { pozycje, montaz, rabat_pct, vat_pct, klient: { telefon: '1' } });
+  for (const vat of [8, 23, 0]) {
+    assert.equal(licz([rz({})], false, vat).brutto, 1.5 * 400 + 330);                                                       // 1 m² liczone jak 1,5
+    assert.equal(licz([rz({ szer_cm: 150, wys_cm: 200, tkanina: 'DREWNO', dodatki: ['naped-radio'] })], false, vat).brutto, 3 * 440 + 490);
+    assert.equal(licz([rz({ ilosc: 3, dodatki: ['naped-aplikacja'] })], true, vat).brutto, 4248);                            // 3 × 1180 + 20%
+    assert.equal(licz([rz({ ilosc: 3, dodatki: ['naped-aplikacja'] })], true, vat, 10).brutto, 3823.2);
+  }
+  const w = licz([rz({})], true);
+  assert.equal(w.montaz?.razem_brutto, 186);
+  assert.equal(opisMontazu(w.montaz!), '1 szt (20% ceny)');
+  assert.equal(w.marza, null);
+  assert.match(licz([rz({ dodatki: [] })], true).braki.join(), /jaki napęd/);
+  assert.match(licz([rz({ tkanina: null })], true).braki.join(), /jaki kolor/);
+  assert.match(licz([rz({})], null).braki.join(), /montażem/);
+  // obok zwykłego produktu: 60 zł netto za sztukę + 20% rolety
+  const mix = licz([rz({}), poz({ ilosc: 2 })], true);
+  assert.equal(mix.montaz?.ilosc, 3);
+  assert.equal(mix.montaz?.razem_brutto, 129.6 + 186);
+  assert.equal(mix.brutto, 930 + 550 * 1.08 + 129.6 + 186);
+  // cena ręczna (netto): procent liczy się od niej
+  assert.equal(licz([rz({ cena_reczna: 1000 })], true).brutto, 1296);
+  assert.equal(kodProduktu(k, 'rolety zewnętrzne'), 'RZ');
 });
