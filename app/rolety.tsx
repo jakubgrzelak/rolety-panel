@@ -7,7 +7,7 @@ import { Dokumentacja, type Wpis } from './dokumentacja.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { Btn, PoleLiczba, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, temu, useP, zl, type Cennik, type Data, type Klient, type Oferta, type Pozycja, type Wyliczenie } from './ui.tsx';
-import { inneDodatki, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisRabatu, stawkiVat } from '../lib/wycena.ts';
+import { inneDodatki, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisRabatu, stawkiVat, Z_SUM_SZEF } from '../lib/wycena.ts';
 
 // ======================= OFERTY =======================
 /** Oferta jako strona w obrębie zlecenia (#oferty/<id>). Osobnej listy ofert nie ma: wszystko żyje w zleceniu, szkice widać w „Dziś”. */
@@ -62,6 +62,7 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
     </div>
 
     <div className="sec"><h3>Pozycje</h3>
+      {w?.z_sum && !dirty && <div className="note mt8">⚠️ <b>{Z_SUM_SZEF}</b></div>}
       {f.pozycje.map((p, i) => {
         const prod = produkty.find(x => x.code.toLowerCase() === (p.produkt ?? '').toLowerCase());
         const tk = prod ? k.fabrics.filter(t => t.price_list_id === prod.price_list_id && (!t.products.length || t.products.includes(prod.code))) : [];
@@ -79,6 +80,9 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
             <option value="">{prod?.tryb === 'szt' ? 'Model…' : 'Tkanina / kolor…'}</option>
             {tk.map(t => <option key={t.code} value={t.code}>{t.name}{t.grupa && prod?.tryb !== 'szt' ? ` · gr. ${t.grupa}` : ''}{t.max_w ? ` · do ${t.max_w} cm` : ''}</option>)}
           </select>}
+          {p.razem_m2 != null && p.szer_cm == null && p.wys_cm == null && <div className="dims mt6" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <label>razem m² (bez wymiarów)<PoleLiczba value={p.razem_m2} disabled={!edyt} onChange={v => setPoz(i, { razem_m2: v ?? 0 })} /></label>
+            <label>napędów razem<PoleLiczba calkowita value={p.napedow} disabled={!edyt} onChange={v => setPoz(i, { napedow: v })} /></label></div>}
           <div className="dims mt6">
             {prod?.tryb !== 'szt' && <><label>szer. cm<PoleLiczba value={p.szer_cm} disabled={!edyt} onChange={v => setPoz(i, { szer_cm: v })} /></label>
             <span className="x">×</span>
@@ -92,8 +96,8 @@ function EdytorOferty({ o, d }: { o: Oferta; d: Data }) {
             onClick={() => setPoz(i, { dodatki: p.dodatki.includes(x.code) ? p.dodatki.filter(c => c !== x.code) : [...p.dodatki, x.code] })}>{x.name}</button>)}</div>}
           {p.uwagi && <small className="meta">📝 {p.uwagi}</small>}
           {r && !dirty && <div className="pcena">
-            {r.razem != null ? <><span>{r.ilosc} × {zl((r.bez_napedu ?? r).cena_jedn)}</span><b>{zl((r.bez_napedu ?? r).razem)}</b></> : <span className="warn">{r.braki[0] ?? 'cena do uzupełnienia'}</span>}
-            {r.napedy?.map(n => <Fragment key={n.code}><span>{n.name}: {r.ilosc} × {zl(n.cena_jedn)}</span><b>{zl(n.razem)}</b></Fragment>)}
+            {r.razem != null ? <><span>{(r.bez_napedu ?? r).ile ?? r.ilosc} × {zl((r.bez_napedu ?? r).cena_jedn)}</span><b>{zl((r.bez_napedu ?? r).razem)}</b></> : <span className="warn">{r.braki[0] ?? 'cena do uzupełnienia'}</span>}
+            {r.napedy?.map(n => <Fragment key={n.code}><span>{n.name}: {n.ile ?? r.ilosc} × {zl(n.cena_jedn)}</span><b>{zl(n.razem)}</b></Fragment>)}
             {r.m2 && <small>powierzchnia {opisM2Pozycji(r)}</small>}
             <small>{r.zrodlo}{r.vat != null ? ` · VAT ${r.vat}%` : ''}{inneDodatki(r).length ? ` · dodatki: ${inneDodatki(r).map(x => `${x.name} ${zl(x.kwota)}`).join(', ')}` : ''}</small>
             {r.uwagi.map(u => <small key={u} className="warn">⚠️ {u}</small>)}

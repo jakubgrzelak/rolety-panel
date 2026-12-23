@@ -36,6 +36,9 @@ test('sprawdzian: wzorcowe odpowiedzi przechodzą na obecnych cennikach', async 
   const sprawdz = (id: string, oferta: object) => PRZYPADKI.find(p => p.id === id)!.sprawdz({ akcja: 'oferta', oferta: { rabat_pct: 0, ...oferta } } as any, k);
   for (const [id, wzor] of Object.entries(WZORCE)) assert.deepEqual(sprawdz(id, wzor), [], id);
 
+  const suma = { ...poz('', 'RZ', 'DREWNO', 0, 0, 13, ['naped-radio']), szer_cm: null, wys_cm: null, razem_m2: 46, napedow: 16 };
+  assert.deepEqual(sprawdz('same-sumy', { klient: {}, pozycje: [suma], montaz: null }), []);
+
   // i nadal łapią pomyłki
   const w = WZORCE['zdjecie-kartki'];
   const bezNapedu = { ...w, pozycje: w.pozycje.map(p => p.pomieszczenie === 'sypialnia' ? { ...p, dodatki: [] } : p) };

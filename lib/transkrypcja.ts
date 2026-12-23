@@ -24,7 +24,7 @@ async function wyslij(audio: Buffer, slownik: string): Promise<string> {
   // podpowiedź słownictwa poprawia nazwy branżowe (np. „roleta dzień-noc, plisa, moskitiera, kaseta”)
   if (slownik) f.append('prompt', slownik);
   const r = await fetch(`${process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1'}/audio/transcriptions`, {
-    method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: f,
+    method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: f, signal: AbortSignal.timeout(25_000),
   });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`Transkrypcja: ${d.error?.message ?? r.status}`);

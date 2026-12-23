@@ -27,13 +27,17 @@ export interface Pozycja {
   dodatki: string[]; uwagi: string | null;
   cena_reczna?: number | null;              // z panelu: netto za sztukę
   cena_brutto?: number | null;              // od szefa przez bota: brutto za sztukę, wygrywa z cena_reczna
+  razem_m2?: number | null;                 // znamy tylko sumę m² wszystkich sztuk, bez wymiarów (produkty z ceną za m²); wymiary mają pierwszeństwo
+  napedow?: number | null;                  // przy razem_m2: ile napędów łącznie (jedno okno może mieć dwa)
 }
 export interface OfertaWejscie { pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number;
   rabat_zl?: number;                        // rabat kwotowy brutto, po rabacie procentowym
   vat_reczny?: number | null;               // jedna stawka dla całej oferty, podana wprost; null = według produktu i klienta
   klient: { imie_nazwisko?: string | null; telefon?: string | null; adres?: string | null; firma?: boolean | null } }
 
-export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null; vat?: number }
+export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null; vat?: number;
+  ile?: string;                             // czego dotyczy cena_jedn, gdy nie sztuk pozycji: „46,00 m²”, „16 szt.”
+}
 export interface WynikPozycji {
   nazwa: string; opis: string; ilosc: number;
   cena_bazowa: number | null;               // z cennika (po narzucie), za sztukę
@@ -42,6 +46,8 @@ export interface WynikPozycji {
   napedy?: (Kwoty & { code: string; name: string })[];   // napędy wypisane na ofercie osobno (są też w dodatki i w cenie pozycji)
   bez_napedu?: Kwoty;                       // reszta ceny pozycji, gdy są napedy
   m2?: { liczone: number; z_wymiarow: number };          // za sztukę, tylko produkty z ceną za m²
+  z_sum?: { m2: number };                   // policzone z łącznej powierzchni, bez wymiarów okien
+  ile?: string;                             // jak w Kwoty
   razem_brutto?: number | null;             // tylko cenniki klient_brutto: dokładna kwota dla klienta, netto jest z niej wyliczone
   vat?: number;                             // stawka VAT tej pozycji; brak w starszych wyliczeniach = stawka z oferty
   zrodlo: string;                           // skąd cena, po ludzku
@@ -68,6 +74,7 @@ export interface Wyliczenie {
   netto_przed_rabatem: number; rabat: number; netto: number; vat: number; brutto: number;
   stawki?: StawkaVat[];                     // sumy po rabacie osobno dla każdej stawki VAT (rosnąco); brak w starszych wyliczeniach
   rabat_brutto?: number;
+  z_sum?: boolean;                          // choć jedna pozycja bez wymiarów, policzona z łącznej powierzchni
   ma_naped?: boolean;                       // jest choć jeden napęd elektryczny
   gwarancje?: Gwarancja[];                  // pokazywane klientowi; z ustawień firmy w chwili przeliczenia
   vat_wg_klienta?: boolean;                 // jest pozycja, której stawka zależy od tego, czy klient to firma
@@ -202,7 +209,9 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8,
     return pusty(x.produkt ?? `Pozycja ${nr}`);
   }
   const bezWymiaru = p.tryb === 'szt';
+  const zSum = p.tryb === 'm2' && x.szer_cm == null && x.wys_cm == null && (x.razem_m2 ?? 0) > 0;
   if (bezWymiaru) { /* pilot, zasilacz: bez wymiarów */ }
+  else if (zSum) { if (!x.ilosc) braki.push(`Pozycja ${nr}${gdzie}: ile okien razem?`); }
   else if (x.szer_cm == null && x.wys_cm == null) braki.push(`Pozycja ${nr}${gdzie}: jakie wymiary (szerokość × wysokość w cm)?`);
   else if (x.szer_cm == null) braki.push(`Pozycja ${nr}${gdzie}: jaka szerokość (cm)?`);
   else if (x.wys_cm == null) braki.push(`Pozycja ${nr}${gdzie}: jaka wysokość (cm)?`);
@@ -220,10 +229,15 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8,
     const z = dost.filter(d => d.wybor === grupa);
     if (!z.some(d => ma(d.code))) braki.push(`Pozycja ${nr}${gdzie}: ${grupa === 'naped' ? 'jaki napęd' : `jaki dodatek (${grupa})`} (np. ${z.slice(0, 3).map(d => d.name.replace(/^Napęd /, '')).join('; ')})?`);
   }
-  const opis = [p.name, t && (bezWymiaru ? t.name : `${nazwaTkaniny(p)} ${t.name}`), !bezWymiaru && x.szer_cm != null && x.wys_cm != null && `${x.szer_cm}×${x.wys_cm} cm`].filter(Boolean).join(', ');
+  const opis = [p.name, t && (bezWymiaru ? t.name : `${nazwaTkaniny(p)} ${t.name}`), !bezWymiaru && x.szer_cm != null && x.wys_cm != null && `${x.szer_cm}×${x.wys_cm} cm`, zSum && x.ilosc && `razem ${x.ilosc} szt., bez wymiarów okien`].filter(Boolean).join(', ');
   const w: WynikPozycji = { ...pusty(p.name), nazwa: `${p.name}${gdzie}`, opis };
   if (p.tryb === 'm2' && x.szer_cm != null && x.wys_cm != null) w.m2 = powierzchnia(p, x.szer_cm, x.wys_cm);
+  if (zSum) {
+    w.z_sum = { m2: x.razem_m2! };
+    w.m2 = { liczone: Math.max(x.razem_m2!, ilosc * (p.min_m2 ?? 0)) / ilosc, z_wymiarow: x.razem_m2! / ilosc };
+  }
   if (braki.length) return w;
+  if (zSum && !wprost) return policzZSum(k, p, t, x, w, vat);
 
   const szer = bezWymiaru ? 0 : x.szer_cm!, wys = bezWymiaru ? 0 : x.wys_cm!;
   if (!bezWymiaru && ((p.min_w && szer < p.min_w) || (p.max_w && szer > p.max_w) || (p.min_h && wys < p.min_h) || (p.max_h && wys > p.max_h)))
@@ -282,6 +296,41 @@ export function policzPozycje(k: Katalog, x: Pozycja, nr: number, vatOferty = 8,
     zrodlo: reczna ? 'cena ręczna' : baza ? `${p.cennik}: ${t ? `gr. ${t.grupa}, ` : ''}${baza.opis}${baza.reczna ? ' (poprawiona ręcznie)' : ''}` : 'do uzupełnienia',
     koszt: baza && !reczna && !p.ceny_sprzedazy ? zl((baza.cena + kosztDod) * (1 - (p.rabat_pct || 0) / 100) * ilosc) : null,
     uwagi,
+  };
+}
+
+/** Pozycja bez wymiarów: cena za m² × łączna powierzchnia, napędy według ich liczby. Kwoty liczymy od razu dla całości, nie za sztukę. */
+function policzZSum(k: Katalog, p: Produkt, t: Tkanina | null, x: Pozycja, w: WynikPozycji, vat: number): WynikPozycji {
+  const uwagi: string[] = [], m2 = zl(w.m2!.liczone * w.ilosc);
+  const c = k.komorki.find(z => z.product_id === p.id && z.grupa === (t?.grupa ?? ''));
+  if (c?.cena == null) return { ...w, zrodlo: 'do uzupełnienia', uwagi: ['Brak ceny za m² w cenniku.'] };
+  const naBrutto = p.klient_brutto ? 1 + (p.vat_cennika || 0) / 100 : 1;
+  const klient = (katalog: number) => zl(katalog * naBrutto * (1 + (p.narzut_pct || 0) / 100));
+  const kwoty = (cena: number, razem: number, ile: string): Kwoty => p.klient_brutto
+    ? { cena_jedn: zl(cena / (1 + vat / 100)), razem: zl(razem / (1 + vat / 100)), razem_brutto: razem, vat, ile } : { cena_jedn: cena, razem, razem_brutto: null, vat, ile };
+  const dodatki: WynikPozycji['dodatki'] = [], napedy: NonNullable<WynikPozycji['napedy']> = [];
+  let koszt = c.cena * m2, bezNapedow = zl(klient(c.cena) * m2), sumaNapedow = 0;
+  for (const code of x.dodatki ?? []) {
+    const d = dodatkiDla(k, p).find(z => z.code.toLowerCase() === code.toLowerCase());
+    if (!d) { uwagi.push(`Nieznany dodatek „${code}” (pominięty).`); continue; }
+    if (d.rodzaj === 'wg_szer' || d.rodzaj === 'za_mb') { uwagi.push(`Dodatek „${d.name}” policzę dopiero z wymiarów okien.`); continue; }
+    if (d.wartosc == null) { uwagi.push(`Dodatek „${d.name}” bez ceny.`); continue; }
+    const naped = d.wybor === 'naped', szt = naped ? x.napedow || w.ilosc : w.ilosc;
+    if (naped && !x.napedow) uwagi.push('Nie znam liczby napędów, liczę po jednym na okno.');
+    const razy = d.rodzaj === 'za_szt' ? szt : d.rodzaj === 'za_m2' ? x.razem_m2! : c.cena * m2 / 100;
+    const razem = zl(klient(d.wartosc) * razy);
+    koszt += d.wartosc * razy;
+    const kw = kwoty(klient(d.wartosc), razem, `${szt} szt.`);
+    dodatki.push({ code: d.code, name: d.name, kwota: kw.razem });
+    if (naped) { napedy.push({ code: d.code, name: d.name, ...kw }); sumaNapedow = zl(sumaNapedow + razem); }
+    else bezNapedow = zl(bezNapedow + razem);
+  }
+  const reszta = dodatki.length > napedy.length ? kwoty(bezNapedow, bezNapedow, '1 kpl.') : kwoty(klient(c.cena), bezNapedow, m2Pl(m2));
+  const calosc = zl(bezNapedow + sumaNapedow);
+  return {
+    ...w, ...(napedy.length ? { ...kwoty(calosc, calosc, '1 kpl.'), napedy, bez_napedu: reszta } : reszta), dodatki, uwagi,
+    cena_bazowa: kwoty(klient(c.cena), 0, '').cena_jedn, zrodlo: `${p.cennik}: ${t ? `gr. ${t.grupa}, ` : ''}${kwota(c.cena)}/m² × ${m2Pl(m2)}${c.reczna ? ' (poprawiona ręcznie)' : ''}`,
+    koszt: p.ceny_sprzedazy ? null : zl(koszt * (1 - (p.rabat_pct || 0) / 100)),
   };
 }
 
@@ -361,6 +410,7 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   return {
     pozycje, montaz, montaz_w_cenie, m2: sumaM2(pozycje), netto_przed_rabatem: razem('przed'), rabat: razem('rabat'), netto, vat: razem('vat'), brutto: razem('brutto'),
     stawki: grupy.filter(g => g.przed > 0).map(({ stawka, netto, vat, brutto }) => ({ stawka, netto, vat, brutto })), rabat_brutto: zl(razem('przedBrutto') - razem('brutto')),
+    ...(pozycje.some(p => p.z_sum) && { z_sum: true }),
     ma_naped: o.pozycje.some((x, i) => maNaped(k, produkty[i], x)),
     vat_wg_klienta: o.vat_reczny == null && produkty.some(p => stawkaPozycji(p, true, vatOferty) !== stawkaPozycji(p, false, vatOferty)),
     koszt, marza: koszt == null ? null : zl(netto - (montaz?.razem ?? 0) - koszt),
@@ -389,12 +439,18 @@ function sumaM2(pozycje: WynikPozycji[]) {
   const suma = (pole: 'liczone' | 'z_wymiarow') => zl(z.reduce((s, p) => s + p.m2![pole] * p.ilosc, 0));
   return z.length ? { liczone: suma('liczone'), z_wymiarow: suma('z_wymiarow') } : null;
 }
+/** Ostrzeżenie przy wycenie z łącznej powierzchni: dla szefa i dla klienta. */
+export const Z_SUM_SZEF = 'Wycena z samych sum, bez wymiarów okien. Podaj szerokość i wysokość każdego okna, a policzę dokładnie.';
+export const Z_SUM_KLIENT = 'Wycena wstępna z łącznej powierzchni, bez wymiarów poszczególnych okien. Ostateczna cena po pomiarze.';
+/** Do czego odnosi się cena jednostkowa: sztuki pozycji albo (wycena z sum) m² i liczba napędów. */
+export const ileRazy = (kw: { ile?: string }, ilosc: number) => kw.ile ?? `${ilosc} szt.`;
 const m2Pl = (n: number) => `${n.toFixed(2).replace('.', ',')} m²`;
 /** „Łączna powierzchnia: 6,00 m²”; gdy małe sztuki liczymy według minimum, pokazujemy obie liczby. */
-export const opisM2 = (w: { m2?: Wyliczenie['m2'] }) => !w.m2 ? null
-  : zl(w.m2.liczone) === zl(w.m2.z_wymiarow) ? `Łączna powierzchnia: ${m2Pl(w.m2.liczone)}` : `Łączna powierzchnia do wyceny: ${m2Pl(w.m2.liczone)} (z wymiarów ${m2Pl(w.m2.z_wymiarow)})`;
+export const opisM2 = (w: { m2?: Wyliczenie['m2']; z_sum?: boolean }) => !w.m2 ? null
+  : zl(w.m2.liczone) === zl(w.m2.z_wymiarow) ? `Łączna powierzchnia: ${m2Pl(w.m2.liczone)}` : `Łączna powierzchnia do wyceny: ${m2Pl(w.m2.liczone)} (${w.z_sum ? 'podane' : 'z wymiarów'} ${m2Pl(w.m2.z_wymiarow)})`;
 /** Powierzchnia jednej pozycji: „3,00 m² × 2 szt.” albo „1,00 m², liczone jako 1,50 m²”. */
-export const opisM2Pozycji = (p: Pick<WynikPozycji, 'm2' | 'ilosc'>) => !p.m2 ? null
+export const opisM2Pozycji = (p: Pick<WynikPozycji, 'm2' | 'ilosc' | 'z_sum'>) => !p.m2 ? null
+  : p.z_sum ? opisM2({ m2: { liczone: p.m2.liczone * p.ilosc, z_wymiarow: p.z_sum.m2 }, z_sum: true })!.replace(/^Łączna powierzchnia:?( do wyceny:)?/, (_, do_) => do_ ? 'do wyceny' : 'łącznie')
   : `${m2Pl(p.m2.z_wymiarow)}${p.m2.liczone > p.m2.z_wymiarow ? `, liczone jako ${m2Pl(p.m2.liczone)}` : ''}${p.ilosc > 1 ? ` × ${p.ilosc} szt.` : ''}`;
 /** Dodatki bez napędów wypisanych osobno. */
 export const inneDodatki = <D extends { code: string }>(p: { dodatki: D[]; napedy?: { code: string }[] }) => p.dodatki.filter(d => !p.napedy?.some(n => n.code === d.code));

@@ -8,7 +8,7 @@ const token = () => {
 
 export async function tg<T = any>(method: string, body: Record<string, unknown>): Promise<T> {
   const r = await fetch(`${TG_API}/bot${token()}/${method}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15_000),
   });
   const d = await r.json().catch(() => ({}));
   if (!d.ok) throw new Error(`Telegram ${method}: ${d.description ?? r.status}`);
@@ -75,7 +75,7 @@ export async function sendDocument(chatId: number, buf: Uint8Array, filename: st
   if (o.caption) form.set('caption', o.caption);
   if (o.html) form.set('parse_mode', 'HTML');
   if (o.buttons?.length) form.set('reply_markup', JSON.stringify(keyboard(o.buttons)));
-  const r = await fetch(`${TG_API}/bot${token()}/sendDocument`, { method: 'POST', body: form });
+  const r = await fetch(`${TG_API}/bot${token()}/sendDocument`, { method: 'POST', body: form, signal: AbortSignal.timeout(30_000) });
   const d = await r.json().catch(() => ({}));
   if (!d.ok) throw new Error(`Telegram sendDocument: ${d.description ?? r.status}`);
   return d.result as { message_id: number };
@@ -96,7 +96,7 @@ export const answerCallback = (id: string, text?: string) => tg('answerCallbackQ
 export async function download(fileId: string): Promise<{ buf: Buffer; path: string }> {
   const f = await tg<{ file_path?: string; file_size?: number }>('getFile', { file_id: fileId });
   if (!f.file_path) throw new Error('Telegram nie udostępnił pliku (za duży?)');
-  const r = await fetch(`${TG_API}/file/bot${token()}/${f.file_path}`);
+  const r = await fetch(`${TG_API}/file/bot${token()}/${f.file_path}`, { signal: AbortSignal.timeout(30_000) });
   if (!r.ok) throw new Error(`Pobieranie pliku: ${r.status}`);
   return { buf: Buffer.from(await r.arrayBuffer()), path: f.file_path };
 }
