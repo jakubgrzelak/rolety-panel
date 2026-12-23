@@ -223,6 +223,29 @@ test('rolety zewnętrzne: cena brutto za m², minimum 1,5 m², napęd obowiązko
   assert.equal(mix.montaz?.ilosc, 3);
   assert.equal(mix.montaz?.razem_brutto, 129.6 + 186);
   assert.equal(mix.brutto, 930 + 550 * 1.08 + 129.6 + 186);
+  // same sumy, bez wymiarów okien: 46 m², 13 okien, 16 napędów
+  const suma = (o: object = {}) => rz({ szer_cm: null, wys_cm: null, tkanina: 'DREWNO', ilosc: 13, razem_m2: 46, napedow: 16, dodatki: ['naped-radio'], ...o });
+  for (const vat of [8, 23, 0]) {
+    const s = licz([suma()], null, vat), p = s.pozycje[0];
+    assert.equal(s.brutto, 33696);                                                                                          // (46 × 440 + 16 × 490) + 20%
+    assert.equal(p.bez_napedu?.razem_brutto, 20240);
+    assert.equal(p.bez_napedu?.ile, '46,00 m²');
+    assert.equal(p.napedy?.[0].razem_brutto, 7840);
+    assert.equal(p.napedy?.[0].ile, '16 szt.');
+    assert.equal(s.montaz?.ilosc, 13);
+    assert.equal(s.z_sum, true);
+    assert.equal(opisM2(s), 'Łączna powierzchnia: 46,00 m²');
+    assert.equal(opisM2Pozycji(p), 'łącznie 46,00 m²');
+  }
+  assert.equal(licz([suma({ razem_m2: 10 })], null).pozycje[0].bez_napedu?.razem_brutto, 13 * 1.5 * 440);                  // nie mniej niż minimum na sztukę
+  assert.match(licz([suma({ napedow: null })], null).pozycje[0].uwagi.join(), /po jednym na okno/);
+  assert.match(licz([suma({ ilosc: null })], null).braki.join(), /ile okien/);
+  assert.match(licz([suma({ dodatki: [] })], null).braki.join(), /jaki napęd/);
+  const zWym = licz([suma({ szer_cm: 100, wys_cm: 200, ilosc: 1 })], null);                                                // wymiary mają pierwszeństwo
+  assert.equal(zWym.z_sum, undefined);
+  assert.equal(zWym.brutto, 1.2 * (2 * 440 + 490));
+  assert.match(licz([poz({ szer_cm: null, wys_cm: null, razem_m2: 46 })], true).braki.join(), /jakie wymiary/);            // cena z siatki: bez wymiarów się nie da
+  assert.equal(licz([suma({ cena_brutto: 1000 })], null).brutto, 15600);
   // cena ręczna (netto): procent liczy się od niej
   assert.equal(licz([rz({ cena_reczna: 1000 })], true).brutto, 1296);
   assert.equal(kodProduktu(k, 'rolety zewnętrzne'), 'RZ');

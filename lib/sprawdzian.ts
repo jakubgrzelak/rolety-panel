@@ -384,6 +384,19 @@ export const PRZYPADKI: Przypadek[] = [
     sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); jest(d.zapytanie?.temat === 'pomiary' || d.zapytanie?.temat === 'plan', `temat „${d.zapytanie?.temat}”`, o); return o; },
   },
   {
+    id: 'same-sumy', tytul: 'Umowa z samymi sumami', rodzaj: 'tekst',
+    opis: 'Rolety zewnętrzne: łączne m², liczba okien i napędów, bez wymiarów. Kwoty z umowy nie mogą nadpisać cennika.',
+    tekst: 'Umowa: sprzedaż i montaż rolet aluminiowych Aluprof Integro do zabudowy, kolor oak turner, z napędami radiowymi z przeciążeniem. Sztuk okien 13, sztuk napędów 16, m2 46. Koszt ogółem 30 800, zaliczka 10 800.',
+    sprawdz: (d, k) => {
+      const o: string[] = []; akcja(d, 'oferta', o); ile(d, 1, o); const p = d.oferta.pozycje[0];
+      jest(kat(k, p?.produkt ?? null).includes('zewnętrzna'), 'to nie roleta zewnętrzna', o); jest(tkan(k, p?.tkanina ?? null).includes('drewno'), 'dąb to kolor drewnopodobny', o);
+      jest(p?.razem_m2 === 46 && p?.ilosc === 13 && p?.napedow === 16, `sumy: ${p?.razem_m2 ?? 'brak'} m², ${p?.ilosc ?? 'brak'} okien, ${p?.napedow ?? 'brak'} napędów zamiast 46 / 13 / 16`, o);
+      jest(p?.szer_cm == null && p?.wys_cm == null, 'zmyślone wymiary okien', o); jest(p?.dodatki.includes('naped-radio'), 'brak napędu radiowego', o);
+      jest(!d.oferta.razem_zl && !p?.cena_zl, 'kwota z umowy zamiast ceny z cennika', o);
+      bezBrakow({ ...d, oferta: { ...d.oferta, klient: { ...d.oferta.klient, imie_nazwisko: 'x' } } }, k, o); return o;
+    },
+  },
+  {
     id: 'pyt-dopytanie', tytul: 'Dopytanie o pokazaną listę', rodzaj: 'glos',
     opis: 'Po liście ofert: „a ta od Nowaka?” – szczegóły oferty Nowaka.',
     tekst: 'A ta od Nowaka ile wyszła?',

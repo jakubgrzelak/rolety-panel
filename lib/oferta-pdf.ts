@@ -4,7 +4,7 @@ import path from 'node:path';
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { esc } from './telegram.ts';
-import { brutto, ileLat, inneDodatki, kwota, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, opisRabatu, stawkiVat, type Wyliczenie } from './wycena.ts';
+import { brutto, ileLat, ileRazy, inneDodatki, kwota, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisMontazu, opisRabatu, stawkiVat, Z_SUM_KLIENT, Z_SUM_SZEF, type Wyliczenie } from './wycena.ts';
 import type { Oferta } from './rolety.ts';
 import type { Settings } from './service.ts';
 import { STREFA } from './czas.ts';
@@ -16,8 +16,8 @@ export const numerOferty = (o: Pick<Oferta, 'nr' | 'approved_at'>) => o.nr ? `${
 const linieTelegram = (w: Wyliczenie) => w.pozycje.map((p, i) => {
   const inne = inneDodatki(p), r = p.bez_napedu ?? p;
   const dod = inne.length ? `\n   + ${inne.map(d => esc(d.name)).join(', ')}` : '';
-  const cena = (r.cena_jedn == null ? '<i>cena do uzupełnienia</i>' : `${p.ilosc} szt × ${kwota(r.cena_jedn)} = <b>${kwota(r.razem)}</b>`)
-    + (p.napedy ?? []).map(n => `\n   + ${esc(n.name)}: ${p.ilosc} szt × ${kwota(n.cena_jedn)} = <b>${kwota(n.razem)}</b>`).join('');
+  const cena = (r.cena_jedn == null ? '<i>cena do uzupełnienia</i>' : `${ileRazy(r, p.ilosc).replace(/szt\.$/, 'szt')} × ${kwota(r.cena_jedn)} = <b>${kwota(r.razem)}</b>`)
+    + (p.napedy ?? []).map(n => `\n   + ${esc(n.name)}: ${ileRazy(n, p.ilosc).replace(/szt\.$/, 'szt')} × ${kwota(n.cena_jedn)} = <b>${kwota(n.razem)}</b>`).join('');
   return `${i + 1}. <b>${esc(p.nazwa)}</b>\n   ${esc(p.opis.replace(/^[^,]+, ?/, '')) || '—'}${p.m2 ? `, ${opisM2Pozycji(p)}` : ''}${dod}\n   ${cena}`;
 });
 
@@ -26,6 +26,7 @@ export function podgladSzkicu(o: Pick<Oferta, 'klient' | 'montaz' | 'rabat_pct' 
   const k = o.klient;
   return [
     `🧾 <b>Wycena</b>${k.imie_nazwisko ? ` – ${esc(k.imie_nazwisko)}` : ''}`,
+    w.z_sum && `⚠️ <b>${Z_SUM_SZEF}</b>`,
     [k.telefon, k.adres].filter(Boolean).map(esc).join(', ') || null,
     w.vat_wg_klienta ? (k.firma ? '🏢 Firma' : '👤 Osoba prywatna') : null,
     '',
@@ -58,20 +59,21 @@ export function tekstDlaKlienta(o: Oferta, w: Wyliczenie, s: Settings) {
     '',
     `Przesyłam ${o.rozmowa?.some(r => r.rodzaj === 'korekta') ? 'poprawioną ' : ''}ofertę nr ${numerOferty(o)}${s.firm_name ? ` od ${s.firm_name}` : ''}${(t => t ? ` (zastępuje ${t.tekst.replace(/^Korekta oferty /, '')})` : '')(o.rozmowa?.find(r => r.rodzaj === 'korekta'))}:`,
     '',
-    ...w.pozycje.map((p, i) => `${i + 1}. ${p.nazwa}${p.opis.includes(',') ? ` – ${p.opis.replace(/^[^,]+, ?/, '')}` : ''}${p.m2 ? `, ${opisM2Pozycji({ m2: p.m2, ilosc: 1 })}` : ''}${inneDodatki(p).length ? `, ${inneDodatki(p).map(d => d.name.toLowerCase()).join(', ')}` : ''}: ${p.ilosc} szt.${p.razem != null ? ` – ${kwota(brutto(p.bez_napedu ?? p, o.vat_pct))} brutto` : ''}${(p.napedy ?? []).map(n => `\n   + ${n.name}: ${p.ilosc} szt. – ${kwota(brutto(n, o.vat_pct))} brutto`).join('')}`),
+    ...w.pozycje.map((p, i) => `${i + 1}. ${p.nazwa}${p.opis.includes(',') ? ` – ${p.opis.replace(/^[^,]+, ?/, '')}` : ''}${p.m2 && !p.z_sum ? `, ${opisM2Pozycji({ m2: p.m2, ilosc: 1 })}` : ''}${inneDodatki(p).length ? `, ${inneDodatki(p).map(d => d.name.toLowerCase()).join(', ')}` : ''}: ${ileRazy(p.bez_napedu ?? p, p.ilosc)}${p.razem != null ? ` – ${kwota(brutto(p.bez_napedu ?? p, o.vat_pct))} brutto` : ''}${(p.napedy ?? []).map(n => `\n   + ${n.name}: ${ileRazy(n, p.ilosc)} – ${kwota(brutto(n, o.vat_pct))} brutto`).join('')}`),
     opisM2(w) && `${opisM2(w)}.`,
     w.montaz ? `Montaż: ${kwota(brutto(w.montaz, o.vat_pct))} brutto` : null,
     montazWCenie(w) && `${montazWCenie(w)}.`,
     opisRabatu(o) && `${opisRabatu(o)}: −${kwota(w.rabat_brutto ?? w.rabat * (1 + o.vat_pct / 100))}`,
     '',
     `Razem do zapłaty: ${kwota(w.brutto)} brutto (${stawki.length === 1 ? `VAT ${stawki[0].stawka}%` : `w tym ${stawki.map(x => `VAT ${x.stawka}%: ${kwota(x.vat)}`).join(', ')}`}).`,
+    w.z_sum && Z_SUM_KLIENT,
     opisGwarancji(w) && `${opisGwarancji(w)}.`,
     `Oferta ważna do ${dataPl(waznaDo(o, s))}.`,
     '',
     'W razie pytań proszę dzwonić. Pozdrawiam!',
     s.firm_name || null, s.phone || null,
   ];
-  return lines.filter(x => x !== null).join('\n');
+  return lines.filter(x => x !== null && x !== undefined && x !== false).join('\n');
 }
 
 // ---------- PDF ----------
@@ -123,6 +125,12 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
   y -= 14;
   for (const l of [o.klient.adres, o.klient.telefon].filter(Boolean) as string[]) { txt(l, M, y, { size: 10, color: SOFT }); y -= 13; }
   y -= 14;
+  if (w.z_sum) {
+    const linie = zawin(Z_SUM_KLIENT, FB, 10, W - 2 * M - 16), h = linie.length * 13 + 12;
+    page.drawRectangle({ x: M - 6, y: y - h + 14, width: W - 2 * M + 12, height: h, color: LIME_BG });
+    linie.forEach((l, i) => txt(l, M + 4, y - i * 13, { f: FB, size: 10 }));
+    y -= h + 12;
+  }
 
   // tabela
   const cols = [{ x: M, w: 22, t: 'Lp.' }, { x: M + 22, w: 268, t: 'Produkt' }, { x: M + 290, w: 40, t: 'Ilość', r: true }, { x: M + 330, w: 88, t: 'Cena netto', r: true }, { x: M + 418, w: 89, t: 'Wartość netto', r: true }];
@@ -150,8 +158,8 @@ export async function ofertaPdf(o: Oferta, w: Wyliczenie, s: Settings): Promise<
   w.pozycje.forEach((p, i) => {
     const opis = [p.opis.replace(/^[^,]+, ?/, ''), p.m2 && `powierzchnia ${opisM2Pozycji(p)}`, ...inneDodatki(p).map(d => `+ ${d.name}`), stawki.length > 1 && `VAT ${p.vat}%`].filter((x): x is string => !!x);
     const r = p.bez_napedu ?? p;
-    wiersz(String(i + 1), p.nazwa, opis, `${p.ilosc} szt.`, r.cena_jedn == null ? 'do ustalenia' : kwota(r.cena_jedn), r.razem == null ? '—' : kwota(r.razem));
-    for (const n of p.napedy ?? []) wiersz('', n.name, [`do pozycji ${i + 1}, ${kwota(brutto(n, o.vat_pct))} brutto`], `${p.ilosc} szt.`, kwota(n.cena_jedn), kwota(n.razem));
+    wiersz(String(i + 1), p.nazwa, opis, ileRazy(r, p.ilosc), r.cena_jedn == null ? 'do ustalenia' : kwota(r.cena_jedn), r.razem == null ? '—' : kwota(r.razem));
+    for (const n of p.napedy ?? []) wiersz('', n.name, [`do pozycji ${i + 1}, ${kwota(brutto(n, o.vat_pct))} brutto`], ileRazy(n, p.ilosc), kwota(n.cena_jedn), kwota(n.razem));
   });
   if (w.montaz) wiersz(String(w.pozycje.length + 1), 'Montaż', [], `${w.montaz.ilosc} szt.`, w.montaz.pct ? '' : kwota(w.montaz.cena), kwota(w.montaz.razem));
   const m2 = opisM2(w);

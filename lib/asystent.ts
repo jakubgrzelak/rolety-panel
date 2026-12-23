@@ -19,6 +19,7 @@ import { USTAWIENIA } from './ustawienia-bota.ts';
 import { numerOferty, ofertaPdf, podgladSzkicu, tekstDlaKlienta } from './oferta-pdf.ts';
 import { kodProduktu, type Pozycja } from './wycena.ts';
 import { KOMENDA } from './komendy.ts';
+import { dwaRazy, pilnuj, sprawdzCzas, type Straz } from './straznik.ts';
 import { dopnijSpoznione, obsluzDokumentacje, przyciskDokumentacji } from './dokumentacja-bot.ts';
 import { odpowiedz, STATUSY_PYTANIA, TEMATY, type Zapytanie } from './odpowiedzi.ts';
 
@@ -41,7 +42,7 @@ Polecenie dla kogoś z ZESPOŁU („Marek, zajmij się dziś priorytetowo zlecen
 Nowy klient dzwoni / pyta o rolety / trzeba umówić pomiar u kogoś, kogo nie ma na liście ZLECENIA: akcja zapytanie (termin_iso = termin pomiaru). Umówienie lub przełożenie pomiaru albo montażu u klienta z listy ZLECENIA: akcja termin.
 Odwołanie pomiaru albo montażu u konkretnego klienta („anuluj montaż u Mazura”) to nie poprawka otwartej oferty: akcja termin, operacja=odwolaj.
 Klient spoza list poniżej: wpisz kogo (nazwisko w mianowniku) i zostaw numery puste, znajdzie go kod. Nie pytaj o numer.
-Dokumentacja zlecenia: zdjęcie, plik albo opis o konkretnym kliencie, z którego nie wynika nic do zrobienia ani do wyceny („to okno u Kowalskiego jest łukowe”, „dopisz u Nowaka: parapet wystaje 5 cm”, „zdjęcie po montażu u Mazura”): akcja dokumentacja. Samo zdjęcie bez podpisu, na którym nie ma wymiarów ani listy do wyceny, gdy NIE MA OTWARTEJ OFERTY: też dokumentacja; gdy najnowsza z OSTATNICH SPRAW to dokumentacja, weź jej zlecenie, inaczej nr_zlecenia = 0 i nie pytaj (kod pokaże listę zleceń). Zdjęcie przy OTWARTEJ OFERCIE bez wskazania innego klienta to oferta. Prośba o pokazanie zdjęć lub dokumentacji („pokaż zdjęcia od Kowalskiego”) = odpowiedz, temat dokumentacja.
+Dokumentacja zlecenia: zdjęcie, plik albo opis o konkretnym kliencie, z którego nie wynika nic do zrobienia ani do wyceny („to okno u Kowalskiego jest łukowe”, „dopisz u Nowaka: parapet wystaje 5 cm”, „zdjęcie po montażu u Mazura”): akcja dokumentacja. Samo zdjęcie bez podpisu, na którym nie ma wymiarów, sum (m², liczba okien) ani listy do wyceny, gdy NIE MA OTWARTEJ OFERTY: też dokumentacja; gdy najnowsza z OSTATNICH SPRAW to dokumentacja, weź jej zlecenie, inaczej nr_zlecenia = 0 i nie pytaj (kod pokaże listę zleceń). Zdjęcie przy OTWARTEJ OFERCIE bez wskazania innego klienta to oferta. Prośba o pokazanie zdjęć lub dokumentacji („pokaż zdjęcia od Kowalskiego”) = odpowiedz, temat dokumentacja.
 z_cenami = true, gdy na zdjęciu, w pliku albo w treści widać ceny lub kwoty w złotych (wymiary to nie ceny).
 Etapy zlecenia potocznie: „materiał na stanie / mamy towar / przyszedł materiał / zamówiłem materiał” = material_zamowiony; „robimy / w produkcji / szyjemy” = produkcja; „gotowe / można montować” = gotowe_do_montazu; „zamontowane / po montażu” = zamontowane; „umówiony pomiar” = pomiar.
 
@@ -53,6 +54,8 @@ Zasady dla akcji „oferta”:
 - W żaluzjach i moskitierach pole tkanina = kod koloru. Kody kolorów zależą od produktu (grubości lameli): bierz tylko z linii z danym produktem. Pilot, zasilacz, centralka = osobna pozycja bez wymiarów (produkt „sterowanie”, tkanina = kod modelu).
 - Żaluzja z napędem / na pilota / elektryczna: produkt „elektryczna” i dodatek naped-… tylko, gdy padł konkretny napęd; inaczej kod dopyta.
 - Roleta zewnętrzna: tkanina = STANDARD albo DREWNO, gdy padł kolor lub rodzaj (biały, brąz, antracyt = STANDARD; drewnopodobna, złoty dąb, orzech = DREWNO), inaczej zostaw puste. Konkretny kolor wpisz w uwagi pozycji. Napęd: na klawisz / przełącznik = naped-klawisz; radiowy / na pilota = naped-radio; pod aplikację / na telefon / dwukierunkowy = naped-aplikacja; sama „elektryczna” = bez napędu, kod dopyta.
+- Rolety aluminiowe, Aluprof, Integro, do zabudowy, podtynkowe, natynkowe = roleta zewnętrzna, nie dzień-noc. Kolor dębu (oak, turner) = DREWNO.
+- Same sumy bez wymiarów okien („46 m², 13 okien, 16 napędów”, także zdjęcie umowy lub zamówienia bez podpisu): akcja oferta, jedna pozycja z razem_m2, ilosc = liczba okien, napedow = liczba napędów, szer_cm i wys_cm puste. Dotyczy rolet zewnętrznych. Gdy są wymiary albo szef je dosyła: wpisz wymiary, a razem_m2 i napedow = 0. Kwot z umowy nie wpisuj w razem_zl ani cena_zl, chyba że szef tak każe w wiadomości.
 - „Roleta dzień-noc” bez dopowiedzenia: w kasecie (z prowadnicami), jeśli mowa o kasecie/prowadnicach, inaczej wolnowisząca. Gdy naprawdę niejasne, zostaw puste.
 - Wymiary w centymetrach (liczby). „120 na 150” = szerokość 120, wysokość 150. Milimetry przelicz na cm, metry też. Zawsze najpierw szerokość.
 - dodatki: kody dodatków z katalogu, tylko jeśli wymienione (np. napęd elektryczny, kolor profilu antracyt).
@@ -157,10 +160,11 @@ const SCHEMA = {
         pozycje: {
           type: 'array',
           items: {
-            type: 'object', additionalProperties: false, required: ['pomieszczenie', 'produkt', 'tkanina', 'szer_cm', 'wys_cm', 'ilosc', 'dodatki', 'cena_zl', 'uwagi'],
+            type: 'object', additionalProperties: false, required: ['pomieszczenie', 'produkt', 'tkanina', 'szer_cm', 'wys_cm', 'ilosc', 'razem_m2', 'napedow', 'dodatki', 'cena_zl', 'uwagi'],
             properties: {
               pomieszczenie: NUL('string'), produkt: { ...NUL('string'), description: 'kod produktu z katalogu' }, tkanina: { ...NUL('string'), description: 'kod tkaniny z katalogu' },
               szer_cm: NUL('number'), wys_cm: NUL('number'), ilosc: NUL('integer'),
+              razem_m2: { type: 'number', description: 'Łączne m² pozycji, tylko gdy nie ma wymiarów. 0 = brak' }, napedow: { type: 'integer', description: 'Łączna liczba napędów, tylko z razem_m2. 0 = brak' },
               dodatki: { type: 'array', items: { type: 'string' } }, cena_zl: { type: 'number', description: 'Brutto za sztukę, 0 = z cennika' }, uwagi: NUL('string'),
             },
           },
@@ -194,12 +198,30 @@ Zdjęcie albo opis do zlecenia? Wyślij z nazwiskiem klienta, np. „Kowalski, n
 Komendy: „zatwierdź” zatwierdza to, co właśnie pokazałem, „nowa oferta” zaczyna wycenę od nowa (poprzednia czeka jako szkic), „anuluj” kasuje bieżący szkic, „oferta” pokazuje, co już mam.`;
 
 // ---------- wejście z webhooka ----------
+/** Każda wiadomość i każdy przycisk kończy się odpowiedzią, także gdy coś się wysypie albo trwa za długo. */
 export async function obsluzUpdate(u: any) {
-  if (u.callback_query) return obsluzPrzycisk(u.callback_query);
-  const m = u.message;
-  if (!m?.chat?.id) return;
+  const cb = u.callback_query, m = cb?.message ?? u.message;
+  if (!m?.chat?.id || (!cb && m.chat.type !== 'private')) return;          // tylko rozmowy 1:1 z botem
+  await pilnuj(s => cb ? obsluzPrzycisk(cb) : obsluzWiadomosc(m, s), (e, poCzasie) => nieUdaloSie(Number(m.chat.id), Number(m.message_id), e, poCzasie, cb));
+}
+
+async function nieUdaloSie(chatId: number, messageId: number, e: unknown, poCzasie: boolean, cb?: any) {
+  console.error('Bot:', e);
+  if (cb) await answerCallback(cb.id);
+  const tekst = cb ? 'Coś poszło nie tak po kliknięciu. Napisz „oferta” albo zapytaj o zlecenie, żeby sprawdzić, czy się zapisało.'
+    : poCzasie ? 'Trwa to za długo, więc przerwałem i nie przetworzyłem tej wiadomości. Wyślij ją jeszcze raz.'
+    : 'Coś poszło nie tak po mojej stronie i nie przetworzyłem tej wiadomości. Spróbuj jeszcze raz za chwilę. Jeśli się powtórzy, szczegóły są w panelu.';
+  // odpowiedź i alert niezależnie: gdy Telegram nie działa, zostaje ślad w panelu, a gdy baza, to odpowiedź
+  const alert = async () => {
+    const ctx = await chatContext(chatId);
+    if (ctx) await raiseAlert(pool, ctx.org_id, 'blad_bota', `bot:${chatId}:${cb ? `cb:${cb.id}` : messageId}`, 'Bot nie przetworzył wiadomości', { blad: poCzasie ? 'przekroczony limit czasu' : e instanceof AIBlad ? e.message : 'błąd serwera' });
+  };
+  const wyniki = await Promise.allSettled([dwaRazy(() => send(chatId, tekst, { replyTo: messageId })), alert()]);
+  for (const w of wyniki) if (w.status === 'rejected') console.error('Bot, odpowiedź o błędzie:', w.reason);
+}
+
+async function obsluzWiadomosc(m: any, straz: Straz) {
   const chatId = Number(m.chat.id);
-  if (m.chat.type !== 'private') return;          // tylko rozmowy 1:1 z botem
   const ctx = await chatContext(chatId);
   const tekst = String(m.text ?? m.caption ?? '').trim();
 
@@ -209,21 +231,21 @@ export async function obsluzUpdate(u: any) {
     await send(chatId, ok ? `Połączone ✅\n\n${POMOC}` : 'To prywatny bot firmy. Wejdź w panel → Ustawienia → „Połącz Telegram” i wyślij mi 6-cyfrowy kod.');
     return;
   }
-  if (/^\/(start|pomoc|help)\b/i.test(tekst)) return void send(chatId, POMOC);
+  if (/^\/(start|pomoc|help)\b/i.test(tekst)) return void await send(chatId, POMOC);
   if (await komenda(ctx, tekst, m.message_id)) return;
 
   const audio = m.voice ?? m.audio;
   const foto = m.photo?.length ? m.photo[m.photo.length - 1] : (m.document?.mime_type?.startsWith('image/') || m.document?.mime_type === 'application/pdf' ? m.document : null);
-  if (!audio && !foto && !tekst) return void send(chatId, 'Rozumiem głosówki, tekst, zdjęcia i pliki PDF.', { replyTo: m.message_id });
-  if (!aiEnabled()) return void send(chatId, 'AI jest wyłączone (brak klucza Claude na serwerze).');
-  if (!(await getSettings(pool, ctx.org_id)).ai_enabled) return void send(chatId, 'AI jest wyłączone w ustawieniach firmy.');
+  if (!audio && !foto && !tekst) return void await send(chatId, 'Rozumiem głosówki, tekst, zdjęcia i pliki PDF.', { replyTo: m.message_id });
+  if (!aiEnabled()) return void await send(chatId, 'AI jest wyłączone (brak klucza Claude na serwerze).');
+  if (!(await getSettings(pool, ctx.org_id)).ai_enabled) return void await send(chatId, 'AI jest wyłączone w ustawieniach firmy.');
   const stop = pisze(chatId);
   try {
     // 1. zdjęcie → Storage (przed kolejką: pobieranie może iść równolegle)
     let zdjecie: Zdjecie | null = null;
     if (foto) {
-      if (!storageDostepny()) return void send(chatId, 'Zapisywanie zdjęć nie jest skonfigurowane (Supabase Storage).');
-      if (foto.file_size > 20 * 1024 * 1024) return void send(chatId, 'Ten plik jest za duży (limit to 20 MB). Wyślij mniejszy albo zdjęcie.', { replyTo: m.message_id });
+      if (!storageDostepny()) return void await send(chatId, 'Zapisywanie zdjęć nie jest skonfigurowane (Supabase Storage).');
+      if (foto.file_size > 20 * 1024 * 1024) return void await send(chatId, 'Ten plik jest za duży (limit to 20 MB). Wyślij mniejszy albo zdjęcie.', { replyTo: m.message_id });
       const f = await download(foto.file_id);
       const mime = foto.mime_type ?? 'image/jpeg';
       const z = await upload(ctx.org_id, f.buf, mime, { createdBy: actor(ctx), tgFileId: foto.file_unique_id, mediaGroup: m.media_group_id ?? null, nazwa: foto.file_name, podpis: tekst });
@@ -232,15 +254,16 @@ export async function obsluzUpdate(u: any) {
     // 2. głos → tekst (druga próba przy błędzie)
     let wejscie = tekst, rodzaj: 'glos' | 'tekst' | 'zdjecie' = foto ? 'zdjecie' : 'tekst';
     if (audio) {
-      if (!transkrypcjaDostepna()) return void send(chatId, 'Głosówki są wyłączone (brak klucza do transkrypcji).');
+      if (!transkrypcjaDostepna()) return void await send(chatId, 'Głosówki są wyłączone (brak klucza do transkrypcji).');
       const buf = (await download(audio.file_id)).buf;
       wejscie = await transkrybuj(buf, SLOWNIK).catch(async () => { await new Promise(r => setTimeout(r, 3000)); return transkrybuj(buf, SLOWNIK); });
       rodzaj = 'glos';
-      if (!wejscie) return void send(chatId, 'Nie udało się odczytać głosówki. Nagraj ją jeszcze raz.', { replyTo: m.message_id });
+      if (!wejscie) return void await send(chatId, 'Nie udało się odczytać głosówki. Nagraj ją jeszcze raz.', { replyTo: m.message_id });
     }
     if (audio && await komenda(ctx, wejscie, m.message_id)) return;
     // 3. kolejka na czat: wiadomości z jednego czatu przetwarzamy po kolei (głosówka + zdjęcie wysłane naraz nie nadpiszą się)
     await poKolei(chatId, async () => {
+      sprawdzCzas(straz);
       const zdjecia: Zdjecie[] = zdjecie ? [zdjecie] : [];
       if (zdjecie && m.media_group_id) {
         // album: pierwsze zdjęcie zbiera całą grupę w jedno wywołanie AI, kolejne już tylko sprawdzają, że są dopięte
@@ -252,13 +275,8 @@ export async function obsluzUpdate(u: any) {
         // podpis albumu bywa przy innym zdjęciu niż pierwsze
         if (!wejscie) wejscie = reszta.map(r => r.podpis).filter(Boolean).join(' ');
       }
-      await przetworz(ctx, { tekst: wejscie, rodzaj, zdjecia, mediaGroup: m.media_group_id ?? null, messageId: m.message_id });
+      await przetworz(ctx, { tekst: wejscie, rodzaj, zdjecia, mediaGroup: m.media_group_id ?? null, messageId: m.message_id, straz });
     });
-  } catch (e) {
-    console.error('Bot:', e);
-    const msg = e instanceof AIBlad ? e.message : 'błąd serwera';
-    await send(chatId, 'Coś poszło nie tak po mojej stronie i nie przetworzyłem tej wiadomości. Spróbuj jeszcze raz za chwilę. Jeśli się powtórzy, szczegóły są w panelu.', { replyTo: m.message_id });
-    await raiseAlert(pool, ctx.org_id, 'blad_bota', `bot:${chatId}:${m.message_id}`, 'Bot nie przetworzył wiadomości', { blad: msg });
   } finally {
     stop();
   }
@@ -295,14 +313,14 @@ async function zatwierdzOstatnie(ctx: ChatCtx, replyTo: number) {
   const [p] = await q<{ id: string; action: string; created_at: Date }>(`select id, action, created_at from proposals where org_id = $1 and chat_id = $2 and status = 'czeka' and created_at > now() - interval '1 hour' order by created_at desc limit 1`, [ctx.org_id, ctx.chat_id]);
   const s = await otwartySzkic(ctx.chat_id);
   if (p && (!s || new Date(p.created_at) > new Date(s.updated_at))) {
-    if (p.action === 'dokumentacja') return void send(ctx.chat_id, 'Najpierw wybierz zlecenie przyciskiem wyżej albo napisz nazwisko klienta.', { replyTo });
+    if (p.action === 'dokumentacja') return void await send(ctx.chat_id, 'Najpierw wybierz zlecenie przyciskiem wyżej albo napisz nazwisko klienta.', { replyTo });
     return void await rozstrzygnij(ctx, p.id, true);
   }
-  if (!s) return void send(ctx.chat_id, 'Nie mam nic do zatwierdzenia.', { replyTo });
+  if (!s) return void await send(ctx.chat_id, 'Nie mam nic do zatwierdzenia.', { replyTo });
   // cennik mógł się zmienić od ostatniego podglądu: nie zatwierdzamy kwoty, której szef nie widział
   const przed = s.wyliczenie?.brutto;
   s.wyliczenie = await przelicz(pool, ctx.org_id, s);
-  if (!s.tg_message_id || s.pytanie || s.wyliczenie.braki.length || s.wyliczenie.brutto !== przed) return void pokazSzkic(ctx, s, replyTo);
+  if (!s.tg_message_id || s.pytanie || s.wyliczenie.braki.length || s.wyliczenie.brutto !== przed) return void await pokazSzkic(ctx, s, replyTo);
   try { await zatwierdzSzkic(ctx.org_id, actor(ctx), s.id); }
   catch (e) { if (!(e instanceof UserError)) throw e; await send(ctx.chat_id, `⚠️ Nie udało się: ${e.message}`, { replyTo }); }
 }
@@ -345,7 +363,7 @@ async function dopnijDoAlbumu(ctx: ChatCtx, group: string, photoId: string) {
 }
 
 type Zdjecie = { id: string; buf: Buffer; mime: string };
-type Wejscie = { tekst: string; rodzaj: 'glos' | 'tekst' | 'zdjecie'; zdjecia: Zdjecie[]; mediaGroup: string | null; messageId: number; uwagaWymiary?: string[] };
+type Wejscie = { tekst: string; rodzaj: 'glos' | 'tekst' | 'zdjecie'; zdjecia: Zdjecie[]; mediaGroup: string | null; messageId: number; uwagaWymiary?: string[]; straz?: Straz };
 
 /** Kontekst rozmowy dla AI (z bazy w przetworz, a w sprawdzianie bota: z gotowych scenariuszy). */
 export interface KontekstAI {
@@ -361,7 +379,7 @@ const ROLA_AI: Record<string, string> = { wlasciciel: 'szef', biuro: 'biuro', za
 const montazAI = (m: boolean | null | undefined) => m === true ? 'tak' : m === false ? 'nie' : '';
 const klientAI = (k: Oferta['klient']) => ({ ...k, firma: montazAI(k.firma) });
 const stanAI = (o: Oferta) => JSON.stringify({
-  klient: klientAI(o.klient), pozycje: o.pozycje.map(({ cena_reczna, cena_brutto, ...p }) => ({ ...p, cena_zl: cena_brutto ?? 0 })), montaz: montazAI(o.montaz),
+  klient: klientAI(o.klient), pozycje: o.pozycje.map(({ cena_reczna, cena_brutto, razem_m2, napedow, ...p }) => ({ ...p, razem_m2: razem_m2 ?? 0, napedow: napedow ?? 0, cena_zl: cena_brutto ?? 0 })), montaz: montazAI(o.montaz),
   rabat_pct: Number(o.rabat_pct), rabat_zl: Number(o.rabat_zl ?? 0), ...(o.cena_koncowa != null && { razem_zl: Number(o.cena_koncowa) }), ...(o.vat_reczny != null && { vat_pct: String(Number(o.vat_reczny)) }), ...(o.wazna_dni && { wazna_dni: o.wazna_dni }), uwagi: o.uwagi,
 });
 export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, teraz = terazDlaAI()) {
@@ -453,6 +471,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie, poOtwarciu = false): Promise<
   tresc.push({ type: 'text', text: tekstDlaAI({ od: ctx.name || ctx.tg_name, klienci, szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, zespol, zadania }, w) });
 
   const { dane: d, model, przeliczone } = await zapytajAI(katalogDlaAI(katalog), tresc);
+  sprawdzCzas(w.straz);   // szef dostał już „wyślij jeszcze raz”: bez podwójnych ofert
   w.uwagaWymiary = przeliczone;
   // zakład i monter nie widzą cen: zdjęcie z cenami (albo duży PDF, którego AI nie czytało) oznaczamy od razu
   if (w.zdjecia.some(z => z.mime === 'application/pdf' && z.buf.length > LIMIT_PDF_AI)) d.z_cenami = true;
@@ -494,7 +513,7 @@ async function otworzOferte(ctx: ChatCtx, d: OdpAI, w: Wejscie) {
     await wezDoRozmowy(ctx, r.jest.id, op === 'kopia');
   } catch (e) {
     if (!(e instanceof UserError)) throw e;
-    return void send(ctx.chat_id, `❓ ${e.message}`, { replyTo: w.messageId });
+    return void await send(ctx.chat_id, `❓ ${e.message}`, { replyTo: w.messageId });
   }
   const s = (await otwartySzkic(ctx.chat_id))!;
   if (op === 'dokoncz') return pokazSzkic(ctx, s, w.messageId);
@@ -693,7 +712,7 @@ async function obsluzAkcje(ctx: ChatCtx, pend: { text: string; question: string;
     try { pytanie = await akcja.przygotuj({ orgId: ctx.org_id, actor: actor(ctx), userId: ctx.user_id, photoIds: zdjecia, zadania }, d.dane); }
     catch (e) {
       if (!(e instanceof UserError)) throw e;
-      return void send(ctx.chat_id, `⚠️ ${e.message}`, { replyTo: w.messageId });
+      return void await send(ctx.chat_id, `⚠️ ${e.message}`, { replyTo: w.messageId });
     }
   }
   if (pytanie) return dopytaj(ctx, w, pytanie, pelny, zdjecia);

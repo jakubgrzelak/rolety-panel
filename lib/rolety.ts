@@ -285,6 +285,7 @@ const czyscPozycje = (p: any[]): Pozycja[] => (Array.isArray(p) ? p : []).slice(
     tkanina: x?.tkanina ? String(x.tkanina).slice(0, 60) : null, szer_cm: n(x?.szer_cm), wys_cm: n(x?.wys_cm), ilosc: n(x?.ilosc),
     dodatki: Array.isArray(x?.dodatki) ? x.dodatki.map(String).slice(0, 10) : [], uwagi: x?.uwagi ? String(x.uwagi).slice(0, 300) : null, cena_reczna: n(x?.cena_reczna),
     ...(n(x?.cena_brutto) != null && { cena_brutto: n(x.cena_brutto) }),
+    ...(n(x?.razem_m2) != null && { razem_m2: n(x.razem_m2), napedow: n(x.napedow) }),
   };
 });
 

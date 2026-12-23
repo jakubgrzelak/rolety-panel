@@ -19,7 +19,7 @@ export function kosztAI(model: string, u: Zuzycie) {
 export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY;
 
 let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic());
+const getClient = () => (client ??= new Anthropic({ timeout: 40_000, maxRetries: 0 }));   // drugą próbę robi zapytajAI; razem mieści się w limicie bota (lib/straznik.ts)
 
 export type Tresc = Anthropic.Beta.Messages.BetaContentBlockParam;
 export const obraz = (buf: Buffer, mime: string): Tresc => ({
