@@ -5,7 +5,7 @@ import { zdecyduj, zatwierdzSzkic, odrzucSzkic } from '@/lib/asystent.ts';
 import * as rol from '@/lib/rolety.ts';
 import { ofertaZSzybkiej } from '@/lib/szybka.ts';
 import * as cen from '@/lib/cennik.ts';
-import { PRZYPADKI, sprawdzJeden } from '@/lib/sprawdzian.ts';
+import { GRUPY, PRZYPADKI, sprawdzJeden } from '@/lib/sprawdzian.ts';
 import { tekstDlaKlienta } from '@/lib/oferta-pdf.ts';
 import { pool } from '@/lib/db.ts';
 import * as dok from '@/lib/dokumentacja.ts';
@@ -57,7 +57,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'zespol-rola': owner(); await svc.setMemberRole(org, who, u.id, b.id, b.role); break;
       case 'zespol-link': owner(); return json({ ok: true, ...(await svc.newMemberLink(org, who, b.id)) });
       case 'zespol-usun': owner(); await svc.removeMember(org, who, u.id, b.id); break;
-      case 'bot-test-lista': owner(); return json(PRZYPADKI.map(({ id, tytul, opis, rodzaj, tekst, zdjecie }) => ({ id, tytul, opis, rodzaj, tekst, zdjecie: !!zdjecie })));
+      case 'bot-test-lista': owner(); return json(GRUPY.flatMap(g => PRZYPADKI.filter(p => p.grupa === g)).map(({ id, grupa, tytul, opis, rodzaj, tekst, zdjecie }) => ({ id, grupa, tytul, opis, rodzaj, tekst, zdjecie: !!zdjecie })));
       case 'bot-test': owner(); return json(await sprawdzJeden(org, String(b.id), undefined, b.model ? String(b.model) : undefined));
       case 'demo-stan': owner(); return json(await demo.stanDemo(org, u.id));
       case 'demo-utworz': owner(); return json(await demo.utworzDemo(org, who));
