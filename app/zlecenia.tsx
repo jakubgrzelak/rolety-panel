@@ -7,19 +7,12 @@ import { Galeria } from './galeria.tsx';
 import { Dokumentacja, type Wpis } from './dokumentacja.tsx';
 import { Ikona } from './ikony.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
-import { Btn, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, useP, zl, type Data, type Zlecenie } from './ui.tsx';
+import { Btn, useSzeroki, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, useP, zl, type Data, type Zlecenie } from './ui.tsx';
 import { dniTemu, doZrobienia, dzien, imie, kwota, type Krok } from '../lib/dzis.ts';
 import { FILTRY, KROKI, krokZlecenia, pasuje, stanZlecenia, termin, wFiltrze, zakonczone, type Filtr, type Stan } from '../lib/zlecenia.ts';
 
 const nazwisko = (z: Zlecenie) => z.client_name || `Zlecenie nr ${z.nr}`;
 const duza = (t: string) => t ? t[0].toUpperCase() + t.slice(1) : t;
-
-/** Czy obok listy mieści się karta (układ na komputer). */
-function useSzeroki() {
-  const [s, setS] = useState(false);
-  useEffect(() => { const m = matchMedia('(min-width:1001px)'), f = () => setS(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
-  return s;
-}
 
 function Wiersz({ s, wybrany, flash }: { s: Stan; wybrany: boolean; flash: boolean }) {
   const { go } = useP();
@@ -219,11 +212,11 @@ function KartaZlecenia({ s, d }: { s: Stan; d: Data }) {
 
     <div className="dz-reszta">
       {!ogr && <Zwin tytul="Oferta" zawsze n={z.historia_ofert.length > 1 ? z.historia_ofert.length : undefined} dopisek={wazna ? `${wazna.brutto ? zl(wazna.brutto, false) + ', ' : ''}${STATUS_OFERTY[wazna.status]}` : 'jeszcze nie ma'}><OfertyZlecenia z={z} /></Zwin>}
-      {(!ogr || z.zdjecia + z.opisy > 0) && <Zwin tytul="Zdjęcia i notatki" zawsze n={z.zdjecia + z.opisy}><div className="zl-w">
+      {(rola !== 'zaklad' || z.zdjecia + z.opisy > 0) && <Zwin tytul="Zdjęcia i notatki" zawsze n={z.zdjecia + z.opisy}><div className="zl-w">
         {karta?.zdjecia.length ? <div className="sec"><h3>Zdjęcia z pomiaru</h3>
           <Galeria urls={karta.zdjecia} />
           {!ogr && <p className="meta mt6">{karta.zdjecia_ukryte ? 'Zakład i monter nie widzą zdjęć z cenami.' : 'Zakład i monter widzą te zdjęcia.'} <button className="lnk sm" onClick={() => act('pc' + z.id, 'pomiar-ceny', { order_id: z.id, z_cenami: !karta.zdjecia_ukryte }, { ok: 'Zapisane' })}>{karta.zdjecia_ukryte ? 'Pokaż im' : 'Ukryj'}</button></p>}</div> : null}
-        <Dokumentacja z={z} wpisy={karta?.dokumentacja ?? null} ogr={ogr} />
+        <Dokumentacja z={z} wpisy={karta?.dokumentacja ?? null} ogr={ogr} monter={rola === 'monter'} />
       </div></Zwin>}
       {!ogr && <Zwin tytul="Zadania" zawsze n={ileZadan}><div className="zl-w bez-tytulu"><ZadaniaKarty d={d} orderId={z.id} odswiez={z.updated_at} onIle={setIleZadan} /></div></Zwin>}
       {!ogr && <Zwin tytul="Dane zlecenia" zawsze dopisek={`nr ${z.nr}, od ${dataPl(z.created_at)}`}><div className="zl-w">{edit ? <form className="zl-form" onSubmit={e => e.preventDefault()}>

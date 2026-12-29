@@ -63,9 +63,11 @@ export function stanZlecenia(z: Zlecenie, d: Pick<Data, 'oferty' | 'user'>, krok
 }
 
 const bezPl = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
-/** Szukanie po nazwisku, opisie, adresie, numerze zlecenia albo kawałku telefonu; bez polskich znaków też działa. */
-export function pasuje(z: Zlecenie, q: string) {
+/** Wszystkie słowa z „q” są w tekście (bez polskich znaków też działa) albo „q” to kawałek numeru telefonu. */
+export function tekstPasuje(q: string, telefon: string | null, tekst: string) {
   const cyfry = q.replace(/\D/g, '');
-  return (cyfry.length >= 3 && !/[a-ząćęłńóśźż]/i.test(q) && (z.client_phone ?? '').replace(/\D/g, '').includes(cyfry))
-    || bezPl(q).split(/\s+/).filter(Boolean).every(w => bezPl(`${z.client_name ?? ''} ${z.title} ${z.address} ${z.nr}`).includes(w));
+  return (cyfry.length >= 3 && !/[a-ząćęłńóśźż]/i.test(q) && (telefon ?? '').replace(/\D/g, '').includes(cyfry))
+    || bezPl(q).split(/\s+/).filter(Boolean).every(w => bezPl(tekst).includes(w));
 }
+/** Szukanie zlecenia po nazwisku, opisie, adresie, numerze zlecenia albo kawałku telefonu. */
+export const pasuje = (z: Zlecenie, q: string) => tekstPasuje(q, z.client_phone, `${z.client_name ?? ''} ${z.title} ${z.address} ${z.nr}`);

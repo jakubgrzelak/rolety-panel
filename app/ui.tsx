@@ -114,3 +114,10 @@ export const ETAPY: [string, string][] = [
 ];
 export const ETAP_PL = Object.fromEntries(ETAPY);
 export const STATUS_OFERTY: Record<string, string> = { szkic: 'szkic', gotowa: 'gotowa', wyslana: 'wysłana', przyjeta: 'przyjęta', odrzucona: 'odrzucona', anulowana: 'anulowana' };
+
+/** Czy obok listy mieści się karta (układ na komputer). */
+export function useSzeroki() {
+  const [s, setS] = useState(false);
+  useEffect(() => { const m = matchMedia('(min-width:1001px)'), f = () => setS(m.matches); f(); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []);
+  return s;
+}

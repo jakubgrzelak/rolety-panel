@@ -1,7 +1,8 @@
 'use client';
-// Dokumentacja w karcie zlecenia: wpisy z bota i z panelu (zdjęcia, PDF, opisy). Zakład i monter tylko oglądają, bez wpisów z cenami.
+// Dokumentacja w karcie zlecenia: wpisy z bota i z panelu (zdjęcia, PDF, opisy). Zakład tylko ogląda, monter może też dodać zdjęcie; obaj bez wpisów z cenami.
 import { useRef, useState } from 'react';
 import { Galeria } from './galeria.tsx';
+import { Ikona } from './ikony.tsx';
 import { Btn, kiedy, useP, type Zlecenie } from './ui.tsx';
 
 export interface Wpis { id: string; opis: string; z_cenami: boolean; source: string; created_by: string; created_at: string; pliki: { id: string; url: string | null; pdf: boolean; nazwa: string }[] }
@@ -25,13 +26,14 @@ async function przygotuj(f: File) {
 }
 
 /** tylkoNowy: sam formularz (z „Dodaj”), bez listy wpisów; wywoływane po zapisie albo rezygnacji. */
-export function Dokumentacja({ z, wpisy, ogr, tylkoNowy }: { z: Pick<Zlecenie, 'id'>; wpisy: Wpis[] | null; ogr: boolean; tylkoNowy?: (zapisane: boolean) => void }) {
+export function Dokumentacja({ z, wpisy, ogr, monter, tylkoNowy }: { z: Pick<Zlecenie, 'id'>; wpisy: Wpis[] | null; ogr: boolean; monter?: boolean; tylkoNowy?: (zapisane: boolean) => void }) {
   const { act, ask } = useP();
   const [nowy, setNowy] = useState<null | { opis: string; z_cenami: boolean; pliki: File[] }>(tylkoNowy ? { opis: '', z_cenami: false, pliki: [] } : null);
   const [blad, setBlad] = useState<string | null>(null);
   const [trwa, setTrwa] = useState(false);
   const pole = useRef<HTMLInputElement>(null);
-  if (ogr && !wpisy?.length) return null;
+  const moze = !ogr || monter;
+  if (!moze && !wpisy?.length) return null;
 
   const zapisz = async () => {
     if (!nowy) return;
@@ -49,25 +51,25 @@ export function Dokumentacja({ z, wpisy, ogr, tylkoNowy }: { z: Pick<Zlecenie, '
   };
 
   const formularz = nowy && <div className="dok-nowy">
-      <textarea className="in" rows={3} placeholder="Opis (np. okno łukowe, montaż na kątownikach)" value={nowy.opis} onChange={e => setNowy({ ...nowy, opis: e.target.value })} />
       <input ref={pole} type="file" hidden multiple accept="image/*,application/pdf" onChange={e => { const f = [...(e.target.files ?? [])]; e.target.value = ''; setNowy({ ...nowy, pliki: [...nowy.pliki, ...f].slice(0, 10) }); }} />
-      <div className="row mt6"><button className="btn sm" onClick={() => pole.current?.click()}>📷 Zdjęcia lub PDF</button>
+      <div className="dok-foto"><button type="button" className="btn duzy w100" onClick={() => pole.current?.click()}><Ikona n="foto" s={20} />{ogr ? 'Zrób albo wybierz zdjęcie' : 'Zdjęcia lub PDF'}</button>
         {nowy.pliki.length > 0 && <span className="meta">wybrane: {nowy.pliki.length} <button className="lnk sm" onClick={() => setNowy({ ...nowy, pliki: [] })}>wyczyść</button></span>}</div>
-      <label className="row nowrap mt8"><input type="checkbox" checked={nowy.z_cenami} onChange={e => setNowy({ ...nowy, z_cenami: e.target.checked })} /><span>Są tu ceny (zakład i monter nie zobaczą)</span></label>
+      <textarea className="in" rows={3} aria-label="Opis" placeholder="Opis, np. okno łukowe, montaż na kątownikach" value={nowy.opis} onChange={e => setNowy({ ...nowy, opis: e.target.value })} />
+      {!ogr && <label className="row nowrap mt8"><input type="checkbox" checked={nowy.z_cenami} onChange={e => setNowy({ ...nowy, z_cenami: e.target.checked })} /><span>Są tu ceny (zakład i monter nie zobaczą)</span></label>}
       {blad && <p className="bad mt6" role="alert">{blad}</p>}
-      <div className="row mt8"><Btn k={'dok' + z.id} cls="pri" disabled={trwa || (!nowy.opis.trim() && !nowy.pliki.length)} onClick={zapisz}>Zapisz</Btn>
-        <button className="btn" disabled={trwa} onClick={() => { setNowy(null); setBlad(null); tylkoNowy?.(false); }}>Anuluj</button></div>
+      <div className="dz-para"><Btn k={'dok' + z.id} cls="duzy pri" disabled={trwa || (!nowy.opis.trim() && !nowy.pliki.length)} onClick={zapisz}>Zapisz</Btn>
+        <button type="button" className="btn duzy" disabled={trwa} onClick={() => { setNowy(null); setBlad(null); tylkoNowy?.(false); }}>Anuluj</button></div>
     </div>;
   if (tylkoNowy) return formularz;
   return <div className="sec">
     <div className="row between"><h3 className="mt0">Dokumentacja{wpisy?.length ? <span className="ccount">{wpisy.length}</span> : null}</h3>
-      {!ogr && !nowy && <button className="btn sm" onClick={() => setNowy({ opis: '', z_cenami: false, pliki: [] })}>+ Dodaj</button>}</div>
+      {moze && !nowy && <button className="btn sm" onClick={() => setNowy({ opis: '', z_cenami: false, pliki: [] })}>+ Dodaj</button>}</div>
     {formularz}
-    {!wpisy ? <span className="sk" style={{ height: 60 }} /> : !wpisy.length ? !nowy && <p className="meta">Jeszcze nic nie ma. Wyślij botowi zdjęcie z nazwiskiem klienta albo kliknij „Dodaj”.</p> :
+    {!wpisy ? <span className="sk" style={{ height: 60 }} /> : !wpisy.length ? !nowy && <p className="meta">Jeszcze nic nie ma. {ogr ? 'Kliknij „Dodaj”, żeby dołączyć zdjęcie.' : 'Wyślij botowi zdjęcie z nazwiskiem klienta albo kliknij „Dodaj”.'}</p> :
       <ul className="dok">{wpisy.map(w => <li key={w.id}>
         {w.opis && <p className="pre">{w.opis}</p>}
         {w.pliki.length > 0 && <Galeria urls={w.pliki.map(p => p.url)} nazwy={w.pliki.map(p => p.nazwa)} alt="zdjęcie z dokumentacji" />}
-        <div className="meta">{kiedy(w.created_at)} · {w.created_by.replace(/^telegram:/, '📱 ')}{w.z_cenami && ' · 🔒 zakład i monter nie widzą'}
+        <div className="meta">{kiedy(w.created_at)} · {w.created_by.replace(/^telegram:/, 'Telegram: ')}{w.z_cenami && ' · zakład i monter nie widzą'}
           {!ogr && <> · <button className="lnk sm" onClick={() => act('dc' + w.id, 'dok-ceny', { id: w.id, z_cenami: !w.z_cenami }, { ok: 'Zapisane' })}>{w.z_cenami ? 'pokaż im' : 'ukryj przed zakładem'}</button>
             {' · '}<button className="lnk sm bad" onClick={() => ask({ title: 'Usunąć ten wpis?', text: 'Zdjęcia i opis znikną na stałe.', yes: 'Usuń', bad: true, onYes: () => act('du' + w.id, 'dok-usun', { id: w.id }, { ok: 'Usunięte' }) })}>usuń</button></>}</div>
       </li>)}</ul>}
