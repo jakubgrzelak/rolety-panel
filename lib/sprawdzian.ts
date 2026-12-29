@@ -409,6 +409,40 @@ export const PRZYPADKI: Przypadek[] = [
     tekst: 'Jutro rano muszę zadzwonić do hurtowni w sprawie prowadnic.',
     sprawdz: (d) => { const o: string[] = []; akcja(d, 'zadanie', o); jest((d.dane.zadania ?? []).filter(z => z?.tytul).length <= 1, 'rozbił jedną sprawę na kilka zadań', o); jest(dzienGodz(d.dane.termin_iso ?? d.dane.zadania?.[0]?.termin_iso ?? null).startsWith('15.12'), `termin ${dzienGodz(d.dane.termin_iso) || 'brak'} zamiast 15.12`, o); return o; },
   },
+  // ---------- szybka wycena bez danych klienta ----------
+  {
+    id: 'szybka', tytul: 'Samo pytanie o cenę', rodzaj: 'glos',
+    opis: '„Ile za trzy rolety…?” – szybka wycena bez klienta, nie oferta i nie pytanie o dane.',
+    tekst: 'Ile za trzy rolety zewnętrzne sto dwadzieścia na sto pięćdziesiąt, na pilota?',
+    sprawdz: (d, k) => { const o: string[] = []; akcja(d, 'szybka_wycena', o); ile(d, 1, o); const p = d.oferta.pozycje[0]; wym(p, 120, 150, 'okna', o); jest(p?.ilosc === 3, `${p?.ilosc} szt. zamiast 3`, o); jest(kat(k, p?.produkt ?? null).includes('zewnętrzna'), 'to nie roleta zewnętrzna', o); jest(p?.dodatki.includes('naped-radio'), 'brak napędu na pilota', o); jest(!p?.tkanina, 'zgadł kolor', o); return o; },
+  },
+  {
+    id: 'szybka-zmiana', tytul: 'Pytanie o inny wariant ceny', rodzaj: 'glos',
+    opis: '„A na klawisz?” – ta sama wycena z innym napędem.',
+    tekst: 'A na klawisz?',
+    kontekst: { szybka: { pytanie: null, stan: { pozycje: [poz({ produkt: 'RZ', szer_cm: 120, wys_cm: 150, ilosc: 3, dodatki: ['naped-radio'] })], montaz: null, firma: null, rabat_pct: 0, rabat_zl: 0, vat_reczny: null } } },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'szybka_wycena', o); jest(!d.oferta.nowa, 'zaczął nową wycenę', o); ile(d, 1, o); const p = d.oferta.pozycje[0]; wym(p, 120, 150, 'okna', o); jest(p?.ilosc === 3, `${p?.ilosc} szt. zamiast 3`, o); jest(p?.dodatki.join() === 'naped-klawisz', `napęd „${p?.dodatki.join(', ')}” zamiast na klawisz`, o); return o; },
+  },
+  {
+    id: 'szybka-decyzja', tytul: 'Klient się zdecydował po cenie', rodzaj: 'glos',
+    opis: 'Po szybkiej wycenie pada nazwisko i telefon – powstaje oferta z tymi samymi oknami.',
+    tekst: 'Bierze. Anna Nowak, telefon sześćset sto dwieście.',
+    kontekst: { szybka: { pytanie: null, stan: { pozycje: [poz({ produkt: 'RZ', szer_cm: 120, wys_cm: 150, ilosc: 3, dodatki: ['naped-radio'] })], montaz: null, firma: null, rabat_pct: 0, rabat_zl: 0, vat_reczny: null } } },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 1, o); wym(d.oferta.pozycje[0], 120, 150, 'okna', o); jest(/nowak/i.test(d.oferta.klient.imie_nazwisko ?? ''), 'brak nazwiska', o); return o; },
+  },
+  {
+    id: 'szybka-przy-szkicu', tytul: 'Pytanie o cenę w otwartej ofercie', rodzaj: 'glos',
+    opis: 'Trwa wycena Kowalskiego: „ile wyjdzie z dziesięcioma procentami rabatu?” dotyczy jego oferty.',
+    tekst: 'A ile mu wyjdzie z dziesięcioma procentami rabatu?',
+    kontekst: { szkic: oferta({ klient: KOWALSKI, pozycje: [SALON], montaz: true }) },
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'oferta', o); ile(d, 1, o); jest(d.oferta.rabat_pct === 10, `rabat ${d.oferta.rabat_pct} zamiast 10`, o); return o; },
+  },
+  {
+    id: 'szybka-szukaj', tytul: 'Odszukanie szybkiej wyceny', rodzaj: 'glos',
+    opis: '„Był ktoś po wycenę, trzy rolety…” – szuka wśród wycen bez nazwiska.',
+    tekst: 'Był tu ktoś tydzień temu po wycenę, trzy rolety sto dwadzieścia na sto pięćdziesiąt.',
+    sprawdz: (d) => { const o: string[] = []; akcja(d, 'odpowiedz', o); jest(d.zapytanie?.temat === 'szybkie_wyceny', `temat „${d.zapytanie?.temat}” zamiast szybkich wycen`, o); wym(d.oferta.pozycje[0], 120, 150, 'szukane okna', o); return o; },
+  },
 ];
 
 export interface WynikSprawdzianu { id: string; tytul: string; ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[]; koszt?: number | null }

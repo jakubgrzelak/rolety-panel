@@ -6,6 +6,7 @@ import { useZmienEtap, Btn, TZ, dzis, godz, useP, ETAP_PL, STATUS_OFERTY, nrOfer
 
 const dzien = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: TZ });
 const jutro = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
+const wczoraj = () => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
 const zaTydzien = () => { const d = new Date(); d.setDate(d.getDate() + 7); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
 const krotko = (iso: string) => {
   const d = dzien(iso);
@@ -67,6 +68,26 @@ function WierszOferty({ o, d }: { o: Oferta; d: Data }) {
         {o.status !== 'szkic' && <span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span>}</div>
     </div>
   </li>;
+}
+
+/** Szybkie wyceny bez danych klienta: do odszukania, gdy ktoś wróci. Nic tu nie czeka na szefa, więc spokojny wygląd, bez licznika w nagłówku panelu. */
+function SzybkieWyceny({ d }: { d: Data }) {
+  const { act, go } = useP();
+  const [wszystkie, setWszystkie] = useState(false);
+  const lista = wszystkie ? d.szybkie : d.szybkie.slice(0, 3);
+  const data = (iso: string) => new Date(iso).toLocaleDateString('pl-PL', { timeZone: TZ, day: '2-digit', month: '2-digit' });
+  const kiedyBylo = (iso: string) => dzien(iso) === dzis() ? `dziś ${godz(iso)}` : dzien(iso) === wczoraj() ? `wczoraj ${godz(iso)}` : data(iso);
+  return <Sekcja tytul="Szybkie wyceny" n={d.szybkie.length}>
+    {lista.map(s => <li key={s.id} className="dz-row sw">
+      <div className="grow">
+        {s.opis.map((o, i) => <div key={i}><b>{o.tytul}</b>{o.szczegoly && <div className="meta">{o.szczegoly}</div>}</div>)}
+        <div className="meta">{kiedyBylo(s.wyceniona_at)}, zniknie {data(s.zniknie_at)}</div>
+      </div>
+      <b className="sw-kwota">{zlote(s.brutto, false)}</b>
+      <Btn k={'sw' + s.id} cls="sm" onClick={async () => { const r = await act('sw' + s.id, 'oferta-z-szybkiej', { id: s.id }); if (r?.id) go('oferty', r.id); }}>Zrób ofertę</Btn>
+    </li>)}
+    {d.szybkie.length > 3 && <li className="sw-wiecej"><button className="lnk" aria-expanded={wszystkie} onClick={() => setWszystkie(!wszystkie)}>{wszystkie ? 'Pokaż mniej' : `Pokaż wszystkie (${d.szybkie.length})`}</button></li>}
+  </Sekcja>;
 }
 
 function Sekcja({ tytul, n, pusto, children, akcent }: { tytul: string; n: number; pusto?: string; children: React.ReactNode; akcent?: string }) {
@@ -150,6 +171,7 @@ export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
   const sOferty = wszystko && <>
     <Sekcja tytul="Szkice ofert" n={szkice.length} akcent="a-warn">{szkice.map(o => <WierszOferty key={o.id} o={o} d={d} />)}</Sekcja>
     <Sekcja tytul="Oferty do wysłania klientowi" n={doWyslania.length}>{doWyslania.map(o => <WierszOferty key={o.id} o={o} d={d} />)}</Sekcja>
+    <SzybkieWyceny d={d} />
   </>;
 
   const sMaterial = wszystko && <Sekcja tytul="Do zamówienia materiału" n={doZamowienia.length} akcent="a-warn">

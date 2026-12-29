@@ -21,6 +21,8 @@ import { kodProduktu, type Pozycja } from './wycena.ts';
 import { KOMENDA } from './komendy.ts';
 import { dwaRazy, pilnuj, sprawdzCzas, type Straz } from './straznik.ts';
 import { dopnijSpoznione, obsluzDokumentacje, przyciskDokumentacji } from './dokumentacja-bot.ts';
+import { obsluzSzybka, przyciskSzybkiej, znajdzSzybkie } from './szybka-bot.ts';
+import { ostatniaSzybka, pasujaOkna, policzSzybka, type StanSzybkiej, type Szybka } from './szybka.ts';
 import { odpowiedz, STATUSY_PYTANIA, TEMATY, type Zapytanie } from './odpowiedzi.ts';
 
 // ---------- branża i słownictwo ----------
@@ -31,13 +33,14 @@ export const SLOWNIK = 'roleta dzień-noc, roleta w kasecie, wolnowisząca, plis
 const SYSTEM = `Jesteś asystentem w firmie (${BRANZA}). Piszą do Ciebie szef i osoby jeżdżące na pomiary: transkrypcje głosówek, tekst albo zdjęcia z podpisem.
 Wybierz JEDNĄ akcję:
 - oferta: wszystko, co dotyczy wyceny dla klienta: wymiary okien, produkty, tkaniny, kolory, dane klienta, montaż, rabat, poprawki do otwartej oferty. Gdy jest OTWARTA OFERTA, nowa wiadomość prawie zawsze ją uzupełnia lub poprawia.
+- szybka_wycena: ktoś pyta tylko o cenę i nie ma danych klienta („ile za 3 rolety zewnętrzne 120 na 150, radiowe”, „ile by kosztowała moskitiera 80 na 120”, „jest klient, chce tylko wiedzieć ile”). Wypełnij pole oferta tak jak przy ofercie, klient pusty. Gdy wiadomość zmienia OSTATNIĄ SZYBKĄ WYCENĘ („a radiowe?”, „a cztery sztuki?”, odpowiedź na jej pytanie): nowa=false i PEŁNY stan po zmianie; inaczej nowa=true. Padło nazwisko albo telefon klienta, klient się zdecydował lub wiadomość dotyczy OTWARTEJ OFERTY („ile wyjdzie z napędem radiowym?”): akcja oferta. Nie pytaj o klienta, kolor ani montaż.
 ${KLUCZE_AKCJI.map(k => `- ${k}: ${AKCJE[k].opis}`).join('\n')}
 - otworz_oferte: sięgnięcie po ofertę, która JUŻ JEST w systemie, a nie jest otwarta w rozmowie. dane.operacja: popraw = zmiana w ofercie konkretnego klienta („w ofercie Kowalskiego dodaj rabat 5%”), dokoncz = powrót do szkicu („wróć do wyceny Nowaka”), kopia = nowa oferta na wzór innej („zrób Nowakowi taką samą jak Kowalskiemu”), pdf = przysłanie pliku jeszcze raz („wyślij mi ofertę Kowalskiego”). Podaj nr_oferty albo kogo (przy kopii: czyja oferta jest wzorem). Samych zmian nie wpisuj: zapytam o nie w następnym kroku.
 - odpowiedz: PYTANIE o dane firmy, nic do zmiany („co mamy dziś”, „jakie mam pomiary jutro”, „zadania na poniedziałek”, „co mają monterzy w tym tygodniu”, „ile wyszła oferta Kowalskiego”, „na jakim etapie Nowak”, „telefon do Wiśniewskiej”, „które oferty czekają”, „ile zleceń w tym miesiącu”). Wypełnij pole zapytanie; dane i oferta zostaw puste. Nie odpowiadaj sam: liczby i listy poda kod z bazy.
 - pytanie: gdy naprawdę nie wiadomo, o co chodzi.
 Gdy szef mówi, że klient przyjął / odrzucił ofertę, albo że materiał zamówiony, w produkcji, gotowe do montażu, zamontowane: wybierz akcję status (nie notatkę) i wpisz numer z list poniżej (dopasuj po kliencie; gdy nie ma ani klienta, ani numeru, weź najnowszą sprawę z OSTATNICH SPRAW i nie dopytuj).
 Kilka niezależnych spraw do zrobienia w jednej wiadomości („zamówić materiał, pojechać na firmę, zlecić wypłatę”): akcja zadanie, każda sprawa osobno w dane.zadania (krótki tytuł zaczynający się od czasownika, szczegóły w opis, termin osobno dla każdej; gdy termin padł raz dla wszystkich, wpisz go każdej). dane.tytul = krótkie podsumowanie. Każda czynność z innym celem to osobne zadanie, także połączona „i” („odwiedzić biuro i zlecić wypłatę” = dwa zadania). Razem zostaje tylko dojazd z celem tej samej wizyty („pojechać i zamontować”, „pojechać zobaczyć, co się dzieje”). W razie wątpliwości rozdziel: łatwiej usunąć zbędne zadanie niż rozdzielać jedno. Jedna sprawa = pusta lista zadania.
-Pytanie o dane („co…?”, „jakie…?”, „ile…?”, „kiedy…?”, „pokaż…”, „na jakim etapie…?”) to akcja odpowiedz, także gdy jest OTWARTA OFERTA. Daty w zapytanie: dziś/jutro/poniedziałek → konkretny dzień YYYY-MM-DD; „ten tydzień” = dziś do niedzieli; „przyszły tydzień” = pon–niedz; „ten miesiąc” = od 1. dnia do dziś. Dopytanie o coś z OSTATNICH SPRAW („a ta od Nowaka?”, „pokaż drugie”) = odpowiedz z klientem / numerem z tej listy i szczegoly=true.
+Pytanie o dane („co…?”, „jakie…?”, „ile…?”, „kiedy…?”, „pokaż…”, „na jakim etapie…?”) to akcja odpowiedz, także gdy jest OTWARTA OFERTA. Pytanie o cenę produktu („ile za…”, „ile kosztuje…”) to nie pytanie o dane: szybka_wycena. Szukanie dawnej wyceny bez nazwiska („był ktoś po wycenę, 3 rolety 120 na 150”, „pokaż szybkie wyceny”) = odpowiedz, temat szybkie_wyceny, a podane okna wpisz w oferta.pozycje (tylko to, co padło). Daty w zapytanie: dziś/jutro/poniedziałek → konkretny dzień YYYY-MM-DD; „ten tydzień” = dziś do niedzieli; „przyszły tydzień” = pon–niedz; „ten miesiąc” = od 1. dnia do dziś. Dopytanie o coś z OSTATNICH SPRAW („a ta od Nowaka?”, „pokaż drugie”) = odpowiedz z klientem / numerem z tej listy i szczegoly=true.
 Polecenie dla kogoś z ZESPOŁU („Marek, zajmij się dziś priorytetowo zleceniem Kowalskiego”, „niech monter zadzwoni do Nowaka”): akcja zadanie, dla = imię z listy ZESPÓŁ (albo rola), tytuł bez imienia („Zająć się zleceniem Kowalskiego”), termin podany albo pusty (= dziś), pilne=true przy „priorytetowo / pilne / na już”, nr_zlecenia gdy chodzi o klienta z listy ZLECENIA. Polecenie dla całego działu („zakład ma…”, „niech monterzy…”, „wszyscy na zakładzie”) = dla: "zakład" / "monterzy" / "biuro" (jedno wspólne zadanie). Gdy imię pasuje do kilku osób z listy, wybierz akcję pytanie i dopytaj, o kogo chodzi. Przy kilku zadaniach dla różnych osób wpisz dla każdemu osobno.
 Nowy klient dzwoni / pyta o rolety / trzeba umówić pomiar u kogoś, kogo nie ma na liście ZLECENIA: akcja zapytanie (termin_iso = termin pomiaru). Umówienie lub przełożenie pomiaru albo montażu u klienta z listy ZLECENIA: akcja termin.
 Odwołanie pomiaru albo montażu u konkretnego klienta („anuluj montaż u Mazura”) to nie poprawka otwartej oferty: akcja termin, operacja=odwolaj.
@@ -97,12 +100,12 @@ const SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['akcja', 'podsumowanie', 'pytanie', 'polaczono_z_poprzednia', 'korekta', 'z_cenami', 'dane', 'oferta', 'zapytanie'],
   properties: {
-    akcja: { type: 'string', enum: ['oferta', ...KLUCZE_AKCJI, 'otworz_oferte', 'odpowiedz', 'pytanie'] },
+    akcja: { type: 'string', enum: ['oferta', 'szybka_wycena', ...KLUCZE_AKCJI, 'otworz_oferte', 'odpowiedz', 'pytanie'] },
     zapytanie: {
       type: 'object', additionalProperties: false, description: 'Tylko dla akcji odpowiedz (pytanie o dane firmy). Inaczej puste ("", 0, false).',
       required: ['temat', 'od', 'do', 'kto', 'klient', 'nr', 'status', 'szczegoly'],
       properties: {
-        temat: { type: 'string', enum: ['', ...TEMATY], description: 'plan = co mamy w dzień/okres (pomiary+montaże+zadania); pomiary; montaze; zadania; oferty; zlecenia (etap, terminy); klient (telefon, adres, historia); podsumowanie (liczby za okres); dokumentacja (pokaż zdjęcia, pliki i opisy zlecenia; klient albo nr)' },
+        temat: { type: 'string', enum: ['', ...TEMATY], description: 'plan = co mamy w dzień/okres (pomiary+montaże+zadania); pomiary; montaze; zadania; oferty; zlecenia (etap, terminy); klient (telefon, adres, historia); podsumowanie (liczby za okres); dokumentacja (pokaż zdjęcia, pliki i opisy zlecenia; klient albo nr); szybkie_wyceny (dawne wyceny bez nazwiska)' },
         od: { type: 'string', description: 'Pierwszy dzień YYYY-MM-DD albo "" (domyślnie dziś)' },
         do: { type: 'string', description: 'Ostatni dzień YYYY-MM-DD albo "" (= ten sam co od)' },
         kto: { type: 'string', description: 'Osoba z ZESPOŁU, dział (zakład / monterzy / biuro) albo "ja" (pytający). "" = wszyscy' },
@@ -153,7 +156,7 @@ const SCHEMA = {
       },
     },
     oferta: {
-      type: 'object', additionalProperties: false, description: 'Dla akcji oferta: pełny stan oferty. Dla innych akcji: pusta lista pozycji i puste pola ("", 0).',
+      type: 'object', additionalProperties: false, description: 'Dla akcji oferta i szybka_wycena: pełny stan. Dla tematu szybkie_wyceny: szukane okna. Dla innych akcji: pusta lista pozycji i puste pola ("", 0).',
       required: ['nowa', 'klient', 'pozycje', 'montaz', 'rabat_pct', 'rabat_zl', 'razem_zl', 'vat_pct', 'wazna_dni', 'uwagi'],
       properties: {
         nowa: { type: 'boolean' }, klient: KLIENT,
@@ -183,6 +186,8 @@ const POMOC = `Jestem asystentem do wycen i spraw firmy. Na pomiarze nagraj gło
 „Kowalski, Lipowa 5, tel. 600 100 200. Salon dwie rolety zewnętrzne 120 na 150, antracyt, na klawisz. Kuchnia moskitiera okienna LUX 80 na 120, biała.”
 Możesz dosyłać kolejne głosówki i zdjęcia (np. kartkę z wymiarami): wszystko trafi do jednej oferty. Dopytam o brakujące rzeczy, a potem pokażę wycenę do zatwierdzenia.
 Zmiany w wycenie po prostu mów: „opuść mu 200 zł”, „zrób za 3000”, „ta moskitiera za 250”, „to na firmę”, „VAT 23 na tej ofercie”.
+
+Ktoś pyta tylko o cenę? Napisz np. „ile za 3 rolety zewnętrzne 120 na 150, radiowe”. Policzę od razu, bez danych klienta, a gdy się zdecyduje, zrobisz z tego ofertę jednym przyciskiem.
 
 Inne przykłady:
 • „W ofercie Kowalskiego dodaj rabat 5%”, „wyślij mi ofertę Nowaka”, „zrób Nowakowi taką samą jak Kowalskiemu”
@@ -288,7 +293,16 @@ async function komenda(ctx: ChatCtx, tekst: string, replyTo: number): Promise<bo
   if (KOMENDA.pomoc.test(tekst)) { await send(chatId, POMOC); return true; }
   if (KOMENDA.zatwierdz.test(tekst)) { await zatwierdzOstatnie(ctx, replyTo); return true; }
   if (KOMENDA.anuluj.test(tekst)) {
-    await q('delete from telegram_pending where chat_id = $1', [chatId]);
+    const pominiete = await q('delete from telegram_pending where chat_id = $1 returning chat_id', [chatId]);
+    // ostatnio rozmawialiśmy o szybkiej wycenie: „anuluj” dotyczy jej, a nie starszego szkicu oferty
+    const sz = pominiete.length ? null : await szybkaNaWierzchu(ctx);
+    if (sz) {
+      await q('delete from szybkie_wyceny where id = $1 and offer_id is null', [sz.id]);
+      if (sz.tg_message_id) await bezPrzyciskow(chatId, Number(sz.tg_message_id));
+      const s = await otwartySzkic(chatId);
+      await send(chatId, `Dobrze, kasuję szybką wycenę.${s ? ` Oferta${s.klient.imie_nazwisko ? ` dla: ${s.klient.imie_nazwisko}` : ''} nadal jest otwarta.` : ''}`, { replyTo });
+      return true;
+    }
     const [o] = await q<{ id: string }>(`update offers set status = 'anulowana', status_at = now(), chat_id = null where chat_id = $1 and status = 'szkic' returning id`, [chatId]);
     if (o) await audit(pool, ctx.org_id, actor(ctx), 'Anulowano szkic oferty', { id: o.id });
     await send(chatId, o ? 'Dobrze, szkic oferty skasowany. Możesz zacząć nową wycenę.' : 'Dobrze, pomijam niedokończoną sprawę.', { replyTo });
@@ -308,6 +322,12 @@ async function komenda(ctx: ChatCtx, tekst: string, replyTo: number): Promise<bo
   return false;
 }
 
+/** Szybka wycena, jeśli to o niej była mowa ostatnio, a nie o otwartym szkicu oferty. */
+async function szybkaNaWierzchu(ctx: ChatCtx) {
+  const sz = await ostatniaSzybka(ctx.org_id, ctx.chat_id), s = sz && await otwartySzkic(ctx.chat_id);
+  return sz && (!s || new Date(sz.ruszona_at) > new Date(s.updated_at)) ? sz : null;
+}
+
 /** „Zatwierdź” słowem: to, co bot pokazał ostatnio (propozycja z ostatniej godziny albo otwarta wycena). */
 async function zatwierdzOstatnie(ctx: ChatCtx, replyTo: number) {
   const [p] = await q<{ id: string; action: string; created_at: Date }>(`select id, action, created_at from proposals where org_id = $1 and chat_id = $2 and status = 'czeka' and created_at > now() - interval '1 hour' order by created_at desc limit 1`, [ctx.org_id, ctx.chat_id]);
@@ -316,6 +336,7 @@ async function zatwierdzOstatnie(ctx: ChatCtx, replyTo: number) {
     if (p.action === 'dokumentacja') return void await send(ctx.chat_id, 'Najpierw wybierz zlecenie przyciskiem wyżej albo napisz nazwisko klienta.', { replyTo });
     return void await rozstrzygnij(ctx, p.id, true);
   }
+  if (await szybkaNaWierzchu(ctx)) return void await send(ctx.chat_id, 'To tylko szybka wycena. Jeśli klient się zdecydował, naciśnij pod nią „Zrób z tego ofertę” albo podaj jego nazwisko i telefon.', { replyTo });
   if (!s) return void await send(ctx.chat_id, 'Nie mam nic do zatwierdzenia.', { replyTo });
   // cennik mógł się zmienić od ostatniego podglądu: nie zatwierdzamy kwoty, której szef nie widział
   const przed = s.wyliczenie?.brutto;
@@ -374,6 +395,7 @@ export interface KontekstAI {
   ostatnieSprawy: { kiedy: string; co: string }[];
   zespol?: { name: string; role: string }[];
   zadania?: { title: string; dzien: string; kto: string | null }[];
+  szybka?: Pick<Szybka, 'stan' | 'pytanie'> | null;
 }
 const ROLA_AI: Record<string, string> = { wlasciciel: 'szef', biuro: 'biuro', zaklad: 'zakład', monter: 'monter' };
 const montazAI = (m: boolean | null | undefined) => m === true ? 'tak' : m === false ? 'nie' : '';
@@ -382,6 +404,7 @@ const stanAI = (o: Oferta) => JSON.stringify({
   klient: klientAI(o.klient), pozycje: o.pozycje.map(({ cena_reczna, cena_brutto, razem_m2, napedow, ...p }) => ({ ...p, razem_m2: razem_m2 ?? 0, napedow: napedow ?? 0, cena_zl: cena_brutto ?? 0 })), montaz: montazAI(o.montaz),
   rabat_pct: Number(o.rabat_pct), rabat_zl: Number(o.rabat_zl ?? 0), ...(o.cena_koncowa != null && { razem_zl: Number(o.cena_koncowa) }), ...(o.vat_reczny != null && { vat_pct: String(Number(o.vat_reczny)) }), ...(o.wazna_dni && { wazna_dni: o.wazna_dni }), uwagi: o.uwagi,
 });
+const stanSzybkiejAI = (s: StanSzybkiej) => stanAI({ ...s, klient: { firma: s.firma }, uwagi: '' } as unknown as Oferta);
 export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, teraz = terazDlaAI()) {
   const { szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, klienci } = k;
   return [
@@ -391,6 +414,7 @@ export function tekstDlaAI(k: KontekstAI, w: { tekst: string; rodzaj: string }, 
     klienci.length ? `OSTATNI KLIENCI:\n${klienci.map(k => `- ${[k.name, k.phone, k.address, k.firma && 'firma'].filter(Boolean).join(', ')}`).join('\n')}` : null,
     szkic && `OTWARTA OFERTA (stan do uzupełnienia):\n${stanAI(szkic)}`,
     szkic?.rozmowa.length && `DOTYCHCZASOWA ROZMOWA O TEJ OFERCIE:\n${szkic.rozmowa.slice(-8).map(r => `${r.kto === 'bot' ? 'Ty' : 'Szef'}: ${r.tekst}`).join('\n')}`,
+    k.szybka && `OSTATNIA SZYBKA WYCENA (bez klienta):\n${stanSzybkiejAI(k.szybka.stan)}${k.szybka.pytanie ? `\nTwoje pytanie do niej: ${k.szybka.pytanie}` : ''}`,
     ostatnieSprawy.length && `OSTATNIE SPRAWY W TEJ ROZMOWIE (najnowsza pierwsza). Wiadomość bez nazwiska i numeru dotyczy najnowszej z nich:\n${ostatnieSprawy.map(r => `- ${r.kiedy} ${r.co}`).join('\n')}`,
     otwarte.length && `OTWARTE OFERTY (do akcji status):\n${otwarte.map(o => `- oferta nr ${o.nr}: ${o.klient || 'bez klienta'}, status ${o.status}${o.zl ? `, zlecenie nr ${o.zl} (${o.etap})` : ''}`).join('\n')}`,
     zlecenia.length && `ZLECENIA W TOKU:\n${zlecenia.map(z => `- zlecenie nr ${z.nr}: ${z.name ?? ''} ${z.title}, etap ${z.stage}${z.pomiar ? `, pomiar ${z.pomiar}` : ''}${z.montaz ? `, montaż ${z.montaz}` : ''}`).join('\n')}`,
@@ -459,6 +483,8 @@ async function przetworz(ctx: ChatCtx, w: Wejscie, poOtwarciu = false): Promise<
   const katalog = await wczytajKatalog(ctx.org_id, undefined, []);   // AI nie dostaje cen, więc bez siatek
   const klienci = await q<{ name: string; phone: string; address: string; firma: boolean }>(`select name, phone, address, firma from clients where org_id = $1 order by updated_at desc limit 25`, [ctx.org_id]);
 
+  const ostatniaSz = await ostatniaSzybka(ctx.org_id, ctx.chat_id);
+
   const tresc: Tresc[] = [];
   for (const id of (pend?.photo_ids ?? []).slice(-2)) {
     const f = await readFile(ctx.org_id, id);
@@ -468,7 +494,7 @@ async function przetworz(ctx: ChatCtx, w: Wejscie, poOtwarciu = false): Promise<
   const zespol = await q<{ name: string; role: string }>(`select coalesce(nullif(name, ''), email) as name, role from users where org_id = $1 order by name`, [ctx.org_id]);
   const zadania = await q<{ id: string; title: string; dzien: string; kto: string | null }>(`select t.id, t.title, to_char(t.day, 'YYYY-MM-DD') dzien, coalesce(nullif(u.name, ''), u.email, t.assignee_role) kto
       from tasks t left join users u on u.id = t.assignee_id where t.org_id = $1 and t.done_at is null and t.dismissed_at is null order by t.day, t.created_at limit 30`, [ctx.org_id]);
-  tresc.push({ type: 'text', text: tekstDlaAI({ od: ctx.name || ctx.tg_name, klienci, szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, zespol, zadania }, w) });
+  tresc.push({ type: 'text', text: tekstDlaAI({ od: ctx.name || ctx.tg_name, klienci, szkic, pend, ostatnia, otwarte, zlecenia, ostatnieSprawy, zespol, zadania, szybka: ostatniaSz }, w) });
 
   const { dane: d, model, przeliczone } = await zapytajAI(katalogDlaAI(katalog), tresc);
   sprawdzCzas(w.straz);   // szef dostał już „wyślij jeszcze raz”: bez podwójnych ofert
@@ -478,16 +504,41 @@ async function przetworz(ctx: ChatCtx, w: Wejscie, poOtwarciu = false): Promise<
   if (d.z_cenami && w.zdjecia.length) await q(`update files set z_cenami = true where org_id = $1 and id = any($2::uuid[])`, [ctx.org_id, w.zdjecia.map(z => z.id)]);
   for (const p of d.oferta?.pozycje ?? []) p.produkt = kodProduktu(katalog, p.produkt);
 
+  if (d.akcja === 'szybka_wycena') {
+    if (d.pytanie && !d.oferta.pozycje.length) return dopytaj(ctx, w, d.pytanie, w.tekst, []);
+    await q('delete from telegram_pending where chat_id = $1', [ctx.chat_id]);
+    return obsluzSzybka(ctx, stanSzybkiej(d.oferta), d.oferta.nowa, { messageId: w.messageId, dopisek: uwagaWymiarow(w) });
+  }
+  if (d.akcja === 'odpowiedz' && d.zapytanie?.temat === 'szybkie_wyceny') return znajdzSzybkie(ctx, d.oferta.pozycje, d.zapytanie.od, d.zapytanie.do, w.messageId);
   if (d.akcja === 'odpowiedz' && d.zapytanie?.temat) return odpowiedzNaPytanie(ctx, d.zapytanie, w);
   if (d.akcja === 'otworz_oferte') {
     // oferta już otwarta, a AI nadal nie widzi, co w niej zmienić: pokazujemy ją i pytamy
     if (poOtwarciu) { if (szkic) await pokazSzkic(ctx, szkic, w.messageId, null, '✏️ Napisz albo nagraj, co zmienić.'); return; }
     return otworzOferte(ctx, d, w);
   }
-  if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);
+  if (d.akcja === 'oferta' || (d.akcja === 'pytanie' && szkic)) {
+    if (!szkic && ostatniaSz && d.akcja === 'oferta' && !d.korekta) await zdecydowalSie(ctx, ostatniaSz, d.oferta);
+    return obsluzOferte(ctx, szkic, d, w, d.korekta && ostatnia ? ostatnia : null);
+  }
   if (d.akcja === 'dokumentacja' && d.dane.kogo && !d.dane.klient.imie_nazwisko) d.dane.klient = { ...d.dane.klient, imie_nazwisko: d.dane.kogo };
   if (d.akcja === 'dokumentacja') return obsluzDokumentacje(ctx, d, model, w);
   return obsluzAkcje(ctx, pend, d, w, model, zadania);
+}
+
+// ---------- szybka wycena: cena bez danych klienta (lib/szybka-bot.ts) ----------
+const naPozycje = (p: StanOferty['pozycje']): Pozycja[] => p.map(({ cena_zl, ...x }) => ({ ...x, dodatki: x.dodatki ?? [], ...(cena_zl && cena_zl > 0 ? { cena_brutto: cena_zl } : {}) }));
+const stanSzybkiej = (o: StanOferty): StanSzybkiej => ({
+  pozycje: naPozycje(o.pozycje), montaz: o.montaz, firma: o.klient.firma ?? null, vat_reczny: o.vat_pct && o.vat_pct !== 'auto' ? Number(o.vat_pct) : null,
+  rabat_pct: o.rabat_pct != null && o.rabat_pct >= 0 && o.rabat_pct <= 50 ? o.rabat_pct : 0, rabat_zl: Math.max(0, o.rabat_zl ?? 0),
+});
+/** „Bierze, Anna Nowak, 600…” zamiast przycisku: ta sama wycena staje się ofertą, z kolorem i montażem, które pokazaliśmy w cenie. */
+async function zdecydowalSie(ctx: ChatCtx, s: Szybka, o: StanOferty) {
+  if (s.brutto == null || o.pozycje.length !== s.stan.pozycje.length || !pasujaOkna(o.pozycje, s.stan.pozycje)) return;
+  const katalog = await wczytajKatalog(ctx.org_id, undefined, s.stan.pozycje.flatMap(p => p.produkt ?? []));   // z cenami: od nich zależy dobrany kolor
+  const pelny = policzSzybka(katalog, s.stan, 8).stan;
+  o.pozycje = o.pozycje.map(x => ({ ...x, tkanina: x.tkanina ?? pelny.pozycje.find(p => pasujaOkna([x], [p]))?.tkanina ?? null }));
+  o.montaz ??= pelny.montaz;
+  await q('delete from szybkie_wyceny where id = $1 and offer_id is null', [s.id]);
 }
 
 // ---------- pytanie o dane: odpowiedź od razu, z bazy ----------
@@ -641,9 +692,10 @@ async function obsluzOferte(ctx: ChatCtx, szkic: Oferta | null, d: OdpAI, w: Wej
     o.rozmowa.push({ kto: 'bot', rodzaj: 'pytanie', tekst: pytanie, at: new Date().toISOString() });
     await q(`update offers set pytanie = $2, rozmowa = $3 where id = $1`, [o.id, pytanie, JSON.stringify(o.rozmowa)]);
     const ile = o.pozycje.length ? `Mam już ${o.pozycje.length} ${o.pozycje.length === 1 ? 'pozycję' : o.pozycje.length < 5 ? 'pozycje' : 'pozycji'}${o.klient.imie_nazwisko ? ` dla: ${esc(o.klient.imie_nazwisko)}` : ''}.` : '';
-    const przyciskiMontaz: Button[][] | undefined = /montażem/.test(pytanie) ? [[{ text: '🔧 Z montażem', callback_data: `of:mz1:${o.id}` }, { text: 'Bez montażu', callback_data: `of:mz0:${o.id}` }]] : undefined;
+    const przyciskiPytania: Button[][] | undefined = /montażem/.test(pytanie) ? [[{ text: '🔧 Z montażem', callback_data: `of:mz1:${o.id}` }, { text: 'Bez montażu', callback_data: `of:mz0:${o.id}` }]]
+      : /^Dla kogo/.test(pytanie) && !o.order_id && o.pozycje.length ? [[{ text: '💬 Tylko cena, bez klienta', callback_data: `of:sz:${o.id}` }]] : undefined;
     await send(ctx.chat_id, [ile, dopiety, uwagaWymiarow(w), `❓ ${esc(pytanie)}`, w.rodzaj === 'glos' ? `\n<i>Usłyszałem: „${esc(jednaLinia(w.tekst).slice(0, 300))}”</i>` : null].filter(Boolean).join('\n'),
-      { html: true, replyTo: w.messageId, buttons: przyciskiMontaz });
+      { html: true, replyTo: w.messageId, buttons: przyciskiPytania });
     return;
   }
   await q(`update offers set pytanie = null where id = $1`, [o.id]);
@@ -739,6 +791,7 @@ async function obsluzPrzycisk(cb: any) {
   const parts = String(cb.data ?? '').split(':');
   if (!ctx) return answerCallback(cb.id, 'Nieznana akcja');
   if (parts[0] === 'dk') return przyciskDokumentacji(ctx, cb, parts[1], parts[2], parts[3]);
+  if (parts[0] === 'sw') return przyciskSzybkiej(ctx, cb, parts[1], parts[2]);
   if (parts[0] === 'of') return przyciskOferty(ctx, cb, parts[1], parts[2]);
   if (parts[0] === 'st' || parts[0] === 'et') return przyciskKroku(ctx, cb, parts[0], parts[1], parts[2]);
   const [op, id] = parts;
@@ -784,6 +837,13 @@ async function przyciskOferty(ctx: ChatCtx, cb: any, op: string, id: string) {
     } else if (op === 'fix') {
       await answerCallback(cb.id);
       await send(ctx.chat_id, '✏️ Napisz albo nagraj, co zmienić (np. „w kuchni jednak antracyt”, „opuść 200 zł”, „sypialnia 3 sztuki”). Potem pokażę nową wycenę.');
+    } else if (op === 'sz') {
+      // bot wziął samo pytanie o cenę za ofertę: szkic znika, zostaje szybka wycena
+      if (o.klient.imie_nazwisko || o.klient.telefon || o.order_id) return answerCallback(cb.id, 'Ta oferta ma już klienta');
+      await answerCallback(cb.id);
+      await ustawStatusOferty(ctx.org_id, who, id, 'anulowana');
+      await bezPrzyciskow(ctx.chat_id, Number(cb.message.message_id));
+      await obsluzSzybka(ctx, { pozycje: o.pozycje, montaz: o.montaz, firma: o.klient.firma ?? null, rabat_pct: o.rabat_pct, rabat_zl: o.rabat_zl, vat_reczny: o.vat_reczny }, true, { messageId: Number(cb.message.message_id) });
     } else if (op === 'fi1' || op === 'fi0') {
       await answerCallback(cb.id, op === 'fi1' ? 'Firma' : 'Osoba prywatna');
       await q(`update offers set klient = klient || $2::jsonb, rozmowa = rozmowa || $3::jsonb, updated_at = now() where id = $1`,
