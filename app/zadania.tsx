@@ -15,13 +15,14 @@ export function Powiazanie({ t, bezOfert }: { t: Task; bezOfert?: boolean }) {
 }
 
 /** Sekcja „Zadania” w karcie zlecenia albo oferty: lista z odhaczaniem + szybkie dodanie (z terminem), od razu podpięte. */
-export function ZadaniaKarty({ d, orderId, offerId, odswiez }: { d: Data; orderId?: string | null; offerId?: string | null; odswiez?: unknown }) {
+export function ZadaniaKarty({ d, orderId, offerId, odswiez, onIle }: { d: Data; orderId?: string | null; offerId?: string | null; odswiez?: unknown; onIle?: (otwarte: number) => void }) {
   const { act } = useP();
   const [lista, setLista] = useState<Task[] | null>(null);
   const [f, setF] = useState({ title: '', day: dzis(), kto: '', pilne: false });
   const klucz = orderId ? { order_id: orderId } : { offer_id: offerId };
   const wczytaj = useCallback(() => api('zadania-dla', klucz).then(setLista).catch(() => setLista([])), [orderId, offerId]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { wczytaj(); }, [wczytaj, odswiez]);
+  useEffect(() => { if (lista) onIle?.(lista.filter(t => !t.done_at).length); }, [lista, onIle]);
   const k = 'zk' + (orderId ?? offerId);
   const dzialy = (['zaklad', 'monter', 'biuro'] as const).filter(r => d.ludzie.some(l => l.role === r));
   const dlaKogo = (t: Task) => t.assignee_role ? DZIAL[t.assignee_role] ?? t.assignee_role : t.assignee_id === d.user.id ? 'mnie' : t.assignee_name;

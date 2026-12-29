@@ -5,18 +5,16 @@ import { ETAP_PL, useP, type Data, type Zlecenie } from './ui.tsx';
 import { Ikona, type NazwaIkony } from './ikony.tsx';
 import { ZadanieForm } from './zadania.tsx';
 import { Dokumentacja } from './dokumentacja.tsx';
+import { pasuje } from '../lib/zlecenia.ts';
 
 /** Duży wiersz z ikoną: menu „Dodaj” i ekran „Więcej”. */
 export function Pozycja({ i, t, o, ile, onClick }: { i: NazwaIkony; t: string; o: string; ile?: number; onClick: () => void }) {
   return <button type="button" className="duza-poz" onClick={onClick}><span className="kwadrat"><Ikona n={i} s={24} /></span><span className="opis"><b>{t}</b><small>{o}</small></span>{ile ? <span className="ile">{ile}</span> : null}<Ikona n="dalej" s={18} /></button>;
 }
 
-const bezPl = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
 function WybierzZlecenie({ d, onWybor }: { d: Data; onWybor: (z: Zlecenie) => void }) {
   const [q, setQ] = useState('');
-  const slowa = bezPl(q).split(/\s+/).filter(Boolean), cyfry = q.replace(/\D/g, '');
-  const lista = d.zlecenia.filter(z => z.stage !== 'anulowane' && (q || z.stage !== 'zamontowane'))
-    .filter(z => (cyfry.length >= 3 && (z.client_phone ?? '').replace(/\D/g, '').includes(cyfry)) || slowa.every(w => bezPl(`${z.client_name ?? ''} ${z.title} ${z.address} ${z.nr}`).includes(w)));
+  const lista = d.zlecenia.filter(z => z.stage !== 'anulowane' && (q || z.stage !== 'zamontowane') && pasuje(z, q));
   return <>
     <input className="in szukaj-duze" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Nazwisko, telefon, adres" aria-label="Szukaj zlecenia" />
     {!lista.length ? <p className="meta">Nikogo takiego nie ma na liście.</p> : <ul className="wybor">{lista.slice(0, 30).map(z =>

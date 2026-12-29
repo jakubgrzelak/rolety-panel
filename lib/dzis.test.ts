@@ -26,10 +26,10 @@ test('po pomiarze: bez oferty trafia do zrobienia, z ofertą jest odhaczony', ()
 
 test('wysłana oferta: przypomina tylko, dopóki zadanie reguły jest otwarte', () => {
   const o = of({ status: 'wyslana' }), t = { id: 't', auto_key: 'oferta-bez-odp:o1', done_at: null };
-  const [k] = lista([zl({ stage: 'wycena' })], [o], [t]);
+  const [k] = lista([zl({ stage: 'wycena', oferty: [{ status: 'wyslana' }] })], [o], [t]);
   assert.equal(k.rodzaj, 'odpowiedz'); assert.equal(k.zadanie, 't');
   assert.equal(k.tekst.replace(/[\u00a0\u202f]/g, ' '), 'Oferta 1 940 zł wysłana 4 dni temu. Brak odpowiedzi.');
-  assert.equal(lista([zl({ stage: 'wycena' })], [o], [{ ...t, done_at: '2026-12-29' }]).length, 0);
+  assert.equal(lista([zl({ stage: 'wycena', oferty: [{ status: 'wyslana' }] })], [o], [{ ...t, done_at: '2026-12-29' }]).length, 0);
 });
 
 test('szkic: policzony do wysłania, z pytaniem bota albo pusty do dokończenia, także bez zlecenia', () => {
