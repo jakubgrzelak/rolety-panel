@@ -1,10 +1,13 @@
 'use client';
-// Szkielet panelu: nagłówek z liczbami, zakładki, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
+// Szkielet panelu: nagłówek, menu, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
 // Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Btn, Spin, P, PoleLiczba, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, zl, type Act, type Ask, type Data, type Gwarancja, type Proposal, type Tab, type Task } from './ui.tsx';
+import { Btn, Spin, P, PoleLiczba, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, type Act, type Ask, type Data, type Gwarancja, type Proposal, type Tab, type Task } from './ui.tsx';
 import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
-import { Dzis } from './dzis.tsx';
+import { Dzis, Powitanie } from './dzis.tsx';
+import { Ikona, type NazwaIkony } from './ikony.tsx';
+import { Dodaj, Powiadomienia, Pozycja } from './dodaj.tsx';
+import { imie } from '../lib/dzis.ts';
 import { Znak } from './logo.tsx';
 import { Galeria } from './galeria.tsx';
 import { DZIAL, Powiazanie, ZadanieForm } from './zadania.tsx';
@@ -28,14 +31,13 @@ function AskBox({ a, close }: { a: Ask; close: () => void }) {
 
 function Skeleton() {
   return <div>
-    <header className="top"><div className="bar"><div className="wm"><span className="sk" style={{ width: 160, height: 22 }} /></div></div>
-      <div className="kpis">{[...Array(6)].map((_, i) => <div key={i} className="kpi"><b className="sk" style={{ width: 34, height: 26 }} /><span className="sk" style={{ width: 90, height: 12 }} /></div>)}</div></header>
-    <nav className="tabs">{[...Array(4)].map((_, i) => <span key={i} className="tab"><span className="sk" style={{ width: 70, height: 14 }} /></span>)}</nav>
+    <header className="top"><Znak size={36} /><span className="sk" style={{ width: 180, height: 22 }} /></header>
     <main className="main"><div className="card pad"><span className="sk" style={{ height: 120 }} /></div></main>
   </div>;
 }
 
-const IKONA: Partial<Record<Tab, string>> = { dzis: '📅', zlecenia: '🪟', klienci: '👤', zadania: '✅', cennik: '💰', propozycje: '📥', zespol: '👥', ustawienia: '⚙️' };
+const TYTUL: Record<Tab, string> = { dzis: 'Dziś', zlecenia: 'Zlecenia', oferty: 'Oferta', klienci: 'Klienci', zadania: 'Zadania', cennik: 'Cenniki', propozycje: 'Do zatwierdzenia', zespol: 'Zespół', ustawienia: 'Ustawienia', wiecej: 'Więcej' };
+const POD_WIECEJ: Tab[] = ['cennik', 'propozycje', 'zespol', 'ustawienia'];
 
 // ---------- panel ----------
 export default function Panel() {
@@ -51,7 +53,8 @@ export default function Panel() {
   const epoch = useRef(0);        // zmienia się przy każdej akcji: starsze odpowiedzi odpytywania są wyrzucane
   const inflight = useRef(0);
 
-  const [wiecej, setWiecej] = useState(false);
+  const [dodaj, setDodaj] = useState(false);
+  const zamknijDodaj = useCallback(() => setDodaj(false), []);
   const niezapisane = useRef(false);
   const tu = useRef('#dzis');       // aktualne miejsce; „skad” w historii = miejsce, z którego przyszliśmy
 
@@ -59,7 +62,6 @@ export default function Panel() {
   const go = useCallback((t: Tab, id?: string) => {
     const cel = `#${t}${id ? '/' + id : ''}`;
     const idz = () => {
-      setWiecej(false);
       if (cel === tu.current) return;
       const skad = tu.current;
       tu.current = cel; setTab(t); setSel(id ?? null);
@@ -80,7 +82,7 @@ export default function Panel() {
         const [t, id] = cel.slice(1).split('/');
         return go(t as Tab, id);
       }
-      tu.current = cel; setWiecej(false); setAsk(null);
+      tu.current = cel; setDodaj(false); setAsk(null);
       const [t, id] = cel.slice(1).split('/');
       setTab(t as Tab); setSel(id || null);
     };
@@ -163,20 +165,10 @@ export default function Panel() {
   }, [load]);
 
   if (!data) return <Skeleton />;
-  const czeka = data.proposals.filter(p => p.status === 'czeka');
-  const dzisiaj = data.tasks.filter(t => !t.done_at && t.day <= dzis());
-  const alerty = data.alerts.filter(a => !a.seen_at);
-  const szkice = data.oferty.filter(o => o.status === 'szkic');
-  const bezOdp = data.oferty.filter(o => ['gotowa', 'wyslana'].includes(o.status));
-  const wToku = data.zlecenia.filter(z => !['zamontowane', 'anulowane'].includes(z.stage));
-  const doMontazu = data.zlecenia.filter(z => z.stage === 'gotowe_do_montazu');
+  const czeka = data.proposals.filter(p => p.status === 'czeka').length;
   const live = fresh.fails < 2;
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
-  const tabs = (ogr ? [['dzis', 'Dziś', 0, ''], ['zlecenia', 'Zlecenia', 0, '']] : [
-    ['dzis', 'Dziś', dzisiaj.length, ''], ['zadania', 'Zadania', 0, ''], ['zlecenia', 'Zlecenia', szkice.length, 'w'], ['klienci', 'Klienci', 0, ''],
-    ['cennik', 'Cennik', 0, ''], ...(czeka.length || tab === 'propozycje' ? [['propozycje', 'Do zatwierdzenia', czeka.length, 'w']] : []),
-    ...(data.owner ? [['zespol', 'Zespół', 0, '']] : []), ['ustawienia', 'Ustawienia', 0, ''],
-  ]) as [Tab, string, number, string][];
+  const wolno: Tab[] = ogr ? ['dzis', 'zlecenia'] : ['dzis', 'zlecenia', 'oferty', 'zadania', 'klienci', 'cennik', 'propozycje', 'ustawienia', 'wiecej', ...(data.owner ? ['zespol' as const] : [])];
   // oferta nie ma już swojej zakładki: otwiera się jako strona w obrębie zleceń (#oferty/<id>)
   const wyloguj = async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; };
   const przelacz = (org_id: string) => {
@@ -184,61 +176,74 @@ export default function Panel() {
     if (niezapisane.current) setAsk({ title: 'Masz niezapisane zmiany w ofercie', text: 'Jeśli przełączysz firmę teraz, zmiany przepadną.', yes: 'Przełącz bez zapisu', no: 'Zostań', bad: true, onYes: idz });
     else idz();
   };
-  // telefon: na dole tylko to, czego używa się co chwilę; reszta pod „Więcej”
-  const naDole = tabs.filter(([k]) => ['dzis', 'zlecenia', 'klienci'].includes(k)), reszta = tabs.filter(([k]) => !['dzis', 'zlecenia', 'klienci'].includes(k));
-  const widoczna = tab === 'oferty' && !ogr ? 'oferty' : tabs.some(([k]) => k === tab) ? tab : 'dzis';
+  const widoczna: Tab = wolno.includes(tab) ? tab : 'dzis';
+  /** Pozycja menu, w której jesteśmy. Zadania na telefonie są pod „Więcej”, na komputerze mają swoje miejsce. */
+  const wMenu = (k: Tab, tel: boolean) => k === widoczna || (k === 'zlecenia' && widoczna === 'oferty') || (k === 'wiecej' && (POD_WIECEJ.includes(widoczna) || (tel && widoczna === 'zadania')));
+  const MENU: [Tab, NazwaIkony][] = ogr ? [['dzis', 'dzis'], ['zlecenia', 'okno']] : [['dzis', 'dzis'], ['zlecenia', 'okno'], ['zadania', 'ok'], ['klienci', 'osoba'], ['wiecej', 'menu']];
+  const nazwaMenu = (k: Tab) => k === 'zlecenia' && data.user.role === 'monter' ? 'Montaże' : TYTUL[k];
+  const przyciskMenu = ([k, i]: [Tab, NazwaIkony]) => <button key={k} aria-current={wMenu(k, true) ? 'page' : undefined} onClick={() => go(k)}><Ikona n={i} s={24} />{nazwaMenu(k)}</button>;
+  const telMenu = MENU.filter(([k]) => k !== 'zadania');
+  const nazwaFirmy = data.firmy.length > 1
+    ? <select className="firma" aria-label="Firma" value={data.user.org_id} onChange={e => przelacz(e.target.value)}>{data.firmy.map(f => <option key={f.org_id} value={f.org_id}>{f.name}</option>)}</select>
+    : <span>{data.settings.firm_name || data.user.org}</span>;
+  const podstrona = POD_WIECEJ.includes(widoczna) || widoczna === 'zadania';
 
   return (
     <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel, niezapisane }}>
       <header className="top">
-        <div className="bar">
-          <div className="wm"><Znak /><span className="nm">{data.firmy.length > 1
-            ? <select className="firma" aria-label="Firma" value={data.user.org_id} onChange={e => przelacz(e.target.value)}>{data.firmy.map(f => <option key={f.org_id} value={f.org_id}>{f.name}</option>)}</select>
-            : data.settings.firm_name || data.user.org}<small>panel firmy</small></span></div>
-          {data.settings.test_mode && <span className="tag">TRYB TESTOWY</span>}
-          <div className="conn">
-            <span className="ci live"><span className={'dot sm' + (live ? ' pulse' : ' off')} />{live ? 'na żywo' : 'brak połączenia'}</span>
-            {alerty.length > 0 && <button className="hb" title={alerty[0].title} onClick={() => act('alerty', 'alert-widziane', {})}>🔔 {alerty.length}</button>}
-            <span className="ci">{data.user.name || data.user.email}</span>
-            <button className={'hb' + (ogr ? '' : ' hide-s')} onClick={wyloguj}>Wyloguj</button>
-          </div>
+        {podstrona ? <button className="ikb tylko-tel" aria-label="Wróć do Więcej" onClick={() => go('wiecej')}><Ikona n="wroc" /></button> : <span className="tylko-tel"><Znak size={36} /></span>}
+        <div className="tytul tylko-tel">{widoczna === 'dzis' ? <Powitanie d={data} test /> : <h1>{nazwaMenu(widoczna)}</h1>}{data.firmy.length > 1 && widoczna === 'dzis' && nazwaFirmy}</div>
+        <div className="nazwa tylko-komp"><Znak size={36} />{nazwaFirmy}</div>
+        <nav className="menu" aria-label="Menu">{MENU.map(([k]) => <button key={k} aria-current={wMenu(k, false) ? 'page' : undefined} onClick={() => go(k)}>{nazwaMenu(k)}</button>)}</nav>
+        <div className="prawo">
+          {!live && <span className="tag zle" role="status">Brak połączenia</span>}
+          {data.settings.test_mode && <span className="tag tylko-komp">Tryb testowy</span>}
+          {!ogr && <Powiadomienia d={data} />}
+          {!ogr && <button className="btn duzy pri tylko-komp" onClick={() => setDodaj(true)}><Ikona n="plus" s={20} />Dodaj</button>}
+          <span className="tylko-komp osoba">{imie(data.user.name) || data.user.email}</span>
+          {ogr && <button className="ikb" aria-label="Wyloguj" title="Wyloguj" onClick={wyloguj}><Ikona n="wyjdz" /></button>}
         </div>
-        {!ogr && <div className="kpis">
-          <button className="kpi w" onClick={() => go('dzis')}><b className="num" key={'s' + szkice.length}>{szkice.length}</b><span>wycen w toku</span></button>
-          <button className="kpi hl" onClick={() => go('dzis')}><b className="num" key={'b' + bezOdp.length}>{bezOdp.length}</b><span>ofert bez odpowiedzi</span></button>
-          <div className="kpi"><b className="num">{zl(bezOdp.reduce((s, o) => s + (o.wyliczenie?.brutto ?? 0), 0), false)}</b><span>w ofertach czekających</span></div>
-          <button className="kpi" onClick={() => go('zlecenia')}><b className="num" key={'z' + wToku.length}>{wToku.length}</b><span>zleceń w toku</span></button>
-          <button className="kpi m" onClick={() => go('zlecenia')}><b className="num" key={'m' + doMontazu.length}>{doMontazu.length}</b><span>gotowe do montażu</span></button>
-          <button className="kpi" onClick={() => go('dzis')}><b className="num" key={'d' + dzisiaj.length}>{dzisiaj.length}</b><span>zadań na dziś</span></button>
-        </div>}
       </header>
-      <nav className="tabs" role="tablist">
-        {tabs.map(([k, l, n, c]) => <button key={k} className="tab" role="tab" aria-selected={widoczna === k || (widoczna === 'oferty' && k === 'zlecenia')} onClick={() => go(k)}>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
-      </nav>
       {widoczna === 'oferty' && <Oferty d={data} flash={flash} />}
       {widoczna === 'zlecenia' && <Zlecenia d={data} flash={flash} />}
       {widoczna === 'klienci' && <Klienci d={data} />}
       {widoczna === 'cennik' && <CennikTab d={data} />}
       {widoczna === 'zadania' && <ZadaniaTab data={data} flash={flash} />}
       {!['oferty', 'zlecenia', 'klienci', 'cennik', 'zadania'].includes(widoczna) && <main className="main">
-        {widoczna === 'dzis' && <Dzis d={data} zadania={<Zadania data={data} flash={flash} />} />}
+        {widoczna === 'dzis' && <Dzis d={data} zadania={lista => <Zadania data={data} lista={lista} flash={flash} />} wierszZadania={t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />} />}
+        {widoczna === 'wiecej' && <Wiecej data={data} czeka={czeka} wyloguj={wyloguj} />}
         {widoczna === 'propozycje' && <Propozycje data={data} flash={flash} />}
         {widoczna === 'zespol' && data.owner && <Zespol data={data} />}
         {widoczna === 'ustawienia' && <Ustawienia data={data} />}
       </main>}
       <nav className="dol" aria-label="Menu">
-        {naDole.map(([k, l, n, c]) => <button key={k} aria-current={!wiecej && (widoczna === k || (widoczna === 'oferty' && k === 'zlecenia'))} onClick={() => go(k)}><i aria-hidden>{IKONA[k]}</i>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
-        {!ogr && <button aria-expanded={wiecej} aria-current={wiecej || reszta.some(([k]) => k === widoczna)} onClick={() => setWiecej(!wiecej)}><i aria-hidden>☰</i>Więcej{czeka.length > 0 && <span className="n w">{czeka.length}</span>}</button>}
+        {telMenu.slice(0, 2).map(przyciskMenu)}
+        {!ogr && <button className="plus" onClick={() => setDodaj(true)}><i><Ikona n="plus" /></i>Dodaj</button>}
+        {telMenu.slice(2).map(przyciskMenu)}
       </nav>
-      {wiecej && <><div className="chg-back dol-tlo" onClick={() => setWiecej(false)} />
-        <div className="dol-wiecej" role="dialog" aria-label="Więcej">
-          {reszta.map(([k, l, n, c]) => <button key={k} aria-current={widoczna === k} onClick={() => go(k)}><i aria-hidden>{IKONA[k]}</i>{l}{n > 0 && <span className={'n ' + c}>{n}</span>}</button>)}
-          <button onClick={wyloguj}><i aria-hidden>🚪</i>Wyloguj</button>
-        </div></>}
+      {dodaj && <Dodaj d={data} zamknij={zamknijDodaj} />}
       {ask && <AskBox a={ask} close={() => setAsk(null)} />}
       <div className={'toast' + (toast ? ' on' : '') + (toast?.bad ? ' bad' : '')} role="status">{toast?.t}</div>
     </P.Provider>
   );
+}
+
+/** „Więcej”: rzeczy używane rzadko, jako lista z opisem. */
+function Wiecej({ data, czeka, wyloguj }: { data: Data; czeka: number; wyloguj: () => void }) {
+  const { go } = useP();
+  const osob = data.team.length;
+  return <div className="wiecej">
+    <div className="grupa">
+      {czeka > 0 && <Pozycja i="czat" t="Do zatwierdzenia" o="Sprawy od bota czekają na decyzję" ile={czeka} onClick={() => go('propozycje')} />}
+      <Pozycja i="ok" t="Wszystkie zadania" o="Otwarte, zaległe i zrobione" onClick={() => go('zadania')} />
+    </div>
+    <div className="grupa">
+      <Pozycja i="ceny" t="Cenniki" o="Ceny, narzut, montaż" onClick={() => go('cennik')} />
+      <Pozycja i="ustawienia" t="Ustawienia" o={data.owner ? 'Dane na ofercie, gwarancja, Telegram' : 'Połączenie z Telegramem'} onClick={() => go('ustawienia')} />
+      {data.owner && <Pozycja i="zespol" t="Zespół" o={osob === 1 ? '1 osoba ma dostęp' : `Osoby z dostępem: ${osob}`} onClick={() => go('zespol')} />}
+    </div>
+    <button className="btn duzy w100" onClick={wyloguj}>Wyloguj</button>
+  </div>;
 }
 
 // ---------- Dziś: zadania (część zakładki „Dziś” dla właściciela i biura) ----------
@@ -302,33 +307,24 @@ function useFiltrKto(data: Data, lista: Task[]) {
   return { pasuje, chipy };
 }
 
-function Zadania({ data, flash }: { data: Data; flash: Set<string> }) {
+/** Zadania na dziś i zaległe. Filtr osób jest w zakładce Zadania. */
+function Zadania({ data, lista, flash }: { data: Data; lista: Task[]; flash: Set<string> }) {
   const { go } = useP();
-  const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
-  const { pasuje, chipy } = useFiltrKto(data, data.tasks);
-  const widoczne = data.tasks.filter(t => ogr || pasuje(t));
-  const naDzis = widoczne.filter(t => t.day <= dzis() && !t.done_at).length;
-  const dni = [...new Set(widoczne.filter(t => t.day > dzis()).map(t => t.day))].sort();
-  const jutro = new Date(Date.now() + 864e5).toLocaleDateString('sv-SE', { timeZone: 'Europe/Warsaw' });
   const [wiecej, setWiecej] = useState(false);
-  const LIMIT = 8;
-  const naDzisLista = widoczne.filter(t => t.day <= dzis());
-  return (
-    <div className="card pad dz-sec zl">
-      <div className="zl-head">
-        <h3 className="h">{ogr ? 'Zadania dla Ciebie' : 'Zadania'}<span className="zl-count"> · {naDzis} na dziś</span><LicznikPilnych lista={widoczne} /></h3>
-        {!ogr && chipy}
-      </div>
+  const ogr = data.user.role === 'zaklad' || data.user.role === 'monter', LIMIT = 6;
+  // najpierw swoje i niczyje, potem cudze; w środku zostaje kolejność z serwera (pilne wyżej)
+  const cudze = (t: Task) => !!t.assignee_role || (!!t.assignee_id && t.assignee_id !== data.user.id) ? 1 : 0;
+  const naDzis = [...lista].filter(t => ogr || t.day <= dzis()).sort((a, b) => +!!a.done_at - +!!b.done_at || +!!b.pilne - +!!a.pilne || (ogr ? 0 : cudze(a) - cudze(b)));
+  const ile = naDzis.filter(t => !t.done_at).length;
+  if (ogr && !naDzis.length) return null;
+  return <section className="dz-blok"><h2>{ogr ? 'Zadania dla Ciebie' : 'Zadania'}{ile > 0 && <span>{ile}</span>}</h2>
+    <div className="card dz-zad">
+      {naDzis.length > 0 && <ul className="zl-list">{(wiecej ? naDzis : naDzis.slice(0, LIMIT)).map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul>}
+      {naDzis.length > LIMIT && <button className="dz-lnk" aria-expanded={wiecej} onClick={() => setWiecej(!wiecej)}>{wiecej ? 'Pokaż mniej' : `Pokaż jeszcze ${naDzis.length - LIMIT}`}</button>}
       {!ogr && <ZadanieForm d={data} szybki />}
-      {!widoczne.length ? <p className="meta mt8">{ogr ? 'Nikt nic Ci nie zlecił na dziś.' : 'Na dziś nic. Dodaj zadanie wyżej albo głosówką w Telegramie (np. „Marek, zajmij się dziś zleceniem Kowalskiego”).'}</p> : <>
-        <ul className="zl-list">{(wiecej ? naDzisLista : naDzisLista.slice(0, LIMIT)).map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul>
-        {naDzisLista.length > LIMIT && <button className="zl-all" style={{ margin: '8px 0 0' }} onClick={() => setWiecej(!wiecej)}>{wiecej ? 'Pokaż mniej' : `Pokaż jeszcze ${naDzisLista.length - LIMIT}`}</button>}
-        {dni.map(d => <div key={d}><div className="zl-day">{d === jutro ? 'Jutro' : krotkiDzien(d)}</div>
-          <ul className="zl-list">{widoczne.filter(t => t.day === d).map(t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />)}</ul></div>)}
-      </>}
-      {!ogr && <button className="zl-all" onClick={() => go('zadania')}>Wszystkie zadania →</button>}
+      {!ogr && <button className="dz-lnk" onClick={() => go('zadania')}>Wszystkie zadania</button>}
     </div>
-  );
+  </section>;
 }
 
 // ---------- zakładka Zadania: wszystkie otwarte + zrobione 14 dni, filtry, szukanie ----------
