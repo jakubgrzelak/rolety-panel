@@ -205,7 +205,9 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
   const [etap, setEtap] = useState<string>('w_toku');
   const [edyt, setEdyt] = useState<string | null>(null);
   const pusteZ = { name: '', phone: '', title: '', address: '', pomiar: '', kto: d.ludzie.find(l => l.role === 'wlasciciel')?.id ?? '' };
-  const [nowe, setNowe] = useState<null | typeof pusteZ>(null);
+  // formularz „Ktoś zadzwonił” ma swój adres (#zlecenia/nowe), więc otwiera go też „Dodaj” z dowolnego ekranu
+  const noweOtwarte = sel === 'nowe' && !ogr;
+  const [nowe, setNowe] = useState(pusteZ);
   const lista = d.zlecenia.filter(z => etap === 'w_toku' ? !['zamontowane', 'anulowane'].includes(z.stage) : z.stage === etap);
   const ile = (s: string) => d.zlecenia.filter(z => z.stage === s).length;
   const imie = (id: string | null) => d.ludzie.find(l => l.id === id)?.name;
@@ -228,9 +230,9 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
       {rola === 'monter' && ile('zamontowane') > 0 && <button className="chip" aria-pressed={etap === 'zamontowane'} onClick={() => setEtap('zamontowane')}>Zamontowane<span className="ccount">{ile('zamontowane')}</span></button>}
       {ile('anulowane') > 0 && <button className="chip" aria-pressed={etap === 'anulowane'} onClick={() => setEtap('anulowane')}>Anulowane<span className="ccount">{ile('anulowane')}</span></button>}
       <span className="sp" />
-      {!ogr && <button className="btn pri" onClick={() => setNowe(pusteZ)}>+ Nowe zapytanie</button>}
+      {!ogr && <button className="btn pri" onClick={() => go('zlecenia', 'nowe')}>+ Nowe zapytanie</button>}
     </div>
-    {nowe && <div className="card pad mb10">
+    {noweOtwarte && <div className="card pad mb10">
       <h3 className="mt0">Nowe zapytanie</h3>
       <div className="g2"><input className="in" placeholder="Klient: imię i nazwisko" value={nowe.name} onChange={e => setNowe({ ...nowe, name: e.target.value })} />
         <input className="in" placeholder="Telefon" inputMode="tel" value={nowe.phone} onChange={e => setNowe({ ...nowe, phone: e.target.value })} /></div>
@@ -242,8 +244,8 @@ export function Zlecenia({ d, flash }: { d: Data; flash: Set<string> }) {
           {d.ludzie.filter(l => ['wlasciciel', 'biuro'].includes(l.role)).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
       </div>
       {!nowe.pomiar && <p className="meta mt6">Bez terminu zapytanie trafi do „Dziś” jako „do umówienia pomiaru”.</p>}
-      <div className="row mt8"><Btn k="zl-nowe" cls="pri" onClick={async () => { if (await act('zl-nowe', 'zlecenie-nowe', { title: nowe.title, address: nowe.address, klient: { imie_nazwisko: nowe.name, telefon: nowe.phone, adres: nowe.address }, pomiar_at: nowe.pomiar ? new Date(nowe.pomiar).toISOString() : null, pomiar_user: nowe.kto || null }, { ok: nowe.pomiar ? 'Zapytanie dodane, pomiar umówiony' : 'Zapytanie dodane' })) setNowe(null); }}>Dodaj</Btn>
-        <button className="btn" onClick={() => setNowe(null)}>Anuluj</button></div>
+      <div className="row mt8"><Btn k="zl-nowe" cls="pri" onClick={async () => { if (await act('zl-nowe', 'zlecenie-nowe', { title: nowe.title, address: nowe.address, klient: { imie_nazwisko: nowe.name, telefon: nowe.phone, adres: nowe.address }, pomiar_at: nowe.pomiar ? new Date(nowe.pomiar).toISOString() : null, pomiar_user: nowe.kto || null }, { ok: nowe.pomiar ? 'Zapytanie dodane, pomiar umówiony' : 'Zapytanie dodane' })) { setNowe(pusteZ); go('zlecenia'); } }}>Dodaj</Btn>
+        <button className="btn" onClick={() => { setNowe(pusteZ); go('zlecenia'); }}>Anuluj</button></div>
     </div>}
     {!ogr && <div className="etapy-pasek">{ETAPY.slice(0, 8).map(([k, l]) => <button key={k} className={'ep st-' + k} aria-pressed={etap === k} onClick={() => setEtap(etap === k ? 'w_toku' : k)}><b>{ile(k)}</b><span>{l}</span></button>)}</div>}
     {!lista.length ? <div className="card"><div className="empty"><b>Brak zleceń</b>{ogr ? 'Nic tu teraz nie ma.' : 'Zlecenie zaczyna się od zapytania albo powstaje samo po zatwierdzeniu oferty.'}</div></div> :

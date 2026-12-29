@@ -103,7 +103,7 @@ export function ZadanieForm({ d, t, onDone, szybki }: { d: Data; t?: Task; onDon
       ...(t ? { id: t.id, starts_at: t.starts_at, duration_min: t.duration_min } : {}), title: f.title, note: f.note, day: f.day, pilne: f.pilne,
       assignee_id: rola ? null : f.kto || null, assignee_role: rola, order_id: f.dot.order_id ?? '', offer_id: f.dot.offer_id ?? '',
     }, { ok: t ? 'Zapisane' : 'Dodane' });
-    if (ok) { if (t) onDone?.(); else setF({ ...start(), day: f.day, kto: f.kto }); }
+    if (ok) { if (!t) setF({ ...start(), day: f.day, kto: f.kto }); onDone?.(); }
   };
   const zwin = szybki && !t && !f.title.trim();
   if (zwin) return <form className="zl-add" onSubmit={e => e.preventDefault()}>
@@ -111,7 +111,7 @@ export function ZadanieForm({ d, t, onDone, szybki }: { d: Data; t?: Task; onDon
     <input value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Dodaj zadanie…" aria-label="co zrobić" />
   </form>;
   return <form className={'zad-add' + (t ? ' edycja' : '') + (szybki && !t ? ' zl-add-open' : '')} onSubmit={e => { e.preventDefault(); zapisz(); }}>
-    <input className="in grow" autoFocus={szybki && !t} value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" aria-label="co zrobić" />
+    <input className="in grow" autoFocus={!t} value={f.title} onChange={e => setF({ ...f, title: e.target.value })} placeholder="Nowe zadanie, np. zamówić prowadnice" aria-label="co zrobić" />
     <select className="in sm auto" value={f.kto} onChange={e => setF({ ...f, kto: e.target.value })} aria-label="dla kogo">
       <option value="">dla: nikt konkretny</option>
       {dzialy.map(r => <option key={r} value={'rola:' + r}>dla: {DZIAL[r]}</option>)}
@@ -122,6 +122,6 @@ export function ZadanieForm({ d, t, onDone, szybki }: { d: Data; t?: Task; onDon
     <label className="chk"><input type="checkbox" checked={f.pilne} onChange={e => setF({ ...f, pilne: e.target.checked })} /> pilne</label>
     {t && <textarea className="in grow" rows={2} value={f.note} onChange={e => setF({ ...f, note: e.target.value })} placeholder="Szczegóły" aria-label="szczegóły" />}
     <Btn k={k} cls="pri" disabled={!f.title.trim()} onClick={zapisz}>{t ? 'Zapisz' : 'Dodaj'}</Btn>
-    {(t || szybki) && <button type="button" className="btn" onClick={() => t ? onDone?.() : setF(start())}>Anuluj</button>}
+    {(t || szybki || onDone) && <button type="button" className="btn" onClick={() => onDone ? onDone() : setF(start())}>Anuluj</button>}
   </form>;
 }

@@ -1,17 +1,14 @@
 'use client';
-// „Dziś”: pierwsza zakładka, inna dla każdej roli.
-// Właściciel: najpierw pomiary (to on jeździ), potem reszta. Biuro: wszystko. Zakład: produkcja. Monter: montaże.
+// „Dziś”: pierwszy ekran, inny dla każdej roli.
+// Szef i biuro: lista „Do zrobienia” (jedna osoba, jedno zdanie, jeden przycisk), wyjazdy, zadania; reszta zwinięta. Zakład: produkcja. Monter: montaże.
 import { useState } from 'react';
-import { useZmienEtap, Btn, TZ, dzis, godz, useP, ETAP_PL, STATUS_OFERTY, nrOferty, zl as zlote, type Data, type Oferta, type Zlecenie } from './ui.tsx';
+import { useZmienEtap, Btn, TZ, godz, useP, ETAP_PL, zl as zlote, type Data, type Oferta, type Task, type Zlecenie } from './ui.tsx';
+import { Ikona } from './ikony.tsx';
+import { dniTemu, doZrobienia, dzien, dzienPlus, imie, wyjazdy, zadaniaBezPowtorek, type Krok, type Wyjazd } from '../lib/dzis.ts';
 
-const dzien = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: TZ });
-const jutro = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
-const wczoraj = () => { const d = new Date(); d.setDate(d.getDate() - 1); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
-const zaTydzien = () => { const d = new Date(); d.setDate(d.getDate() + 7); return d.toLocaleDateString('sv-SE', { timeZone: TZ }); };
 const krotko = (iso: string) => {
   const d = dzien(iso);
-  const kiedyDzien = d === dzis() ? 'dziś' : d === jutro() ? 'jutro' : new Date(iso).toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'short', day: 'numeric', month: '2-digit' });
-  return `${kiedyDzien} ${godz(iso)}`;
+  return `${d === dzienPlus(0) ? 'dziś' : d === dzienPlus(1) ? 'jutro' : new Date(iso).toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'short', day: 'numeric', month: '2-digit' })} ${godz(iso)}`;
 };
 /** wartość dla <input type="datetime-local"> w czasie polskim */
 const doInput = (iso: string | null) => iso ? new Date(iso).toLocaleString('sv-SE', { timeZone: TZ }).slice(0, 16).replace(' ', 'T') : '';
@@ -35,161 +32,198 @@ export function TerminEdit({ z, rodzaj, d, onDone }: { z: Zlecenie; rodzaj: 'pom
   </div>;
 }
 
-function Wiersz({ z, kiedy, children, pozycje }: { z: Zlecenie; kiedy?: string | null; children?: React.ReactNode; pozycje?: boolean }) {
+const mapa = (adres: string) => `https://maps.google.com/?q=${encodeURIComponent(adres)}`;
+const dataPl = () => { const t = new Date().toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' }); return t[0].toUpperCase() + t.slice(1); };
+/** Powitanie z imieniem i data: na telefonie w nagłówku panelu, na komputerze nad listą. */
+export function Powitanie({ d, test }: { d: Data; test?: boolean }) {
+  const kto = imie(d.user.name), hej = ['zaklad', 'monter'].includes(d.user.role) ? 'Cześć' : 'Dzień dobry';
+  return <><h1>{hej}{kto ? `, ${kto}` : ''}</h1><p>{dataPl()}{test && d.settings.test_mode && <span className="tag">test</span>}</p></>;
+}
+
+/** Na telefonie „Zadzwoń”, na komputerze sam numer (stamtąd i tak nikt nie dzwoni kliknięciem). */
+const Zadzwon = ({ tel, cls = '' }: { tel: string; cls?: string }) => <a className={'btn duzy ' + cls} href={`tel:${tel}`} aria-label={`Zadzwoń: ${tel}`}><Ikona n="tel" s={20} /><span className="tylko-tel">Zadzwoń</span><span className="tylko-komp">{tel}</span></a>;
+const Prowadz = ({ adres }: { adres: string }) => <a className="btn duzy" href={mapa(adres)} target="_blank" rel="noreferrer"><Ikona n="mapa" s={20} />Prowadź</a>;
+
+function Blok({ tytul, n, children }: { tytul: string; n?: number; children: React.ReactNode }) {
+  return <section className="dz-blok"><h2>{tytul}{n ? <span>{n}</span> : null}</h2>{children}</section>;
+}
+/** Zwinięta część ekranu: widać nazwę i liczbę, treść po kliknięciu. */
+function Zwin({ tytul, n, dopisek, children }: { tytul: string; n: number; dopisek?: string; children: React.ReactNode }) {
+  if (!n) return null;
+  return <details className="card dz-zwin"><summary><span>{tytul}{dopisek && <small>{dopisek}</small>}</span><span className="ile">{n}<Ikona n="dalej" s={18} /></span></summary><div>{children}</div></details>;
+}
+const Nazwa = ({ z, o, children }: { z?: Zlecenie | null; o?: Oferta | null; children: React.ReactNode }) => {
   const { go } = useP();
-  return <li className="dz-row">
-    {kiedy !== undefined && <span className={'when' + (kiedy && dzien(kiedy) < dzis() ? ' late' : '')}>{kiedy ? krotko(kiedy) : '—'}</span>}
-    <div className="grow">
-      <button className="lnk" onClick={() => go('zlecenia', z.id)}><b>{z.client_name ?? 'Klient'}</b></button>
-      <span className="meta"> · nr {z.nr}{z.title ? ` · ${z.title}` : ''}</span>
-      <div className="kv">
-        {z.client_phone && <a href={`tel:${z.client_phone}`}>📞 {z.client_phone}</a>}
-        {z.address && <a href={`https://maps.google.com/?q=${encodeURIComponent(z.address)}`} target="_blank" rel="noreferrer">📍 {z.address}</a>}
-      </div>
-      {pozycje && z.pozycje.length > 0 && <ul className="poz">{z.pozycje.map((p, i) => <li key={i}><b>{p.ilosc}×</b> {p.nazwa}{p.opis.includes(',') ? ' – ' + p.opis.replace(/^[^,]+, ?/, '') : ''}{p.dodatki.length ? `, ${p.dodatki.join(', ').toLowerCase()}` : ''}</li>)}</ul>}
-      {children}
-    </div>
-  </li>;
-}
+  return <button className="dz-kto" onClick={() => z ? go('zlecenia', z.id) : o && go('oferty', o.id)}>{children}</button>;
+};
+const Pozycje = ({ z }: { z: Zlecenie }) => !z.pozycje.length ? null : <ul className="dz-poz">{z.pozycje.map((p, i) =>
+  <li key={i}><b>{p.ilosc} × {p.nazwa}</b>{(p.opis.includes(',') || p.dodatki.length > 0) && <span>{[p.opis.includes(',') ? p.opis.replace(/^[^,]+, ?/, '') : '', p.dodatki.join(', ').toLowerCase()].filter(Boolean).join(', ')}</span>}</li>)}</ul>;
 
-/** Oferta w „Dziś”: klient, zlecenie, kwota; klik otwiera ofertę. */
-function WierszOferty({ o, d }: { o: Oferta; d: Data }) {
-  const { go } = useP();
-  const z = o.order_id ? d.zlecenia.find(x => x.id === o.order_id) : null;
-  return <li className="dz-row">
-    <div className="grow">
-      <button className="lnk" onClick={() => go('oferty', o.id)}><b>{o.klient?.imie_nazwisko || z?.client_name || 'Klient nieznany'}</b></button>
-      <span className="meta"> · {o.nr ? `oferta ${nrOferty(o)}` : 'szkic'}{z ? ` · zlecenie nr ${z.nr}` : ''}{o.z_telegrama ? ' · z Telegrama' : ''}</span>
-      <div className="kv">
-        <span>{o.wyliczenie?.pozycje?.length ? `${o.wyliczenie.pozycje.length} poz.` : 'bez pozycji'}{o.wyliczenie?.brutto ? ` · ${zlote(o.wyliczenie.brutto, false)}` : ''}</span>
-        {o.status === 'szkic' && o.pytanie && <span className="meta">❓ {o.pytanie}</span>}
-      </div>
-      <div className="row mt6"><button className="btn sm pri" onClick={() => go('oferty', o.id)}>{o.status === 'szkic' ? 'Dokończ' : 'Otwórz'}</button>
-        {o.status !== 'szkic' && <span className={'pill os-' + o.status}>{STATUS_OFERTY[o.status]}</span>}</div>
-    </div>
-  </li>;
-}
+/** Krok zapisany przed chwilą: zostaje na swoim miejscu z „Cofnij”, dopóki ktoś nie wyjdzie z „Dziś”. */
+interface Zapisany { klucz: string; indeks: number; z: Zlecenie; cofnijNa: string; tekst: string }
 
-/** Szybkie wyceny bez danych klienta: do odszukania, gdy ktoś wróci. Nic tu nie czeka na szefa, więc spokojny wygląd, bez licznika w nagłówku panelu. */
-function SzybkieWyceny({ d }: { d: Data }) {
-  const { act, go } = useP();
-  const [wszystkie, setWszystkie] = useState(false);
-  const lista = wszystkie ? d.szybkie : d.szybkie.slice(0, 3);
-  const data = (iso: string) => new Date(iso).toLocaleDateString('pl-PL', { timeZone: TZ, day: '2-digit', month: '2-digit' });
-  const kiedyBylo = (iso: string) => dzien(iso) === dzis() ? `dziś ${godz(iso)}` : dzien(iso) === wczoraj() ? `wczoraj ${godz(iso)}` : data(iso);
-  return <Sekcja tytul="Szybkie wyceny" n={d.szybkie.length}>
-    {lista.map(s => <li key={s.id} className="dz-row sw">
-      <div className="grow">
-        {s.opis.map((o, i) => <div key={i}><b>{o.tytul}</b>{o.szczegoly && <div className="meta">{o.szczegoly}</div>}</div>)}
-        <div className="meta">{kiedyBylo(s.wyceniona_at)}, zniknie {data(s.zniknie_at)}</div>
-      </div>
-      <b className="sw-kwota">{zlote(s.brutto, false)}</b>
-      <Btn k={'sw' + s.id} cls="sm" onClick={async () => { const r = await act('sw' + s.id, 'oferta-z-szybkiej', { id: s.id }); if (r?.id) go('oferty', r.id); }}>Zrób ofertę</Btn>
-    </li>)}
-    {d.szybkie.length > 3 && <li className="sw-wiecej"><button className="lnk" aria-expanded={wszystkie} onClick={() => setWszystkie(!wszystkie)}>{wszystkie ? 'Pokaż mniej' : `Pokaż wszystkie (${d.szybkie.length})`}</button></li>}
-  </Sekcja>;
-}
-
-function Sekcja({ tytul, n, pusto, children, akcent }: { tytul: string; n: number; pusto?: string; children: React.ReactNode; akcent?: string }) {
-  if (!n && !pusto) return null;
-  return <section className={'card pad dz-sec' + (akcent ? ' ' + akcent : '')}>
-    <h3 className="h">{tytul}{n > 0 && <span className="ccount">{n}</span>}</h3>
-    {n ? <ul className="dz-list">{children}</ul> : <p className="meta">{pusto}</p>}
-  </section>;
-}
-
-export function Dzis({ d, zadania }: { d: Data; zadania: React.ReactNode }) {
-  const { act, go } = useP();
+export function Dzis({ d, zadania, wierszZadania }: { d: Data; zadania: (lista: Task[]) => React.ReactNode; wierszZadania: (t: Task) => React.ReactNode }) {
+  const { act, go, ask } = useP();
   const zmienEtap = useZmienEtap();
-  const [edyt, setEdyt] = useState<string | null>(null);
+  const [otw, setOtw] = useState<string | null>(null);        // wiersz z otwartym formularzem albo wyborem
+  const [zapisane, setZapisane] = useState<Zapisany[]>([]);
+  const [wszystkie, setWszystkie] = useState(false);
   const rola = d.user.role, ja = d.user.id;
-  const wszystko = rola === 'biuro' || rola === 'wlasciciel';
-  const dzisiaj = dzis(), tydz = zaTydzien();
-  const zl = d.zlecenia;
-  const po = (k: 'pomiar_at' | 'montaz_at') => (a: Zlecenie, b: Zlecenie) => +new Date(a[k]!) - +new Date(b[k]!);
-  const moje = (u: string | null) => rola === 'biuro' || !u || u === ja;
+  const zl = d.zlecenia, dzis = dzienPlus(0), tydz = dzienPlus(7);
+  const jutroDo = (t: Task) => t.day > dzis && !t.done_at;
+  const kto = (id: string | null) => id && id !== ja ? imie(d.ludzie.find(l => l.id === id)?.name) : '';
 
-  // pomiary
-  const pomiary = zl.filter(z => z.pomiar_at && ['zapytanie', 'pomiar'].includes(z.stage) && moje(z.pomiar_user) && !(z.oferty?.length)).sort(po('pomiar_at'));
-  const pomiaryDzis = pomiary.filter(z => dzien(z.pomiar_at!) === dzisiaj);
-  const pomiaryDalej = pomiary.filter(z => dzien(z.pomiar_at!) > dzisiaj && dzien(z.pomiar_at!) <= tydz);
-  const doWyceny = pomiary.filter(z => dzien(z.pomiar_at!) < dzisiaj);
-  const bezTerminu = zl.filter(z => z.stage === 'zapytanie' && !z.pomiar_at);
-  // montaże
-  const montaze = zl.filter(z => z.montaz_at && z.stage !== 'zamontowane' && z.stage !== 'anulowane' && (rola !== 'monter' || moje(z.montaz_user))).sort(po('montaz_at'));
-  const montazeDzis = montaze.filter(z => dzien(z.montaz_at!) <= dzisiaj);
-  const montazeDalej = montaze.filter(z => dzien(z.montaz_at!) > dzisiaj && dzien(z.montaz_at!) <= tydz);
-  const zamontowaneDzis = zl.filter(z => z.stage === 'zamontowane' && dzien(z.stage_changed_at) === dzisiaj && (rola !== 'monter' || moje(z.montaz_user)));
-  const doUmowienia = zl.filter(z => z.stage === 'gotowe_do_montazu' && !z.montaz_at);
-  // materiał: oferta przyjęta, trzeba zamówić u dostawcy
-  const doZamowienia = zl.filter(z => z.stage === 'zaakceptowana').sort((a, b) => +new Date(a.stage_changed_at) - +new Date(b.stage_changed_at));
-  // produkcja
-  const produkcja = zl.filter(z => ['material_zamowiony', 'produkcja'].includes(z.stage)).sort((a, b) => a.stage === b.stage ? +new Date(a.stage_changed_at) - +new Date(b.stage_changed_at) : a.stage === 'produkcja' ? -1 : 1);
+  const etap = async (z: Zlecenie, stage: string, klucz: string, indeks: number, tekst: string) => {
+    if (await act('e' + klucz, 'zlecenie-etap', { id: z.id, stage })) setZapisane(s => [...s.filter(x => x.klucz !== klucz), { klucz, indeks, z, cofnijNa: z.stage, tekst }]);
+  };
+  const cofnij = async (s: Zapisany) => { if (await act('c' + s.klucz, 'zlecenie-etap', { id: s.z.id, stage: s.cofnijNa }, { ok: 'Cofnięte' })) setZapisane(x => x.filter(y => y !== s)); };
+  /** Lista z wierszami zapisanymi przed chwilą wstawionymi tam, gdzie były. */
+  const zZapisanymi = <T,>(lista: T[], klucz: (t: T) => string, grupa: string) => {
+    const out: (T | Zapisany)[] = [...lista];
+    for (const s of zapisane) if (s.klucz.startsWith(grupa) && !lista.some(t => klucz(t) === s.klucz)) out.splice(Math.min(s.indeks, out.length), 0, s);
+    return out;
+  };
+  const zapis = (s: Zapisany) => <li key={s.klucz} className="dz-krok"><div className="tresc"><Nazwa z={s.z}>{s.z.client_name ?? `Zlecenie nr ${s.z.nr}`}</Nazwa></div>
+    <div className="dz-zapis" role="status"><span><Ikona n="ok" s={20} />{s.tekst}</span><Btn k={'c' + s.klucz} cls="duzy cichy" onClick={() => cofnij(s)}>Cofnij</Btn></div></li>;
 
   const zrobOferte = async (z: Zlecenie) => { const r = await act('of' + z.id, 'oferta-nowa', { client_id: z.client_id, order_id: z.id }); if (r?.id) go('oferty', r.id); };
-  const termin = (z: Zlecenie, rodzaj: 'pomiar' | 'montaz', etykieta: string) => edyt === rodzaj + z.id
-    ? <TerminEdit z={z} rodzaj={rodzaj} d={d} onDone={() => setEdyt(null)} />
-    : <button className="btn xs" onClick={() => setEdyt(rodzaj + z.id)}>{etykieta}</button>;
-  const etap = (z: Zlecenie, stage: string, label: string, cls = '') =>
-    <Btn k={'e' + stage + z.id} cls={'sm ' + cls} onClick={() => zmienEtap(z, stage, 'e' + stage + z.id)}>{label}</Btn>;
-
-  const sPomiary = wszystko && <>
-    <Sekcja tytul="Pomiary dziś" n={pomiaryDzis.length} pusto="Na dziś nie ma umówionych pomiarów." akcent="a-pomiar">
-      {pomiaryDzis.map(z => <Wiersz key={z.id} z={z} kiedy={z.pomiar_at}><div className="row mt6">
-        <Btn k={'of' + z.id} cls="pri sm" onClick={() => zrobOferte(z)}>Zrób ofertę</Btn>{termin(z, 'pomiar', 'Przełóż')}</div></Wiersz>)}
-    </Sekcja>
-    <Sekcja tytul="Do wyceny po pomiarze" n={doWyceny.length} akcent="a-warn">
-      {doWyceny.map(z => <Wiersz key={z.id} z={z} kiedy={z.pomiar_at}><div className="row mt6">
-        <Btn k={'of' + z.id} cls="pri sm" onClick={() => zrobOferte(z)}>Zrób ofertę</Btn><span className="meta">albo wyślij wymiary botowi</span></div></Wiersz>)}
-    </Sekcja>
-    <Sekcja tytul="Zapytania bez terminu pomiaru" n={bezTerminu.length} akcent="a-warn">
-      {bezTerminu.map(z => <Wiersz key={z.id} z={z}>{termin(z, 'pomiar', 'Umów pomiar')}</Wiersz>)}
-    </Sekcja>
-    <Sekcja tytul="Najbliższe pomiary (7 dni)" n={pomiaryDalej.length}>
-      {pomiaryDalej.map(z => <Wiersz key={z.id} z={z} kiedy={z.pomiar_at}>{termin(z, 'pomiar', 'Przełóż')}</Wiersz>)}
-    </Sekcja>
-  </>;
-
-  const sMontaze = (rola === 'monter' || wszystko) && <>
-    <Sekcja tytul="Montaże dziś" n={montazeDzis.length} pusto={rola === 'monter' ? 'Na dziś nie ma montaży.' : undefined} akcent="a-montaz">
-      {montazeDzis.map(z => <Wiersz key={z.id} z={z} kiedy={z.montaz_at} pozycje><div className="row mt6">
-        {z.stage === 'gotowe_do_montazu' ? etap(z, 'zamontowane', '✓ Zamontowane', 'pri') : <span className="pill">{ETAP_PL[z.stage]}</span>}{termin(z, 'montaz', 'Przełóż')}</div></Wiersz>)}
-    </Sekcja>
-    <Sekcja tytul="Gotowe – do umówienia montażu" n={doUmowienia.length} akcent="a-warn">
-      {doUmowienia.map(z => <Wiersz key={z.id} z={z} pozycje={rola === 'monter'}>{termin(z, 'montaz', 'Umów montaż')}</Wiersz>)}
-    </Sekcja>
-    <Sekcja tytul="Najbliższe montaże (7 dni)" n={montazeDalej.length}>
-      {montazeDalej.map(z => <Wiersz key={z.id} z={z} kiedy={z.montaz_at} pozycje={rola === 'monter'}>{termin(z, 'montaz', 'Przełóż')}</Wiersz>)}
-    </Sekcja>
-    <Sekcja tytul="Zamontowane dziś" n={zamontowaneDzis.length}>
-      {zamontowaneDzis.map(z => <Wiersz key={z.id} z={z}><div className="row mt6">{etap(z, 'gotowe_do_montazu', 'Cofnij, to pomyłka')}</div></Wiersz>)}
-    </Sekcja>
-  </>;
-
-  const szkice = d.oferty.filter(o => o.status === 'szkic');
-  const doWyslania = d.oferty.filter(o => o.status === 'gotowa');
-  const sOferty = wszystko && <>
-    <Sekcja tytul="Szkice ofert" n={szkice.length} akcent="a-warn">{szkice.map(o => <WierszOferty key={o.id} o={o} d={d} />)}</Sekcja>
-    <Sekcja tytul="Oferty do wysłania klientowi" n={doWyslania.length}>{doWyslania.map(o => <WierszOferty key={o.id} o={o} d={d} />)}</Sekcja>
-    <SzybkieWyceny d={d} />
-  </>;
-
-  const sMaterial = wszystko && <Sekcja tytul="Do zamówienia materiału" n={doZamowienia.length} akcent="a-warn">
-    {doZamowienia.map(z => <Wiersz key={z.id} z={z} pozycje><div className="row mt6">
-      {etap(z, 'material_zamowiony', '✓ Materiał zamówiony', 'pri')}
-      <span className="meta">przyjęta {new Date(z.stage_changed_at).toLocaleDateString('pl-PL', { timeZone: TZ, day: 'numeric', month: 'numeric' })}</span></div></Wiersz>)}
-  </Sekcja>;
-
-  const sProdukcja = (rola === 'zaklad' || wszystko) && <Sekcja tytul="Produkcja" n={produkcja.length} pusto={rola === 'zaklad' ? 'Nic nie czeka na produkcję.' : undefined}>
-    {produkcja.map(z => <Wiersz key={z.id} z={z} pozycje={rola === 'zaklad'}><div className="row mt6">
-      <span className={'pill stsel st-' + z.stage}>{ETAP_PL[z.stage]}</span>
-      {z.stage === 'material_zamowiony' && etap(z, 'produkcja', 'Zaczynamy produkcję')}
-      {etap(z, 'gotowe_do_montazu', '✓ Gotowe do montażu', 'pri')}</div></Wiersz>)}
-  </Sekcja>;
-
-  return <div className="dz">
-    <div className="row between dz-top"><h2 className="mt0">Dziś</h2>
-      <span className="meta">{new Date().toLocaleDateString('pl-PL', { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
-    {rola === 'zaklad' ? <>{zadania}{sProdukcja}</> : rola === 'monter' ? <>{zadania}{sMontaze}</> : rola === 'wlasciciel' ? <>{sPomiary}{sOferty}{zadania}{sMaterial}{sMontaze}{sProdukcja}</> : <>{zadania}{sPomiary}{sOferty}{sMaterial}{sMontaze}{sProdukcja}</>}
+  const formularz = (z: Zlecenie, rodzaj: 'pomiar' | 'montaz') => <div className="dz-form">
+    {z.client_phone && <p className="meta">Zadzwoń i ustal termin: <a href={`tel:${z.client_phone}`}><b>{z.client_phone}</b></a></p>}
+    <TerminEdit z={z} rodzaj={rodzaj} d={d} onDone={() => setOtw(null)} />
   </div>;
+  const przelacz = (k: string) => setOtw(otw === k ? null : k);
+
+  // ---------- szef i biuro ----------
+  const krok = (k: Krok, i: number) => {
+    const { z, o } = k, cls = 'duzy ' + (i === 0 ? 'pri' : 'ton'), id = 'k' + k.klucz;
+    const termin = ['umow-pomiar', 'po-pomiarze'].includes(k.rodzaj) ? 'pomiar' as const : 'montaz' as const;
+    return <li key={k.klucz} className="dz-krok">
+      <div className="tresc"><Nazwa z={z} o={o}>{k.kto}</Nazwa><p>{k.tekst}</p>
+        {k.rodzaj === 'material' && z!.pozycje.length > 0 && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>{otw === id ? 'Ukryj listę' : 'Co zamówić?'}</button>}
+        {k.rodzaj === 'odpowiedz' && k.tel && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Klient odpowiedział</button>}
+        {k.rodzaj === 'po-pomiarze' && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Pomiaru nie było, zmień termin</button>}
+        {k.rodzaj === 'montaz-zalegly' && z!.stage === 'gotowe_do_montazu' && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Nie, zmień termin</button>}
+      </div>
+      <div className="akcja">
+        {k.rodzaj === 'wyslij' && <button className={'btn ' + cls} onClick={() => go('oferty', o!.id)}>{o!.status === 'szkic' ? 'Sprawdź i wyślij' : 'Wyślij ofertę'}</button>}
+        {k.rodzaj === 'dokoncz' && <button className={'btn ' + cls} onClick={() => go('oferty', o!.id)}>Dokończ ofertę</button>}
+        {k.rodzaj === 'material' && <Btn k={'e' + k.klucz} cls={cls} onClick={() => etap(z!, 'material_zamowiony', k.klucz, i, 'Materiał zamówiony')}><Ikona n="ok" s={20} />Materiał zamówiony</Btn>}
+        {k.rodzaj === 'odpowiedz' && (k.tel ? <Zadzwon tel={k.tel} cls={i === 0 ? 'pri' : 'ton'} /> : <button className={'btn ' + cls} aria-expanded={otw === id} onClick={() => przelacz(id)}>Klient odpowiedział</button>)}
+        {k.rodzaj === 'po-pomiarze' && <Btn k={'of' + z!.id} cls={cls} onClick={() => zrobOferte(z!)}>Zrób ofertę</Btn>}
+        {(k.rodzaj === 'umow-pomiar' || k.rodzaj === 'umow-montaz') && <button className={'btn ' + cls} aria-expanded={otw === id} onClick={() => przelacz(id)}>{k.rodzaj === 'umow-pomiar' ? 'Umów pomiar' : 'Umów montaż'}</button>}
+        {k.rodzaj === 'montaz-zalegly' && (z!.stage === 'gotowe_do_montazu' ? <Btn k={'e' + k.klucz} cls={cls} onClick={() => zmienEtap(z!, 'zamontowane', 'e' + k.klucz)}><Ikona n="ok" s={20} />Zamontowane</Btn>
+          : <button className={'btn ' + cls} aria-expanded={otw === id} onClick={() => przelacz(id)}>Zmień termin</button>)}
+      </div>
+      {otw === id && (k.rodzaj === 'material' ? <div className="dz-form"><Pozycje z={z!} /></div>
+        : k.rodzaj === 'odpowiedz' ? <div className="dz-form"><p>Co powiedział klient?</p><div className="dz-odp">
+          <Btn k={'p' + o!.id} cls="duzy" onClick={async () => { if (await act('p' + o!.id, 'oferta-status', { id: o!.id, status: 'przyjeta' }, { ok: 'Oferta przyjęta. Teraz zamów materiał.' })) setOtw(null); }}>Bierze</Btn>
+          <Btn k={'t' + k.zadanie} cls="duzy" onClick={async () => { if (await act('t' + k.zadanie, 'zadanie-odhacz', { id: k.zadanie, done: true }, { ok: 'Oferta czeka dalej, niżej na tej stronie' })) setOtw(null); }}>Jeszcze myśli</Btn>
+          <Btn k={'n' + o!.id} cls="duzy" onClick={() => ask({ title: `${k.kto}: oferta odrzucona?`, text: 'Oferta zostanie w historii zlecenia.', yes: 'Tak, rezygnuje', no: 'Wróć', onYes: () => act('n' + o!.id, 'oferta-status', { id: o!.id, status: 'odrzucona' }, { ok: 'Zapisane: klient rezygnuje' }).then(r => { if (r) setOtw(null); }) })}>Rezygnuje</Btn>
+        </div></div> : formularz(z!, termin))}
+    </li>;
+  };
+
+  const wyjazd = (w: Wyjazd, i: number) => {
+    const { z } = w, id = `w${w.co}${z.id}`, inny = kto(w.user), adres = [z.address, inny && `jedzie ${inny}`].filter(Boolean).join(' · ');
+    return <li key={id + i} className="dz-wyjazd"><b className={'godz' + (w.stan === 'zrobione' ? ' po' : '')}>{godz(w.at)}</b><div>
+      <Nazwa z={z}>{w.co === 'pomiar' ? 'Pomiar' : 'Montaż'}: {z.client_name ?? `zlecenie nr ${z.nr}`}</Nazwa>
+      {adres && <p>{adres}</p>}
+      {w.stan === 'zrobione' ? <p className="dz-ok"><Ikona n="ok" s={18} />Zrobione</p> : <>
+        {w.stan === 'niegotowe' && <p className="dz-uwaga">Jeszcze niegotowe: {ETAP_PL[z.stage]}</p>}
+        <div className="dz-para">{z.client_phone && <Zadzwon tel={z.client_phone} />}{z.address && <Prowadz adres={z.address} />}</div>
+        <div className="dz-male">{w.co === 'montaz' && w.stan === 'przed' && <button className="dz-lnk" onClick={() => zmienEtap(z, 'zamontowane')}>Już zamontowane</button>}
+          <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Przełóż</button></div>
+        {otw === id && formularz(z, w.co)}</>}
+    </div></li>;
+  };
+  const prosty = (z: Zlecenie, tekst: string, akcja?: React.ReactNode) => <li key={z.id} className="dz-prosty"><div><Nazwa z={z}>{z.client_name ?? `Zlecenie nr ${z.nr}`}</Nazwa><p>{tekst}</p></div>{akcja}</li>;
+
+  const montazy = zl.filter(z => z.montaz_at && (rola !== 'monter' || !z.montaz_user || z.montaz_user === ja));
+  const najblizsze = wyjazdy(rola === 'monter' ? montazy.map(z => ({ ...z, pomiar_at: null })) : zl, dzienPlus(1), tydz);
+  const sNajblizsze = (dalsze: Task[]) => <Zwin tytul="Najbliższe dni" n={najblizsze.length + dalsze.length}>
+    <ul className="dz-lista">{najblizsze.map((w, i) => { const id = `n${w.co}${w.z.id}`, inny = kto(w.user); return <li key={id + i} className="dz-prosty pion"><div>
+      <Nazwa z={w.z}>{krotko(w.at)}, {w.co === 'pomiar' ? 'pomiar' : 'montaż'}: {w.z.client_name ?? `nr ${w.z.nr}`}</Nazwa>
+      <p>{[w.z.address, inny && `jedzie ${inny}`].filter(Boolean).join(' · ')}</p>
+      <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Przełóż</button>{otw === id && formularz(w.z, w.co)}</div></li>; })}</ul>
+    {dalsze.length > 0 && <ul className="zl-list">{dalsze.map(wierszZadania)}</ul>}
+  </Zwin>;
+  const zamontowane = zl.filter(z => z.stage === 'zamontowane' && dzien(z.stage_changed_at) === dzis && (rola !== 'monter' || !z.montaz_user || z.montaz_user === ja));
+  const sZamontowane = <Zwin tytul="Zamontowane dziś" n={zamontowane.length}><ul className="dz-lista">{zamontowane.map(z => prosty(z, z.address || z.title,
+    <Btn k={'cz' + z.id} cls="duzy cichy" onClick={() => zmienEtap(z, 'gotowe_do_montazu', 'cz' + z.id)}>Cofnij</Btn>))}</ul></Zwin>;
+
+  const produkcja = zl.filter(z => ['material_zamowiony', 'produkcja'].includes(z.stage)).sort((a, b) => a.stage === b.stage ? +new Date(a.stage_changed_at) - +new Date(b.stage_changed_at) : a.stage === 'produkcja' ? -1 : 1);
+  const powitanie = <div className="dz-hej"><Powitanie d={d} /></div>;
+
+  if (rola === 'zaklad') return <div className="dz waski">{powitanie}
+    <Blok tytul="Do zrobienia" n={produkcja.length}>{!produkcja.length && !zapisane.length ? <p className="card dz-pusto">Nic nie czeka na produkcję.</p> :
+      <ul className="dz-karty">{zZapisanymi(produkcja, z => 'gotowe:' + z.id, 'gotowe:').map((x, i) => 'klucz' in x ? zapis(x) : <li key={x.id} className="card dz-karta">
+        <div><Nazwa z={x}>{x.client_name ?? `Zlecenie nr ${x.nr}`}</Nazwa><p>Zlecenie nr {x.nr}, {x.stage === 'produkcja' ? 'produkcja zaczęta' : 'materiał zamówiony'} {dniTemu(x.stage_changed_at)}</p></div>
+        <Pozycje z={x} />
+        <Btn k={'egotowe:' + x.id} cls="duzy pri" onClick={() => etap(x, 'gotowe_do_montazu', 'gotowe:' + x.id, i, 'Zapisane, biuro już widzi')}><Ikona n="ok" />Gotowe do montażu</Btn>
+        {x.stage === 'material_zamowiony' && <Btn k={'pr' + x.id} cls="duzy" onClick={() => zmienEtap(x, 'produkcja', 'pr' + x.id)}>Zaczynamy produkcję</Btn>}
+      </li>)}</ul>}</Blok>
+    {zadania(d.tasks)}
+  </div>;
+
+  if (rola === 'monter') {
+    const naDzis = montazy.filter(z => dzien(z.montaz_at!) <= dzis && z.stage !== 'zamontowane' && z.stage !== 'anulowane').sort((a, b) => +new Date(a.montaz_at!) - +new Date(b.montaz_at!));
+    const doUmowienia = zl.filter(z => z.stage === 'gotowe_do_montazu' && !z.montaz_at);
+    return <div className="dz waski">{powitanie}
+      <Blok tytul="Montaże na dziś" n={naDzis.length}>{!naDzis.length ? <p className="card dz-pusto">Na dziś nie ma montaży.</p> : <ul className="dz-karty">{naDzis.map((z, i) => { const id = 'm' + z.id; return <li key={z.id} className="card dz-karta">
+        <div><p className={dzien(z.montaz_at!) < dzis ? 'dz-uwaga' : 'dz-kiedy'}>{dzien(z.montaz_at!) < dzis ? `Zaległy, termin był ${dniTemu(z.montaz_at!)}` : `Dziś o ${godz(z.montaz_at!)}`}</p><Nazwa z={z}>{z.client_name ?? `Zlecenie nr ${z.nr}`}</Nazwa><p>{z.address}</p></div>
+        <div className="dz-para">{z.client_phone && <Zadzwon tel={z.client_phone} />}{z.address && <Prowadz adres={z.address} />}</div>
+        <Pozycje z={z} />
+        {z.stage === 'gotowe_do_montazu' ? <Btn k={'et' + z.id} cls={'duzy ' + (i === 0 ? 'pri' : 'ton')} onClick={() => zmienEtap(z, 'zamontowane')}><Ikona n="ok" />Zamontowane</Btn> : <p className="dz-uwaga">Jeszcze niegotowe: {ETAP_PL[z.stage]}</p>}
+        <button className="btn duzy" aria-expanded={otw === id} onClick={() => przelacz(id)}>Przełóż</button>{otw === id && formularz(z, 'montaz')}
+      </li>; })}</ul>}</Blok>
+      {zadania(d.tasks)}
+      {doUmowienia.length > 0 && <Blok tytul="Umów z klientem" n={doUmowienia.length}><ul className="dz-karty">{doUmowienia.map(z => { const id = 'u' + z.id; return <li key={z.id} className="card dz-karta">
+        <div><Nazwa z={z}>{z.client_name ?? `Zlecenie nr ${z.nr}`}</Nazwa><p>{z.address}</p></div><Pozycje z={z} />
+        <div className="dz-para">{z.client_phone && <Zadzwon tel={z.client_phone} />}<button className="btn duzy ton" aria-expanded={otw === id} onClick={() => przelacz(id)}>Wpisz termin</button></div>{otw === id && formularz(z, 'montaz')}
+      </li>; })}</ul></Blok>}
+      <div className="dz-reszta">{sNajblizsze([])}{sZamontowane}</div>
+    </div>;
+  }
+
+  const kroki = doZrobienia(d), LIMIT = 8;
+  const czeka = d.proposals.filter(p => p.status === 'czeka').length;
+  const lista = zZapisanymi(kroki, k => k.klucz, 'zamow-material:');
+  const dzisiaj = wyjazdy(zl, dzis, dzis);
+  const wyslane = d.oferty.filter(o => o.status === 'wyslana' && !kroki.some(k => k.o?.id === o.id));
+  const ludzkie = zadaniaBezPowtorek(d.tasks, kroki);
+  return <div className="dz">{powitanie}
+    <div className="dz-kolumny">
+      <Blok tytul="Do zrobienia" n={kroki.length + (czeka ? 1 : 0)}>
+        {!lista.length && !czeka ? <p className="card dz-pusto"><b>Wszystko zrobione.</b> Nic na Ciebie nie czeka.</p> : <ul className="card dz-lista">
+          {czeka > 0 && <li className="dz-krok"><div className="tresc"><Nazwa>Wiadomości z Telegrama</Nazwa><p>{czeka === 1 ? 'Jedna sprawa od bota czeka na Twoje „tak”.' : `Sprawy od bota, które czekają na Twoje „tak”: ${czeka}.`}</p></div><div className="akcja"><button className="btn duzy ton" onClick={() => go('propozycje')}>Sprawdź</button></div></li>}
+          {(wszystkie ? lista : lista.slice(0, LIMIT)).map((x, i) => 'cofnijNa' in x ? zapis(x) : krok(x, i))}
+          {lista.length > LIMIT && <li className="dz-wiecej"><button className="dz-lnk" aria-expanded={wszystkie} onClick={() => setWszystkie(!wszystkie)}>{wszystkie ? 'Pokaż mniej' : `Pokaż wszystkie (${lista.length})`}</button></li>}
+        </ul>}
+      </Blok>
+      <div className="dz-bok">
+        <Blok tytul="Wyjazdy dziś" n={dzisiaj.length}>{!dzisiaj.length ? <p className="card dz-pusto">Dziś bez wyjazdów.</p> : <ul className="card dz-lista">{dzisiaj.map(wyjazd)}</ul>}</Blok>
+        {zadania(ludzkie.filter(t => !jutroDo(t)))}
+        <div className="dz-reszta">
+          {sNajblizsze(ludzkie.filter(jutroDo))}
+          <Zwin tytul="Czekamy na odpowiedź klienta" n={wyslane.length} dopisek={wyslane.length ? `razem ${zlote(wyslane.reduce((s, o) => s + (o.wyliczenie?.brutto ?? 0), 0), false)}` : ''}><ul className="dz-lista">{wyslane.map(o => <li key={o.id} className="dz-prosty"><div>
+            <button className="dz-kto" onClick={() => go('oferty', o.id)}>{o.klient?.imie_nazwisko || 'Klient bez nazwiska'}</button><p>{zlote(o.wyliczenie?.brutto, false)}, wysłana {dniTemu(o.status_at)}</p></div>
+            <button className="btn duzy" onClick={() => go('oferty', o.id)}>Otwórz</button></li>)}</ul></Zwin>
+          <Zwin tytul="W produkcji" n={produkcja.length}><ul className="dz-lista">{produkcja.map(z => prosty(z, `${z.stage === 'produkcja' ? 'Produkcja zaczęta' : 'Materiał zamówiony'} ${dniTemu(z.stage_changed_at)}`,
+            <Btn k={'g' + z.id} cls="duzy" onClick={() => zmienEtap(z, 'gotowe_do_montazu', 'g' + z.id)}>Gotowe</Btn>))}</ul></Zwin>
+          <SzybkieWyceny d={d} />
+          {sZamontowane}
+        </div>
+      </div>
+    </div>
+  </div>;
+}
+
+/** Szybkie wyceny bez danych klienta: do odszukania, gdy ktoś wróci. */
+function SzybkieWyceny({ d }: { d: Data }) {
+  const { act, go } = useP();
+  const data = (iso: string) => new Date(iso).toLocaleDateString('pl-PL', { timeZone: TZ, day: '2-digit', month: '2-digit' });
+  return <Zwin tytul="Szybkie wyceny" n={d.szybkie.length}><ul className="dz-lista">{d.szybkie.map(s => <li key={s.id} className="dz-prosty pion"><div>
+    {s.opis.map((o, i) => <div key={i}><b>{o.tytul}</b>{o.szczegoly && <p>{o.szczegoly}</p>}</div>)}
+    <p>{dzien(s.wyceniona_at) === dzienPlus(0) ? `dziś ${godz(s.wyceniona_at)}` : dniTemu(s.wyceniona_at)}, zniknie {data(s.zniknie_at)}</p></div>
+    <div className="dz-cena"><b>{zlote(s.brutto, false)}</b><Btn k={'sw' + s.id} cls="duzy" onClick={async () => { const r = await act('sw' + s.id, 'oferta-z-szybkiej', { id: s.id }); if (r?.id) go('oferty', r.id); }}>Zrób ofertę</Btn></div></li>)}</ul></Zwin>;
 }
