@@ -3,6 +3,7 @@ import { currentUser, przelaczFirme } from '@/lib/auth.ts';
 import * as svc from '@/lib/service.ts';
 import { zdecyduj, zatwierdzSzkic, odrzucSzkic } from '@/lib/asystent.ts';
 import * as rol from '@/lib/rolety.ts';
+import { ofertaZSzybkiej } from '@/lib/szybka.ts';
 import * as cen from '@/lib/cennik.ts';
 import { PRZYPADKI, sprawdzJeden } from '@/lib/sprawdzian.ts';
 import { tekstDlaKlienta } from '@/lib/oferta-pdf.ts';
@@ -65,6 +66,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'demo-telegram': owner(); await demo.telegramDemo(org, u.id, who, !!b.naDemo); break;
       // oferty
       case 'oferta-nowa': return json({ ok: true, id: await rol.nowaOferta(org, who, u.id, b) });
+      case 'oferta-z-szybkiej': return json({ ok: true, id: (await ofertaZSzybkiej(org, who, u.id, String(b.id))).id });
       case 'oferta-korekta': return json({ ok: true, id: await rol.korektaOferty(org, who, u.id, String(b.id)) });
       case 'oferta-zapisz': return json({ ok: true, wyliczenie: await rol.zapiszOferte(org, who, b) });
       case 'oferta-zatwierdz': return json({ ok: true, ...(await zatwierdzSzkic(org, who, String(b.id))) });

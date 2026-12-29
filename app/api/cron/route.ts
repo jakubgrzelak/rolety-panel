@@ -1,5 +1,6 @@
 import { handle, json } from '@/lib/api.ts';
 import { syncAutoTasks } from '@/lib/service.ts';
+import { usunStareSzybkie } from '@/lib/szybka.ts';
 import { q } from '@/lib/db.ts';
 
 // Raz dziennie (Vercel Cron, Hobby = max 1×/dzień). Vercel wysyła Authorization: Bearer CRON_SECRET.
@@ -14,6 +15,7 @@ export async function GET(req: Request) {
     }
     await q(`delete from telegram_updates where received_at < now() - interval '7 days'`);
     await q(`delete from sessions where expires_at < now()`);
+    await usunStareSzybkie();
     return json({ ok: true, zadania });
   });
 }

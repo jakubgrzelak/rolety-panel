@@ -398,10 +398,11 @@ export async function dashboard(orgId: string, role: string, userId?: string) {
   if (ograniczona(role)) {
     // zakład i monter: bez cen, ofert, klientów i propozycji z bota
     const [settings, zlecenia, ludzie, tasks] = await Promise.all([getSettings(pool, orgId), r.listZlecenia(orgId, false), listLudzie(orgId), userId ? listTasks(orgId, dzis(), { id: userId, role }) : []]);
-    return { settings, tasks, proposals: [], alerts: [], oferty: [], zlecenia, klienci: [], ludzie, owner: false };
+    return { settings, tasks, proposals: [], alerts: [], oferty: [], szybkie: [], zlecenia, klienci: [], ludzie, owner: false };
   }
-  const [settings, tasks, proposals, alerts, oferty, zlecenia, klienci, ludzie] = await Promise.all([
+  const [settings, tasks, proposals, alerts, oferty, zlecenia, klienci, ludzie, szybkie] = await Promise.all([
     getSettings(pool, orgId), listTasks(orgId), listProposals(orgId, true), listAlerts(orgId), r.listOferty(orgId), r.listZlecenia(orgId), r.listKlienci(orgId), listLudzie(orgId),
+    (await import('./szybka.ts')).listSzybkie(orgId),
   ]);
-  return { settings, tasks, proposals, alerts, oferty, zlecenia, klienci, ludzie, owner: role === 'wlasciciel' };
+  return { settings, tasks, proposals, alerts, oferty, szybkie: szybkie.map(({ id, opis, brutto, wyceniona_at, zniknie_at }) => ({ id, opis, brutto, wyceniona_at, zniknie_at })), zlecenia, klienci, ludzie, owner: role === 'wlasciciel' };
 }

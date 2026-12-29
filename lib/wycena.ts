@@ -33,7 +33,9 @@ export interface Pozycja {
 export interface OfertaWejscie { pozycje: Pozycja[]; montaz: boolean | null; rabat_pct: number; vat_pct: number;
   rabat_zl?: number;                        // rabat kwotowy brutto, po rabacie procentowym
   vat_reczny?: number | null;               // jedna stawka dla całej oferty, podana wprost; null = według produktu i klienta
-  klient: { imie_nazwisko?: string | null; telefon?: string | null; adres?: string | null; firma?: boolean | null } }
+  klient: { imie_nazwisko?: string | null; telefon?: string | null; adres?: string | null; firma?: boolean | null };
+  bez_klienta?: boolean;                    // szybka wycena: nie pytamy, dla kogo
+}
 
 export interface Kwoty { cena_jedn: number; razem: number; razem_brutto: number | null; vat?: number;
   ile?: string;                             // czego dotyczy cena_jedn, gdy nie sztuk pozycji: „46,00 m²”, „16 szt.”
@@ -338,7 +340,7 @@ export function policzOferte(k: Katalog, o: OfertaWejscie): Wyliczenie {
   const vatOferty = o.vat_pct ?? 8;
   const pozycje = o.pozycje.map((x, i) => policzPozycje(k, x, i + 1, vatOferty, !!o.klient?.firma, o.vat_reczny ?? null));
   const braki: string[] = [];
-  if (!o.klient?.imie_nazwisko && !o.klient?.telefon) braki.push('Dla kogo ta oferta (imię i nazwisko albo telefon klienta)?');
+  if (!o.bez_klienta && !o.klient?.imie_nazwisko && !o.klient?.telefon) braki.push('Dla kogo ta oferta (imię i nazwisko albo telefon klienta)?');
   if (!o.pozycje.length) braki.push('Co wyceniamy? Podaj produkt, wymiary i ilość.');
   for (const p of pozycje) braki.push(...p.braki);
   // montaż w narzucie albo liczony procentem jest zawsze, więc nie ma o co pytać; pytanie dotyczy tylko montażu za sztukę

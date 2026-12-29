@@ -11,7 +11,7 @@ import { montazWCenie, opisM2, opisRabatu } from './wycena.ts';
 import { listaWpisow } from './dokumentacja.ts';
 import { signedUrls } from './storage.ts';
 
-export const TEMATY = ['plan', 'pomiary', 'montaze', 'zadania', 'oferty', 'zlecenia', 'klient', 'podsumowanie', 'dokumentacja'] as const;
+export const TEMATY = ['plan', 'pomiary', 'montaze', 'zadania', 'oferty', 'zlecenia', 'klient', 'podsumowanie', 'dokumentacja', 'szybkie_wyceny'] as const;
 export const STATUSY_PYTANIA = ['', 'pilne', 'zalegle', 'otwarte', 'zrobione', 'czeka_na_odpowiedz', 'przyjete', 'odrzucone', 'szkic',
   'zapytanie', 'pomiar', 'wycena', 'zaakceptowana', 'material_zamowiony', 'produkcja', 'gotowe_do_montazu', 'zamontowane'] as const;
 

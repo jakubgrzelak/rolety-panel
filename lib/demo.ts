@@ -62,7 +62,7 @@ export async function resetDemo(orgId: string, actor: string) {
   if (!d) throw new UserError('Reset działa tylko dla firmy demo.');
   const id = d.org_id;
   await tx(async c => {
-    for (const t of ['offers', 'orders', 'clients', 'tasks', 'proposals', 'notes', 'alerts', 'files', 'price_lists', 'extras', 'audit_log'])
+    for (const t of ['szybkie_wyceny', 'offers', 'orders', 'clients', 'tasks', 'proposals', 'notes', 'alerts', 'files', 'price_lists', 'extras', 'audit_log'])
       await c.query(`delete from ${t} where org_id = $1`, [id]);
     await c.query(`delete from telegram_pending where chat_id in (select chat_id from telegram_chats where org_id = $1)`, [id]);
   });
