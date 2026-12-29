@@ -6,19 +6,19 @@ const TZ = 'Europe/Warsaw';
 export const dzien = (t: string | Date) => new Date(t).toLocaleDateString('sv-SE', { timeZone: TZ });
 /** Dzień „dziś + n” w Polsce, jako RRRR-MM-DD. Liczony od południa, więc zmiana czasu go nie przesunie. */
 export const dzienPlus = (n: number, teraz = new Date()) => { const d = new Date(dzien(teraz) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const godzina = (iso: string) => new Date(iso).toLocaleTimeString('pl-PL', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
+export const godzina = (iso: string) => new Date(iso).toLocaleTimeString('pl-PL', { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
 /** Ile dni kalendarzowych minęło: „dziś”, „wczoraj”, „4 dni temu”. */
 export function dniTemu(iso: string, teraz = new Date()) {
   const n = Math.round((+new Date(dzien(teraz)) - +new Date(dzien(iso))) / 864e5);
   return n <= 0 ? 'dziś' : n === 1 ? 'wczoraj' : `${n} dni temu`;
 }
-const kwota = (n: number | null | undefined) => n ? new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0, useGrouping: 'always' } as unknown as Intl.NumberFormatOptions).format(n) + ' zł' : '';
+export const kwota = (n: number | null | undefined) => n ? new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0, useGrouping: 'always' } as unknown as Intl.NumberFormatOptions).format(n) + ' zł' : '';
 const spacje = (t: string) => t.replace(/(\d)[\s\u202f]+(?=\d|zł|dni|szt)/g, '$1\u00a0');
 
-export type Rodzaj = 'wyslij' | 'dokoncz' | 'montaz-zalegly' | 'material' | 'odpowiedz' | 'po-pomiarze' | 'umow-pomiar' | 'umow-montaz';
+export type Rodzaj = 'wyslij' | 'dokoncz' | 'montaz-zalegly' | 'material' | 'odpowiedz' | 'po-pomiarze' | 'umow-pomiar' | 'umow-montaz' | 'rezygnacja';
 export interface Krok { klucz: string; rodzaj: Rodzaj; kto: string; tekst: string; z: Zlecenie | null; o: Oferta | null; tel: string | null; zadanie?: string }
 
-const KOLEJ: Rodzaj[] = ['montaz-zalegly', 'wyslij', 'dokoncz', 'material', 'odpowiedz', 'po-pomiarze', 'umow-pomiar', 'umow-montaz'];
+const KOLEJ: Rodzaj[] = ['montaz-zalegly', 'wyslij', 'dokoncz', 'material', 'odpowiedz', 'po-pomiarze', 'umow-pomiar', 'umow-montaz', 'rezygnacja'];
 const zamkniete = (z: Zlecenie) => ['zamontowane', 'anulowane'].includes(z.stage);
 
 /** Lista „Do zrobienia”. „klucz” to klucz zadania automatycznego o tej samej sprawie, żeby nie pokazać jej drugi raz w zadaniach. */
@@ -45,9 +45,15 @@ export function doZrobienia(d: Pick<Data, 'zlecenia' | 'oferty' | 'tasks' | 'use
   for (const z of d.zlecenia) {
     if (zamkniete(z)) continue;
     const mojPomiar = d.user.role !== 'wlasciciel' || !z.pomiar_user || z.pomiar_user === d.user.id;
-    if (z.stage === 'zapytanie' && !z.pomiar_at && !z.oferty?.length) dodaj('umow-pomiar', `umow-pomiar:${z.id}`, `${z.title ? z.title + '. ' : ''}Nie ma terminu pomiaru.`, z.created_at, z);
+    if (['zapytanie', 'pomiar'].includes(z.stage) && !z.pomiar_at && !z.oferty?.length) dodaj('umow-pomiar', `umow-pomiar:${z.id}`, `${z.title ? z.title + '. ' : ''}Nie ma terminu pomiaru.`, z.created_at, z);
     if (['zapytanie', 'pomiar'].includes(z.stage) && z.pomiar_at && +new Date(z.pomiar_at) < +teraz && !z.oferty?.length && mojPomiar)
       dodaj('po-pomiarze', `pomiar-bez-wyceny:${z.id}`, `Pomiar był ${dzien(z.pomiar_at) === dzis ? 'dziś o ' + godzina(z.pomiar_at) : dniTemu(z.pomiar_at, teraz)}. Trzeba zrobić ofertę.`, z.pomiar_at, z);
+    // wycena bez żadnej ważnej oferty: klient odmówił albo ofertę usunięto; bez tego sprawa utknęłaby po cichu
+    if (z.stage === 'wycena' && !z.oferty?.some(o => o.status !== 'odrzucona')) {
+      const odm = z.historia_ofert?.find(o => o.status === 'odrzucona');
+      if (odm) dodaj('rezygnacja', `rezygnacja:${z.id}`, `Klient nie wziął oferty (${dniTemu(odm.status_at, teraz)}). Zamknąć zlecenie czy zrobić nową ofertę?`, odm.status_at, z);
+      else dodaj('po-pomiarze', `bez-oferty:${z.id}`, 'Nie ma jeszcze oferty.', z.stage_changed_at, z);
+    }
     if (z.stage === 'zaakceptowana') {
       const od = d.oferty.find(o => o.order_id === z.id && o.status === 'przyjeta')?.status_at ?? z.stage_changed_at;
       dodaj('material', `zamow-material:${z.id}`, `Oferta przyjęta ${dniTemu(od, teraz)}. Trzeba zamówić materiał.`, od, z);

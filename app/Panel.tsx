@@ -3,7 +3,8 @@
 // Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Btn, Spin, P, PoleLiczba, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, type Act, type Ask, type Data, type Gwarancja, type Proposal, type Tab, type Task } from './ui.tsx';
-import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
+import { CennikTab, Klienci, Oferty } from './rolety.tsx';
+import { Zlecenia } from './zlecenia.tsx';
 import { Dzis, Powitanie } from './dzis.tsx';
 import { Ikona, type NazwaIkony } from './ikony.tsx';
 import { Dodaj, Powiadomienia, Pozycja } from './dodaj.tsx';
@@ -186,12 +187,13 @@ export default function Panel() {
   const nazwaFirmy = data.firmy.length > 1
     ? <select className="firma" aria-label="Firma" value={data.user.org_id} onChange={e => przelacz(e.target.value)}>{data.firmy.map(f => <option key={f.org_id} value={f.org_id}>{f.name}</option>)}</select>
     : <span>{data.settings.firm_name || data.user.org}</span>;
+  const karta = widoczna === 'zlecenia' && !!sel;
   const podstrona = POD_WIECEJ.includes(widoczna) || widoczna === 'zadania';
 
   return (
     <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel, niezapisane }}>
       <header className="top">
-        {podstrona ? <button className="ikb tylko-tel" aria-label="Wróć do Więcej" onClick={() => go('wiecej')}><Ikona n="wroc" /></button> : <span className="tylko-tel"><Znak size={36} /></span>}
+        {karta ? <button className="ikb tylko-tel" aria-label="Wróć do listy zleceń" onClick={() => go('zlecenia')}><Ikona n="wroc" /></button> : podstrona ? <button className="ikb tylko-tel" aria-label="Wróć do Więcej" onClick={() => go('wiecej')}><Ikona n="wroc" /></button> : <span className="tylko-tel"><Znak size={36} /></span>}
         <div className="tytul tylko-tel">{widoczna === 'dzis' ? <Powitanie d={data} test /> : <h1>{nazwaMenu(widoczna)}</h1>}{data.firmy.length > 1 && widoczna === 'dzis' && nazwaFirmy}</div>
         <div className="nazwa tylko-komp"><Znak size={36} />{nazwaFirmy}</div>
         <nav className="menu" aria-label="Menu">{MENU.map(([k]) => <button key={k} aria-current={wMenu(k, false) ? 'page' : undefined} onClick={() => go(k)}>{nazwaMenu(k)}</button>)}</nav>

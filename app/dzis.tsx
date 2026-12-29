@@ -41,29 +41,40 @@ export function Powitanie({ d, test }: { d: Data; test?: boolean }) {
 }
 
 /** Na telefonie „Zadzwoń”, na komputerze sam numer (stamtąd i tak nikt nie dzwoni kliknięciem). */
-const Zadzwon = ({ tel, cls = '' }: { tel: string; cls?: string }) => <a className={'btn duzy ' + cls} href={`tel:${tel}`} aria-label={`Zadzwoń: ${tel}`}><Ikona n="tel" s={20} /><span className="tylko-tel">Zadzwoń</span><span className="tylko-komp">{tel}</span></a>;
-const Prowadz = ({ adres }: { adres: string }) => <a className="btn duzy" href={mapa(adres)} target="_blank" rel="noreferrer"><Ikona n="mapa" s={20} />Prowadź</a>;
+export const Zadzwon = ({ tel, cls = '' }: { tel: string; cls?: string }) => <a className={'btn duzy ' + cls} href={`tel:${tel}`} aria-label={`Zadzwoń: ${tel}`}><Ikona n="tel" s={20} /><span className="tylko-tel">Zadzwoń</span><span className="tylko-komp">{tel}</span></a>;
+export const Prowadz = ({ adres }: { adres: string }) => <a className="btn duzy" href={mapa(adres)} target="_blank" rel="noreferrer"><Ikona n="mapa" s={20} />Prowadź</a>;
 
 function Blok({ tytul, n, children }: { tytul: string; n?: number; children: React.ReactNode }) {
   return <section className="dz-blok"><h2>{tytul}{n ? <span>{n}</span> : null}</h2>{children}</section>;
 }
 /** Zwinięta część ekranu: widać nazwę i liczbę, treść po kliknięciu. */
-function Zwin({ tytul, n, dopisek, children }: { tytul: string; n: number; dopisek?: string; children: React.ReactNode }) {
-  if (!n) return null;
-  return <details className="card dz-zwin"><summary><span>{tytul}{dopisek && <small>{dopisek}</small>}</span><span className="ile">{n}<Ikona n="dalej" s={18} /></span></summary><div>{children}</div></details>;
+export function Zwin({ tytul, n, dopisek, zawsze, children }: { tytul: string; n?: number; dopisek?: string; zawsze?: boolean; children: React.ReactNode }) {
+  if (!n && !zawsze) return null;
+  return <details className="card dz-zwin"><summary><span>{tytul}{dopisek && <small>{dopisek}</small>}</span><span className="ile">{n || null}<Ikona n="dalej" s={18} /></span></summary><div>{children}</div></details>;
 }
 const Nazwa = ({ z, o, children }: { z?: Zlecenie | null; o?: Oferta | null; children: React.ReactNode }) => {
   const { go } = useP();
   return <button className="dz-kto" onClick={() => z ? go('zlecenia', z.id) : o && go('oferty', o.id)}>{children}</button>;
 };
-const Pozycje = ({ z }: { z: Zlecenie }) => !z.pozycje.length ? null : <ul className="dz-poz">{z.pozycje.map((p, i) =>
+export const Pozycje = ({ z }: { z: Pick<Zlecenie, 'pozycje'> }) => !z.pozycje.length ? null : <ul className="dz-poz">{z.pozycje.map((p, i) =>
   <li key={i}><b>{p.ilosc} × {p.nazwa}</b>{(p.opis.includes(',') || p.dodatki.length > 0) && <span>{[p.opis.includes(',') ? p.opis.replace(/^[^,]+, ?/, '') : '', p.dodatki.join(', ').toLowerCase()].filter(Boolean).join(', ')}</span>}</li>)}</ul>;
+
+/** „Klient odpowiedział”: bierze, myśli albo rezygnuje. zadanie = przypomnienie o ciszy; „jeszcze myśli” je odhacza. */
+export function OdpowiedzKlienta({ o, kto, zadanie, onDone }: { o: Pick<Oferta, 'id'>; kto: string; zadanie?: string; onDone: () => void }) {
+  const { act, ask } = useP();
+  const status = async (k: string, s: string, ok: string) => { if (await act(k + o.id, 'oferta-status', { id: o.id, status: s }, { ok })) onDone(); };
+  return <div className="dz-form"><p>Co powiedział klient?</p><div className="dz-odp">
+    <Btn k={'p' + o.id} cls="duzy" onClick={() => status('p', 'przyjeta', 'Oferta przyjęta. Teraz zamów materiał.')}>Bierze</Btn>
+    {zadanie && <Btn k={'t' + zadanie} cls="duzy" onClick={async () => { if (await act('t' + zadanie, 'zadanie-odhacz', { id: zadanie, done: true }, { ok: 'Zapisane. Oferta czeka dalej.' })) onDone(); }}>Jeszcze myśli</Btn>}
+    <Btn k={'n' + o.id} cls="duzy" onClick={() => ask({ title: `${kto}: oferta odrzucona?`, text: 'Oferta zostanie w historii zlecenia.', yes: 'Tak, rezygnuje', no: 'Wróć', onYes: () => status('n', 'odrzucona', 'Zapisane: klient rezygnuje') })}>Rezygnuje</Btn>
+  </div></div>;
+}
 
 /** Krok zapisany przed chwilą: zostaje na swoim miejscu z „Cofnij”, dopóki ktoś nie wyjdzie z „Dziś”. */
 interface Zapisany { klucz: string; indeks: number; z: Zlecenie; cofnijNa: string; tekst: string }
 
 export function Dzis({ d, zadania, wierszZadania }: { d: Data; zadania: (lista: Task[]) => React.ReactNode; wierszZadania: (t: Task) => React.ReactNode }) {
-  const { act, go, ask } = useP();
+  const { act, go } = useP();
   const zmienEtap = useZmienEtap();
   const [otw, setOtw] = useState<string | null>(null);        // wiersz z otwartym formularzem albo wyborem
   const [zapisane, setZapisane] = useState<Zapisany[]>([]);
@@ -101,7 +112,7 @@ export function Dzis({ d, zadania, wierszZadania }: { d: Data; zadania: (lista: 
       <div className="tresc"><Nazwa z={z} o={o}>{k.kto}</Nazwa><p>{k.tekst}</p>
         {k.rodzaj === 'material' && z!.pozycje.length > 0 && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>{otw === id ? 'Ukryj listę' : 'Co zamówić?'}</button>}
         {k.rodzaj === 'odpowiedz' && k.tel && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Klient odpowiedział</button>}
-        {k.rodzaj === 'po-pomiarze' && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Pomiaru nie było, zmień termin</button>}
+        {k.rodzaj === 'po-pomiarze' && z!.pomiar_at && z!.stage !== 'wycena' && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Pomiaru nie było, zmień termin</button>}
         {k.rodzaj === 'montaz-zalegly' && z!.stage === 'gotowe_do_montazu' && <button className="dz-lnk" aria-expanded={otw === id} onClick={() => przelacz(id)}>Nie, zmień termin</button>}
       </div>
       <div className="akcja">
@@ -109,17 +120,14 @@ export function Dzis({ d, zadania, wierszZadania }: { d: Data; zadania: (lista: 
         {k.rodzaj === 'dokoncz' && <button className={'btn ' + cls} onClick={() => go('oferty', o!.id)}>Dokończ ofertę</button>}
         {k.rodzaj === 'material' && <Btn k={'e' + k.klucz} cls={cls} onClick={() => etap(z!, 'material_zamowiony', k.klucz, i, 'Materiał zamówiony')}><Ikona n="ok" s={20} />Materiał zamówiony</Btn>}
         {k.rodzaj === 'odpowiedz' && (k.tel ? <Zadzwon tel={k.tel} cls={i === 0 ? 'pri' : 'ton'} /> : <button className={'btn ' + cls} aria-expanded={otw === id} onClick={() => przelacz(id)}>Klient odpowiedział</button>)}
+        {k.rodzaj === 'rezygnacja' && <button className={'btn ' + cls} onClick={() => go('zlecenia', z!.id)}>Zdecyduj</button>}
         {k.rodzaj === 'po-pomiarze' && <Btn k={'of' + z!.id} cls={cls} onClick={() => zrobOferte(z!)}>Zrób ofertę</Btn>}
         {(k.rodzaj === 'umow-pomiar' || k.rodzaj === 'umow-montaz') && <button className={'btn ' + cls} aria-expanded={otw === id} onClick={() => przelacz(id)}>{k.rodzaj === 'umow-pomiar' ? 'Umów pomiar' : 'Umów montaż'}</button>}
         {k.rodzaj === 'montaz-zalegly' && (z!.stage === 'gotowe_do_montazu' ? <Btn k={'e' + k.klucz} cls={cls} onClick={() => zmienEtap(z!, 'zamontowane', 'e' + k.klucz)}><Ikona n="ok" s={20} />Zamontowane</Btn>
           : <button className={'btn ' + cls} aria-expanded={otw === id} onClick={() => przelacz(id)}>Zmień termin</button>)}
       </div>
       {otw === id && (k.rodzaj === 'material' ? <div className="dz-form"><Pozycje z={z!} /></div>
-        : k.rodzaj === 'odpowiedz' ? <div className="dz-form"><p>Co powiedział klient?</p><div className="dz-odp">
-          <Btn k={'p' + o!.id} cls="duzy" onClick={async () => { if (await act('p' + o!.id, 'oferta-status', { id: o!.id, status: 'przyjeta' }, { ok: 'Oferta przyjęta. Teraz zamów materiał.' })) setOtw(null); }}>Bierze</Btn>
-          <Btn k={'t' + k.zadanie} cls="duzy" onClick={async () => { if (await act('t' + k.zadanie, 'zadanie-odhacz', { id: k.zadanie, done: true }, { ok: 'Oferta czeka dalej, niżej na tej stronie' })) setOtw(null); }}>Jeszcze myśli</Btn>
-          <Btn k={'n' + o!.id} cls="duzy" onClick={() => ask({ title: `${k.kto}: oferta odrzucona?`, text: 'Oferta zostanie w historii zlecenia.', yes: 'Tak, rezygnuje', no: 'Wróć', onYes: () => act('n' + o!.id, 'oferta-status', { id: o!.id, status: 'odrzucona' }, { ok: 'Zapisane: klient rezygnuje' }).then(r => { if (r) setOtw(null); }) })}>Rezygnuje</Btn>
-        </div></div> : formularz(z!, termin))}
+        : k.rodzaj === 'odpowiedz' ? <OdpowiedzKlienta o={o!} kto={k.kto} zadanie={k.zadanie} onDone={() => setOtw(null)} /> : formularz(z!, termin))}
     </li>;
   };
 
