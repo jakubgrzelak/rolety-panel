@@ -5,6 +5,7 @@ import { Znak } from '../logo.tsx';
 export default function Login() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [widac, setWidac] = useState(false);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true); setError('');
@@ -19,11 +20,13 @@ export default function Login() {
   return (
     <main className="login">
       <form onSubmit={submit} className="card">
-        <h1><Znak size={40} /><span>Wertikal<small>panel firmy · logowanie</small></span></h1>
+        <h1><Znak size={40} /><span>Wertikal<small>Zaloguj się do panelu</small></span></h1>
         <label>E-mail<input name="email" type="email" autoComplete="username" required autoFocus /></label>
-        <label>Hasło<input name="password" type="password" autoComplete="current-password" required /></label>
-        {error && <p className="err">{error}</p>}
+        <label>Hasło<input name="password" type={widac ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" required /></label>
+        <label className="pokaz"><input type="checkbox" checked={widac} onChange={e => setWidac(e.target.checked)} />Pokaż hasło</label>
+        {error && <p className="err" role="alert">{error}</p>}
         <button className="btn pri" disabled={busy}>{busy ? 'Loguję…' : 'Zaloguj'}</button>
+        <details><summary>Nie pamiętam hasła</summary><p>Poproś właściciela firmy o nowy link do hasła. Wyśle go z panelu: Więcej, potem Zespół.</p></details>
       </form>
     </main>
   );

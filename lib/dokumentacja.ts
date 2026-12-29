@@ -76,6 +76,9 @@ export async function listaWpisow(orgId: string, orderId: string, zCenami: boole
 }
 
 const MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+/** Monter dokłada pliki tylko do wpisu, który sam zaczął (i który nie jest ukryty z powodu cen). */
+export const czyMojWpis = async (orgId: string, actor: string, id: string) =>
+  (await q(`select 1 from order_docs where id::text = $1 and org_id = $2 and created_by = $3 and not z_cenami`, [id, orgId, actor])).length > 0;
 /** Wpis z panelu. Kolejne pliki tego samego wpisu dochodzą osobnymi żądaniami (limit 4,5 MB na żądanie na Vercelu). */
 export async function dodajZPanelu(orgId: string, actor: string, d: { order_id?: string; wpis_id?: string; opis?: string; z_cenami?: boolean; plik?: { nazwa?: string; mime?: string; b64?: string } | null }) {
   const [z] = await q(`select 1 from orders where id = $1 and org_id = $2`, [d.order_id, orgId]);

@@ -48,7 +48,7 @@ test('sprawdzian: wzorcowe odpowiedzi przechodzą na obecnych cennikach', async 
 });
 
 test('sprawdzian: zdjęcia scenariuszy są w obu folderach (dla AI i do podglądu w panelu)', async () => {
-  const panel = await readFile(new URL('../app/Panel.tsx', import.meta.url), 'utf8');
+  const panel = await readFile(new URL('../app/ustawienia.tsx', import.meta.url), 'utf8');
   for (const { zdjecie } of PRZYPADKI) if (zdjecie) {
     for (const folder of ['assets', 'public']) await access(new URL(`../${folder}/sprawdzian/${zdjecie}`, import.meta.url));
     assert.ok(panel.includes(`/sprawdzian/${zdjecie}`));

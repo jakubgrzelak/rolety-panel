@@ -4,6 +4,7 @@
 import { useState } from 'react';
 import { useZmienEtap, Btn, TZ, godz, useP, ETAP_PL, zl as zlote, type Data, type Oferta, type Task, type Zlecenie } from './ui.tsx';
 import { Ikona } from './ikony.tsx';
+import { Dokumentacja } from './dokumentacja.tsx';
 import { dniTemu, doZrobienia, dzien, dzienPlus, imie, wyjazdy, zadaniaBezPowtorek, type Krok, type Wyjazd } from '../lib/dzis.ts';
 
 const krotko = (iso: string) => {
@@ -182,7 +183,8 @@ export function Dzis({ d, zadania, wierszZadania }: { d: Data; zadania: (lista: 
         <div className="dz-para">{z.client_phone && <Zadzwon tel={z.client_phone} />}{z.address && <Prowadz adres={z.address} />}</div>
         <Pozycje z={z} />
         {z.stage === 'gotowe_do_montazu' ? <Btn k={'et' + z.id} cls={'duzy ' + (i === 0 ? 'pri' : 'ton')} onClick={() => zmienEtap(z, 'zamontowane')}><Ikona n="ok" />Zamontowane</Btn> : <p className="dz-uwaga">Jeszcze niegotowe: {ETAP_PL[z.stage]}</p>}
-        <button className="btn duzy" aria-expanded={otw === id} onClick={() => przelacz(id)}>Przełóż</button>{otw === id && formularz(z, 'montaz')}
+        <div className="dz-para"><button className="btn duzy" aria-expanded={otw === 'f' + id} onClick={() => przelacz('f' + id)}><Ikona n="foto" s={20} />Dodaj zdjęcie</button><button className="btn duzy" aria-expanded={otw === id} onClick={() => przelacz(id)}>Przełóż</button></div>
+        {otw === 'f' + id && <Dokumentacja z={z} wpisy={null} ogr monter tylkoNowy={() => przelacz('f' + id)} />}{otw === id && formularz(z, 'montaz')}
       </li>; })}</ul>}</Blok>
       {zadania(d.tasks)}
       {doUmowienia.length > 0 && <Blok tytul="Umów z klientem" n={doUmowienia.length}><ul className="dz-karty">{doUmowienia.map(z => { const id = 'u' + z.id; return <li key={z.id} className="card dz-karta">

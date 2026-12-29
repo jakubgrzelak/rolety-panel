@@ -2,13 +2,15 @@
 // Szkielet panelu: nagłówek, menu, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
 // Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Btn, Spin, P, PoleLiczba, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, type Act, type Ask, type Data, type Gwarancja, type Proposal, type Tab, type Task } from './ui.tsx';
-import { CennikTab, Klienci } from './rolety.tsx';
+import { Btn, P, TZ, api, dzis, godz, kiedy, temu, useP, useSzeroki, ustawFirme, type Act, type Ask, type Data, type Proposal, type Tab, type Task } from './ui.tsx';
+import { CennikTab } from './cennik.tsx';
+import { Klienci } from './klienci.tsx';
+import { USTAWIENIA, Ustawienia, Wiecej, Zespol } from './ustawienia.tsx';
 import { Oferty } from './oferta.tsx';
 import { Zlecenia } from './zlecenia.tsx';
 import { Dzis, Powitanie } from './dzis.tsx';
 import { Ikona, type NazwaIkony } from './ikony.tsx';
-import { Dodaj, Powiadomienia, Pozycja } from './dodaj.tsx';
+import { Dodaj, Powiadomienia } from './dodaj.tsx';
 import { imie } from '../lib/dzis.ts';
 import { Znak } from './logo.tsx';
 import { Galeria } from './galeria.tsx';
@@ -38,7 +40,7 @@ function Skeleton() {
   </div>;
 }
 
-const TYTUL: Record<Tab, string> = { dzis: 'Dziś', zlecenia: 'Zlecenia', oferty: 'Oferta', klienci: 'Klienci', zadania: 'Zadania', cennik: 'Cenniki', propozycje: 'Do zatwierdzenia', zespol: 'Zespół', ustawienia: 'Ustawienia', wiecej: 'Więcej' };
+const TYTUL: Record<Tab, string> = { dzis: 'Dziś', zlecenia: 'Zlecenia', oferty: 'Oferta', klienci: 'Klienci', zadania: 'Zadania', cennik: 'Cenniki', propozycje: 'Wiadomości od bota', zespol: 'Zespół', ustawienia: 'Ustawienia', wiecej: 'Więcej' };
 const POD_WIECEJ: Tab[] = ['cennik', 'propozycje', 'zespol', 'ustawienia'];
 
 // ---------- panel ----------
@@ -55,6 +57,7 @@ export default function Panel() {
   const epoch = useRef(0);        // zmienia się przy każdej akcji: starsze odpowiedzi odpytywania są wyrzucane
   const inflight = useRef(0);
 
+  const szeroki = useSzeroki();
   const [dodaj, setDodaj] = useState(false);
   const zamknijDodaj = useCallback(() => setDodaj(false), []);
   const niezapisane = useRef(false);
@@ -70,7 +73,7 @@ export default function Panel() {
       if (history.state?.skad === cel) history.back();
       else { history.pushState({ skad }, '', cel); scrollTo(0, 0); }
     };
-    if (niezapisane.current && cel !== tu.current) setAsk({ title: 'Masz niezapisane zmiany w ofercie', text: 'Jeśli wyjdziesz teraz, zmiany przepadną.', yes: 'Wyjdź bez zapisu', no: 'Zostań', bad: true, onYes: () => { niezapisane.current = false; idz(); } });
+    if (niezapisane.current && cel !== tu.current) setAsk({ title: 'Masz niezapisane zmiany', text: 'Jeśli wyjdziesz teraz, zmiany przepadną.', yes: 'Wyjdź bez zapisu', no: 'Zostań', bad: true, onYes: () => { niezapisane.current = false; idz(); } });
     else idz();
   }, []);
 
@@ -167,7 +170,6 @@ export default function Panel() {
   }, [load]);
 
   if (!data) return <Skeleton />;
-  const czeka = data.proposals.filter(p => p.status === 'czeka').length;
   const live = fresh.fails < 2;
   const ogr = data.user.role === 'zaklad' || data.user.role === 'monter';
   const wolno: Tab[] = ogr ? ['dzis', 'zlecenia'] : ['dzis', 'zlecenia', 'oferty', 'zadania', 'klienci', 'cennik', 'propozycje', 'ustawienia', 'wiecej', ...(data.owner ? ['zespol' as const] : [])];
@@ -175,10 +177,12 @@ export default function Panel() {
   const wyloguj = async () => { await fetch('/api/auth/logout', { method: 'POST' }); location.href = '/login'; };
   const przelacz = (org_id: string) => {
     const idz = async () => { niezapisane.current = false; try { await api('firma-przelacz', { org_id }); location.replace('/'); } catch (e) { setToast({ t: (e as Error).message, bad: true }); } };
-    if (niezapisane.current) setAsk({ title: 'Masz niezapisane zmiany w ofercie', text: 'Jeśli przełączysz firmę teraz, zmiany przepadną.', yes: 'Przełącz bez zapisu', no: 'Zostań', bad: true, onYes: idz });
+    if (niezapisane.current) setAsk({ title: 'Masz niezapisane zmiany', text: 'Jeśli przełączysz firmę teraz, zmiany przepadną.', yes: 'Przełącz bez zapisu', no: 'Zostań', bad: true, onYes: idz });
     else idz();
   };
-  const widoczna: Tab = wolno.includes(tab) ? tab : 'dzis';
+  // „Ustawienia” to kilka krótkich ekranów; nieznany albo niedozwolony adres pokazuje „Więcej”
+  const ust = tab === 'ustawienia' && sel && USTAWIENIA[sel] && (data.owner || !USTAWIENIA[sel].owner) ? sel : null;
+  const widoczna: Tab = !wolno.includes(tab) ? 'dzis' : tab === 'ustawienia' && !ust ? 'wiecej' : tab;
   /** Pozycja menu, w której jesteśmy. Zadania na telefonie są pod „Więcej”, na komputerze mają swoje miejsce. */
   const wMenu = (k: Tab, tel: boolean) => k === widoczna || (k === 'zlecenia' && widoczna === 'oferty') || (k === 'wiecej' && (POD_WIECEJ.includes(widoczna) || (tel && widoczna === 'zadania')));
   const MENU: [Tab, NazwaIkony][] = ogr ? [['dzis', 'dzis'], ['zlecenia', 'okno']] : [['dzis', 'dzis'], ['zlecenia', 'okno'], ['zadania', 'ok'], ['klienci', 'osoba'], ['wiecej', 'menu']];
@@ -190,13 +194,15 @@ export default function Panel() {
     : <span>{data.settings.firm_name || data.user.org}</span>;
   const karta = widoczna === 'zlecenia' && !!sel;
   const oferta = widoczna === 'oferty' ? data.oferty.find(o => o.id === sel) : undefined;
+  const klient = widoczna === 'klienci' && !!sel, produkt = widoczna === 'cennik' && !!sel;
+  const tytul = oferta?.klient.imie_nazwisko || (ust ? USTAWIENIA[ust].t : nazwaMenu(widoczna));
   const podstrona = POD_WIECEJ.includes(widoczna) || widoczna === 'zadania';
 
   return (
     <P.Provider value={{ busy, act, ask: setAsk, toast: (t, bad) => setToast({ t, bad }), go, sel, niezapisane }}>
       <header className="top">
-        {widoczna === 'oferty' ? <button className="ikb tylko-tel" aria-label="Wróć" onClick={() => oferta?.order_id ? go('zlecenia', oferta.order_id) : go('dzis')}><Ikona n="wroc" /></button> : karta ? <button className="ikb tylko-tel" aria-label="Wróć do listy zleceń" onClick={() => go('zlecenia')}><Ikona n="wroc" /></button> : podstrona ? <button className="ikb tylko-tel" aria-label="Wróć do Więcej" onClick={() => go('wiecej')}><Ikona n="wroc" /></button> : <span className="tylko-tel"><Znak size={36} /></span>}
-        <div className="tytul tylko-tel">{widoczna === 'dzis' ? <Powitanie d={data} test /> : <h1>{oferta?.klient.imie_nazwisko || nazwaMenu(widoczna)}</h1>}{data.firmy.length > 1 && widoczna === 'dzis' && nazwaFirmy}</div>
+        {widoczna === 'oferty' ? <button className="ikb tylko-tel" aria-label="Wróć" onClick={() => oferta?.order_id ? go('zlecenia', oferta.order_id) : go('dzis')}><Ikona n="wroc" /></button> : karta ? <button className="ikb tylko-tel" aria-label="Wróć do listy zleceń" onClick={() => go('zlecenia')}><Ikona n="wroc" /></button> : klient || produkt ? <button className="ikb tylko-tel" aria-label="Wróć do listy" onClick={() => go(widoczna)}><Ikona n="wroc" /></button> : podstrona ? <button className="ikb tylko-tel" aria-label="Wróć do Więcej" onClick={() => go('wiecej')}><Ikona n="wroc" /></button> : <span className="tylko-tel"><Znak size={36} /></span>}
+        <div className="tytul tylko-tel">{widoczna === 'dzis' ? <Powitanie d={data} test /> : <h1>{tytul}</h1>}{data.firmy.length > 1 && widoczna === 'dzis' && nazwaFirmy}</div>
         <div className="nazwa tylko-komp"><Znak size={36} />{nazwaFirmy}</div>
         <nav className="menu" aria-label="Menu">{MENU.map(([k]) => <button key={k} aria-current={wMenu(k, false) ? 'page' : undefined} onClick={() => go(k)}>{nazwaMenu(k)}</button>)}</nav>
         <div className="prawo">
@@ -211,14 +217,15 @@ export default function Panel() {
       {widoczna === 'oferty' && <Oferty d={data} />}
       {widoczna === 'zlecenia' && <Zlecenia d={data} flash={flash} />}
       {widoczna === 'klienci' && <Klienci d={data} />}
-      {widoczna === 'cennik' && <CennikTab d={data} />}
       {widoczna === 'zadania' && <ZadaniaTab data={data} flash={flash} />}
-      {!['oferty', 'zlecenia', 'klienci', 'cennik', 'zadania'].includes(widoczna) && <main className="main">
+      {!['oferty', 'zlecenia', 'klienci', 'zadania'].includes(widoczna) && <main className={'main' + (podstrona ? ' pod' : '')}>
+        {podstrona && <div className="pod-g tylko-komp"><button type="button" className="dz-lnk" onClick={() => go(produkt && !szeroki ? 'cennik' : 'wiecej')}><Ikona n="wroc" s={20} />{produkt && !szeroki ? 'Wszystkie cenniki' : 'Więcej'}</button><h1>{tytul}</h1></div>}
+        {widoczna === 'cennik' && <CennikTab d={data} />}
         {widoczna === 'dzis' && <Dzis d={data} zadania={lista => <Zadania data={data} lista={lista} flash={flash} />} wierszZadania={t => <WierszZadania key={t.id} t={t} data={data} flash={flash} />} />}
-        {widoczna === 'wiecej' && <Wiecej data={data} czeka={czeka} wyloguj={wyloguj} />}
+        {widoczna === 'wiecej' && <Wiecej data={data} wyloguj={wyloguj} />}
         {widoczna === 'propozycje' && <Propozycje data={data} flash={flash} />}
         {widoczna === 'zespol' && data.owner && <Zespol data={data} />}
-        {widoczna === 'ustawienia' && <Ustawienia data={data} />}
+        {ust && <Ustawienia key={ust} data={data} co={ust} />}
       </main>}
       {/* na ofercie na dole jest jej własny przycisk; menu wraca po wyjściu strzałką */}
       {!oferta && <nav className="dol" aria-label="Menu">
@@ -231,24 +238,6 @@ export default function Panel() {
       <div className={'toast' + (toast ? ' on' : '') + (toast?.bad ? ' bad' : '')} role="status">{toast?.t}</div>
     </P.Provider>
   );
-}
-
-/** „Więcej”: rzeczy używane rzadko, jako lista z opisem. */
-function Wiecej({ data, czeka, wyloguj }: { data: Data; czeka: number; wyloguj: () => void }) {
-  const { go } = useP();
-  const osob = data.team.length;
-  return <div className="wiecej">
-    <div className="grupa">
-      {czeka > 0 && <Pozycja i="czat" t="Do zatwierdzenia" o="Sprawy od bota czekają na decyzję" ile={czeka} onClick={() => go('propozycje')} />}
-      <Pozycja i="ok" t="Wszystkie zadania" o="Otwarte, zaległe i zrobione" onClick={() => go('zadania')} />
-    </div>
-    <div className="grupa">
-      <Pozycja i="ceny" t="Cenniki" o="Ceny, narzut, montaż" onClick={() => go('cennik')} />
-      <Pozycja i="ustawienia" t="Ustawienia" o={data.owner ? 'Dane na ofercie, gwarancja, Telegram' : 'Połączenie z Telegramem'} onClick={() => go('ustawienia')} />
-      {data.owner && <Pozycja i="zespol" t="Zespół" o={osob === 1 ? '1 osoba ma dostęp' : `Osoby z dostępem: ${osob}`} onClick={() => go('zespol')} />}
-    </div>
-    <button className="btn duzy w100" onClick={wyloguj}>Wyloguj</button>
-  </div>;
 }
 
 // ---------- Dziś: zadania (część zakładki „Dziś” dla właściciela i biura) ----------
@@ -376,7 +365,7 @@ function ZadaniaTab({ data, flash }: { data: Data; flash: Set<string> }) {
 
 // ---------- Do zatwierdzenia: propozycje z Telegrama ----------
 const AKCJA: Record<string, string> = { zadanie: 'Zadanie', notatka: 'Notatka', status: 'Zmiana statusu', dokumentacja: 'Dokumentacja', zapytanie: 'Nowe zapytanie', termin: 'Termin', dane_klienta: 'Dane klienta', zadanie_zmien: 'Zmiana zadania', ustawienie: 'Ustawienia firmy' };
-const ZRODLO: Record<string, string> = { glos: '🎙 głosówka', tekst: '💬 tekst', zdjecie: '📷 zdjęcie', panel: 'panel' };
+const ZRODLO: Record<string, string> = { glos: 'głosówka', tekst: 'wiadomość', zdjecie: 'zdjęcie', panel: 'panel' };
 const STATUS: Record<string, [string, string]> = { czeka: ['czeka', 's-oczekuje'], zatwierdzona: ['zatwierdzona', 's-potwierdzona'], odrzucona: ['odrzucona', 's-odwolana'], blad: ['błąd', 's-brak_odpowiedzi'] };
 
 function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
@@ -384,12 +373,8 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
   const [all, setAll] = useState(false);
   const list = data.proposals.filter(p => all || p.status === 'czeka');
   return <>
-    <div className="filters">
-      <button className="chip" aria-pressed={!all} onClick={() => setAll(false)}>Czekają</button>
-      <button className="chip" aria-pressed={all} onClick={() => setAll(true)}>Ostatnie 14 dni</button>
-    </div>
-    {!list.length ? <div className="card"><div className="empty"><b>Nic nie czeka</b>Propozycje pojawią się tu, gdy szef wyśle głosówkę, tekst albo zdjęcie do bota.</div></div> :
-      <div className="cards">
+    {!list.length ? <p className="card dz-pusto"><b>Nic nie czeka.</b> Gdy bot nie będzie pewny, co zapisać, zapyta o to tutaj.</p> :
+      <div className="cards prop-l">
         {list.map(p => {
           const d = p.data ?? {};
           const [st, sc] = STATUS[p.status];
@@ -401,27 +386,28 @@ function Propozycje({ data, flash }: { data: Data; flash: Set<string> }) {
               </div>
               <p className="big mt8">{d.tytul ?? p.summary}</p>
               <div className="meta">
-                {(d.dla || d.pilne) && <div>{d.pilne && <span className="pill s-pilne">pilne</span>} {d.dla && <>👤 dla: <b>{d.dla}</b></>}</div>}
-                {d.termin_iso && <div>🕒 {kiedy(d.termin_iso)}{d.termin_dokladny ? '' : ' (orientacyjnie)'}</div>}
-                {(d.klient?.imie_nazwisko || d.klient?.adres || d.klient?.telefon) && <div>👤 {[d.klient.imie_nazwisko, d.klient.telefon, d.klient.adres].filter(Boolean).join(', ')}</div>}
-                {d.kwota_zl != null && <div>💰 {new Intl.NumberFormat('pl-PL').format(d.kwota_zl)} zł</div>}
-                {d.zadania?.filter((z: any) => z?.tytul).length > 1 && <ol className="mt6">{d.zadania.filter((z: any) => z?.tytul).map((z: any, i: number) => <li key={i}>{z.pilne && <span className="pill s-pilne">pilne</span>} {z.tytul}{z.dla ? ` · 👤 ${z.dla}` : ''}{z.termin_iso ? ` · 🕒 ${kiedy(z.termin_iso)}` : ''}{z.opis ? <span className="meta"> – {z.opis}</span> : null}</li>)}</ol>}
+                {(d.dla || d.pilne) && <div>{d.pilne && <span className="pill s-pilne">pilne</span>} {d.dla && <>Dla: <b>{d.dla}</b></>}</div>}
+                {d.termin_iso && <div>Termin: {kiedy(d.termin_iso)}{d.termin_dokladny ? '' : ' (orientacyjnie)'}</div>}
+                {(d.klient?.imie_nazwisko || d.klient?.adres || d.klient?.telefon) && <div>Klient: {[d.klient.imie_nazwisko, d.klient.telefon, d.klient.adres].filter(Boolean).join(', ')}</div>}
+                {d.kwota_zl != null && <div>Kwota: {new Intl.NumberFormat('pl-PL').format(d.kwota_zl)} zł</div>}
+                {d.zadania?.filter((z: any) => z?.tytul).length > 1 && <ol className="mt6">{d.zadania.filter((z: any) => z?.tytul).map((z: any, i: number) => <li key={i}>{z.pilne && <span className="pill s-pilne">pilne</span>} {z.tytul}{z.dla ? `, dla: ${z.dla}` : ''}{z.termin_iso ? `, ${kiedy(z.termin_iso)}` : ''}{z.opis ? <span className="meta"> – {z.opis}</span> : null}</li>)}</ol>}
                 {d.pozycje?.length > 0 && <ul className="mt6">{d.pozycje.map((x: any, i: number) => <li key={i}>{x.ilosc ? x.ilosc + '× ' : ''}{x.nazwa}{x.wymiary ? ` (${x.wymiary})` : ''}{x.uwagi ? ` – ${x.uwagi}` : ''}</li>)}</ul>}
-                {d.kogo && <div>👤 {d.kogo}</div>}
+                {d.kogo && <div>Kto: {d.kogo}</div>}
                 {d.wybrane_zadania?.map((z: any) => <div key={z.id}>• {z.tytul}</div>)}
-                {d.zmiany?.map((z: any) => <div key={z.co}>{z.co}: {z.przed || '(puste)'} → <b>{z.po}</b></div>)}
+                {d.zmiany?.map((z: any) => <div key={z.co}>{z.co}: było {z.przed || 'puste'}, będzie <b>{z.po}</b></div>)}
                 {d.opis && <p className="pre mt6">{d.opis}</p>}
               </div>
               {p.photo_ids.length > 0 && <Galeria className="thumbs mt8" alt="zdjęcie z Telegrama" urls={p.photo_ids.map(id => data.zdjecia[id])} />}
               {p.input_text && <details className="mt8"><summary className="meta">Oryginalna wiadomość</summary><p className="bubble pre">{p.input_text}</p></details>}
-              {p.status === 'czeka' && p.action === 'dokumentacja' ? <WyborZlecenia p={p} data={data} /> : p.status === 'czeka' ? <div className="row mt12">
-                <Btn k={'ok' + p.id} cls="pri" onClick={() => act('ok' + p.id, 'propozycja', { id: p.id, zatwierdz: true }, { ok: 'Zatwierdzone' })}>✓ Zatwierdź</Btn>
-                <Btn k={'no' + p.id} onClick={() => act('no' + p.id, 'propozycja', { id: p.id, zatwierdz: false }, { ok: 'Odrzucone' })}>Odrzuć</Btn>
+              {p.status === 'czeka' && p.action === 'dokumentacja' ? <WyborZlecenia p={p} data={data} /> : p.status === 'czeka' ? <div className="dz-para">
+                <Btn k={'ok' + p.id} cls="duzy pri" onClick={() => act('ok' + p.id, 'propozycja', { id: p.id, zatwierdz: true }, { ok: 'Zatwierdzone' })}>Tak, zapisz</Btn>
+                <Btn k={'no' + p.id} cls="duzy" onClick={() => act('no' + p.id, 'propozycja', { id: p.id, zatwierdz: false }, { ok: 'Odrzucone' })}>Odrzuć</Btn>
               </div> : <p className="meta mt8">{p.decided_by} · {p.decided_at && temu(p.decided_at)}{p.error && <span className="bad"> · {p.error}</span>}</p>}
             </article>
           );
         })}
       </div>}
+    <button type="button" className="dz-lnk" aria-pressed={all} onClick={() => setAll(!all)}>{all ? 'Pokaż tylko to, co czeka' : 'Pokaż ostatnie 14 dni'}</button>
   </>;
 }
 
@@ -434,259 +420,5 @@ function WyborZlecenia({ p, data }: { p: Proposal; data: Data }) {
       {data.zlecenia.filter(z => z.stage !== 'anulowane').map(z => <option key={z.id} value={z.id}>{z.client_name ?? 'bez klienta'} · nr {z.nr} · {z.title}</option>)}</select>
     <Btn k={'ok' + p.id} cls="pri" disabled={!zl} onClick={() => act('ok' + p.id, 'dok-przypisz', { id: p.id, order_id: zl }, { ok: 'Zapisane w zleceniu' })}>Zapisz</Btn>
     <Btn k={'no' + p.id} onClick={() => act('no' + p.id, 'propozycja', { id: p.id, zatwierdz: false }, { ok: 'Pominięte' })}>Pomiń</Btn>
-  </div>;
-}
-
-// ---------- Zespół (tylko właściciel) ----------
-function Zespol({ data }: { data: Data }) {
-  const { act, ask } = useP();
-  const [f, setF] = useState({ name: '', email: '', role: 'biuro' });
-  const [link, setLink] = useState<{ who: string; url: string } | null>(null);
-  const show = (who: string, token?: string) => token && setLink({ who, url: `${location.origin}/haslo?t=${token}` });
-  return <div className="card pad">
-    <h3 className="mt0">Zespół</h3>
-    {link && <div className="note info">Link do ustawienia hasła dla {link.who} (jednorazowy, 7 dni). Wyślij go tej osobie:<pre className="wrap">{link.url}</pre>
-      <button className="btn sm" onClick={() => navigator.clipboard.writeText(link.url)}>Kopiuj</button></div>}
-    <table className="mt8 zesp"><thead><tr><th>Osoba</th><th>Rola</th><th>Ostatnio</th><th /></tr></thead><tbody>
-      {data.team.map(m => <tr key={m.id}>
-        <td><b>{m.name || '—'}</b><small>{m.email}</small></td>
-        <td><select className="in" value={m.role} disabled={m.id === data.user.id} onChange={e => act('r' + m.id, 'zespol-rola', { id: m.id, role: e.target.value }, { ok: 'Zmienione' })}>
-          {Object.entries(ROLE_PL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
-        <td className="meta">{m.last_login ? temu(m.last_login) : m.link_valid_to ? 'czeka na hasło' : 'nigdy'}</td>
-        <td className="row">{m.id !== data.user.id && <>
-          {!m.z_innej_firmy && <Btn k={'l' + m.id} cls="xs" onClick={async () => show(m.name || m.email, (await act('l' + m.id, 'zespol-link', { id: m.id }))?.token)}>Nowy link</Btn>}
-          <button className="btn xs bad" onClick={() => ask({ title: `Odebrać dostęp: ${m.name || m.email}?`, yes: 'Usuń dostęp', bad: true, onYes: () => act('d' + m.id, 'zespol-usun', { id: m.id }, { ok: 'Usunięto' }) })}>Usuń</button>
-        </>}</td>
-      </tr>)}
-    </tbody></table>
-    <h3 className="sec">Dodaj osobę</h3>
-    <div className="row">
-      <input className="in" style={{ maxWidth: 180 }} placeholder="Imię" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} />
-      <input className="in" style={{ maxWidth: 240 }} placeholder="E-mail" type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} />
-      <select className="in" style={{ maxWidth: 230 }} value={f.role} onChange={e => setF({ ...f, role: e.target.value })}>{Object.entries(ROLE_PL).map(([k, l]) => <option key={k} value={k}>{l} ({ROLE_OPIS[k]})</option>)}</select>
-      <Btn k="add" cls="pri" onClick={async () => { const r = await act('add', 'zespol-dodaj', f, { ok: 'Dodano' }); if (r) { show(f.name, r.token); setF({ name: '', email: '', role: 'biuro' }); } }}>Dodaj</Btn>
-    </div>
-  </div>;
-}
-
-// ---------- Ustawienia: Telegram, tryb testowy, AI ----------
-function Ustawienia({ data }: { data: Data }) {
-  const { act, ask } = useP();
-  const [kod, setKod] = useState<{ code: string; wazny_do: string } | null>(null);
-  const s = data.settings;
-  return <div className="cards">
-    <div className="card pad">
-      <h3 className="mt0">Telegram</h3>
-      <p className="meta">Połącz swój Telegram z kontem: wtedy głosówki, tekst i zdjęcia wysłane do bota zamienią się w propozycje do zatwierdzenia.</p>
-      {data.telegram_inna_firma && !kod && <div className="note info">Twój Telegram pisze teraz do firmy <b>{data.telegram_inna_firma}</b>. <Btn k="tgt" cls="xs" onClick={() => act('tgt', 'telegram-tutaj', {}, { ok: 'Telegram pisze teraz do tej firmy' })}>Przenieś tutaj</Btn></div>}
-      {data.telegram_inna_firma ? null : kod ? <div className="note info">Wyślij botowi ten kod (ważny do {godz(kod.wazny_do)}): <b className="big">{kod.code}</b></div>
-        : <Btn k="kod" cls="pri" onClick={async () => setKod(await act('kod', 'telegram-kod', {}))}>Połącz Telegram</Btn>}
-      {data.chats.length > 0 && <ul className="mt12">{data.chats.map(c => <li key={c.chat_id} className="row between">
-        <span>{c.tg_name || '—'} → {c.name || c.email} <span className="meta">od {kiedy(c.created_at)}</span></span>
-        {data.owner && <button className="btn xs" onClick={() => ask({ title: 'Odłączyć ten Telegram?', yes: 'Odłącz', bad: true, onYes: () => act('x' + c.chat_id, 'telegram-odlacz', { chat_id: c.chat_id }, { ok: 'Odłączono' }) })}>Odłącz</button>}
-      </li>)}</ul>}
-    </div>
-    {data.owner && <FirmaOferta data={data} />}
-    {data.owner && <Gwarancje key={JSON.stringify(data.settings.gwarancje)} zapisane={data.settings.gwarancje} />}
-    {data.owner && <div className="card pad">
-      <h3 className="mt0">Firma</h3>
-      <label className="chk"><input type="checkbox" checked={s.test_mode} onChange={e => act('tm', 'ustawienia', { test_mode: e.target.checked }, { ok: 'Zapisane' })} /> Tryb testowy (nic nie wychodzi do klientów)</label>
-      <label className="chk mt8"><input type="checkbox" checked={s.ai_enabled} onChange={e => act('ai', 'ustawienia', { ai_enabled: e.target.checked }, { ok: 'Zapisane' })} /> AI włączone (bot i podpowiedzi)</label>
-    </div>}
-    {data.owner && s.narzedzia_test && <SprawdzianBota />}
-    {data.owner && s.narzedzia_test && <FirmaDemo />}
-  </div>;
-}
-
-// ---------- sprawdzian bota: scenariusze na prawdziwym AI, bez zapisu danych ----------
-type Scen = { id: string; grupa: string; tytul: string; opis: string; rodzaj: string; tekst: string; zdjecie: boolean };
-type WynikScen = { ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[]; koszt?: number | null } | 'trwa' | null;
-/** Koszt w $: pierwszy test po przerwie zapisuje cennik w pamięci AI na godzinę, kolejne tylko go czytają. */
-const MODELE_SPR = [
-  { id: 'claude-sonnet-5-6', nazwa: 'Sonnet (obecny)', pierwszy: 0.11, kolejny: 0.01 },
-  { id: 'claude-opus-5-5', nazwa: 'Opus (droższy)', pierwszy: 0.22, kolejny: 0.02 },
-];
-const testow = (n: number) => n + (n === 1 ? ' test' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? ' testy' : ' testów');
-const usd = (x: number) => x.toFixed(2).replace('.', ',') + ' $';
-function SprawdzianBota() {
-  const { ask } = useP();
-  const [lista, setLista] = useState<Scen[] | null>(null);
-  const [zazn, setZazn] = useState<Set<string>>(new Set());
-  // wyniki osobno dla każdego modelu, żeby dało się je porównać; przełącznik zablokowany w trakcie
-  const [model, setModel] = useState(MODELE_SPR[0].id);
-  const [wyniki, setWyniki] = useState<Record<string, Record<string, WynikScen>>>({});
-  const [ostatni, setOstatni] = useState<Record<string, number>>({});   // kiedy model ostatnio odpowiedział
-  const [bieg, setBieg] = useState<string[] | null>(null);
-  const [otw, setOtw] = useState<string | null>(null);
-  const [blad, setBlad] = useState('');
-  // sama lista nic nie kosztuje: AI rusza dopiero po kliknięciu „Sprawdź”
-  const wczytaj = useCallback(() => { setBlad(''); api('bot-test-lista', {}).then(setLista).catch(e => setBlad((e as Error).message)); }, []);
-  useEffect(() => { wczytaj(); }, [wczytaj]);
-  const wyn = wyniki[model] ?? {};
-  const setWyn = (f: (w: Record<string, WynikScen>) => Record<string, WynikScen>) => setWyniki(a => ({ ...a, [model]: f(a[model] ?? {}) }));
-  const jeden = async (id: string) => {
-    setWyn(w => ({ ...w, [id]: 'trwa' }));
-    try { const r = await api('bot-test', { id, model }); setWyn(w => ({ ...w, [id]: r })); if (r.koszt != null) setOstatni(o => ({ ...o, [model]: Date.now() })); }
-    catch (e) { setWyn(w => ({ ...w, [id]: { ok: false, problemy: [(e as Error).message], podsumowanie: '', pytanie: null, sekundy: 0, pozycje: [] } })); }
-  };
-  const pusc = async (ids: string[]) => {
-    if (bieg || !ids.length) return;
-    setBieg(ids);
-    setWyn(w => ({ ...w, ...Object.fromEntries(ids.map(id => [id, null])) }));
-    const kolejka = [...ids];
-    await jeden(kolejka.shift()!);   // sam: zapisuje cennik w cache AI, reszta czyta go za ułamek ceny
-    await Promise.all([0, 1, 2].map(async () => { for (let id = kolejka.shift(); id; id = kolejka.shift()) await jeden(id); }));
-    setBieg(null);
-  };
-  const m = MODELE_SPR.find(x => x.id === model)!;
-  const koszt = (n: number) => 'ok. ' + usd((Date.now() - (ostatni[model] ?? 0) < 55 * 60_000 ? m.kolejny : m.pierwszy) + (n - 1) * m.kolejny);
-  const gotowe = (w: Record<string, WynikScen>) => Object.values(w).filter(x => x && x !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
-  const suma = (id: string) => {
-    const w = gotowe(wyniki[id] ?? {});
-    return w.length ? `${w.filter(x => x.ok).length}/${w.length} zaliczone, ${usd(w.reduce((s, x) => s + (x.koszt ?? 0), 0))}, śr. ${(w.reduce((s, x) => s + x.sekundy, 0) / w.length).toFixed(1).replace('.', ',')} s` : 'jeszcze nie sprawdzony';
-  };
-  const zaznacz = (ids: string[], tak: boolean) => setZazn(z => { const n = new Set(z); for (const id of ids) if (tak) n.add(id); else n.delete(id); return n; });
-  const wybrane = lista?.filter(x => zazn.has(x.id)).map(x => x.id) ?? [];
-  const zle = Object.entries(wyn).filter(([, w]) => w && w !== 'trwa' && !w.ok).map(([id]) => id);
-  const zrobBieg = bieg?.filter(id => wyn[id] && wyn[id] !== 'trwa').length ?? 0;
-  const grupy = [...new Set(lista?.map(x => x.grupa))];
-  return <div className="card pad">
-    <h3 className="mt0">Sprawdzian bota</h3>
-    <p className="meta">Przykładowe wiadomości puszczone przez prawdziwe AI. Nic nie zapisuje w danych firmy. Płacisz tylko za testy, które puścisz: pierwszy po godzinnej przerwie kosztuje {'ok. ' + usd(m.pierwszy)}, każdy następny {'ok. ' + usd(m.kolejny)}.</p>
-    <div className="zl-seg mt8" role="tablist" aria-label="Model AI do sprawdzenia">{MODELE_SPR.map(x => <button key={x.id} type="button" role="tab" aria-selected={x.id === model} disabled={!!bieg} onClick={() => setModel(x.id)}>{x.nazwa}</button>)}</div>
-    <p className="meta mt6">Wybór modelu działa tylko tutaj, bot na Telegramie się nie zmienia.</p>
-    {MODELE_SPR.some(x => gotowe(wyniki[x.id] ?? {}).length > 0) && <p className="meta mt6">{MODELE_SPR.map(x => <span key={x.id} style={{ display: 'block' }}>{x.nazwa}: {suma(x.id)}</span>)}</p>}
-    {blad && <div className="note bad mt10">{blad} <button className="btn xs" onClick={wczytaj}>Spróbuj ponownie</button></div>}
-    {!lista && !blad && <p className="meta mt10">Wczytuję listę testów…</p>}
-    {lista && <div className="spr-g mt12">{grupy.map(g => {
-      const testy = lista.filter(x => x.grupa === g), ids = testy.map(x => x.id);
-      const ile = ids.filter(id => zazn.has(id)).length;
-      const w = gotowe(Object.fromEntries(ids.map(id => [id, wyn[id]])));
-      const dobre = w.filter(x => x.ok).length;
-      return <details key={g}>
-        <summary>
-          <input type="checkbox" className="zl-cb" checked={ile === ids.length} disabled={!!bieg} ref={el => { if (el) el.indeterminate = ile > 0 && ile < ids.length; }}
-            onClick={e => e.stopPropagation()} onChange={() => zaznacz(ids, ile < ids.length)} aria-label={`Zaznacz grupę: ${g}`} />
-          <b>{g}</b>
-          {w.length > 0 ? <span className={'pill ' + (dobre === w.length ? 'st-gotowa' : 'st-odrzucona')}>{dobre}/{w.length} zaliczone</span> : <span className="meta">{testow(ids.length)}</span>}
-        </summary>
-        <ul className="spr">{testy.map(x => {
-          const w = wyn[x.id], czeka = !!bieg?.includes(x.id) && w === null;
-          return <li key={x.id} className={w && w !== 'trwa' ? (w.ok ? 'ok' : 'zle') : ''}>
-            <div className="spr-w">
-              <input type="checkbox" className="zl-cb" checked={zazn.has(x.id)} disabled={!!bieg} onChange={e => zaznacz([x.id], e.target.checked)} aria-label={`Zaznacz: ${x.tytul}`} />
-              <button type="button" className="lnk spr-h" aria-expanded={otw === x.id} onClick={() => setOtw(otw === x.id ? null : x.id)}>
-                <span>{x.tytul}</span>
-                {w && w !== 'trwa' && <span className={'spr-s ' + (w.ok ? 'ok' : 'zle')}>{w.ok ? '✓ zaliczony' : '✕ niezaliczony'}</span>}
-              </button>
-              <button type="button" className="btn xs" disabled={!!bieg} onClick={() => pusc([x.id])} aria-label={`Sprawdź tylko: ${x.tytul}`}>{w === 'trwa' ? <><Spin />Trwa</> : czeka ? 'Czeka' : w ? 'Powtórz' : 'Sprawdź'}</button>
-            </div>
-            {w && w !== 'trwa' && !w.ok && <ul className="spr-p">{w.problemy.map((p, i) => <li key={i}>{p}</li>)}</ul>}
-            {otw === x.id && <div className="spr-d">
-              <p className="meta">{x.opis}</p>
-              {x.zdjecie && <img src="/sprawdzian/kartka-pomiar.jpg" alt="Kartka z pomiaru" className="spr-img" />}
-              <p><span className="meta">{x.rodzaj === 'glos' ? '🎤 Głosówka' : x.rodzaj === 'zdjecie' ? '📷 Zdjęcie z podpisem' : '✍️ Tekst'}:</span> „{x.tekst}”</p>
-              {w && w !== 'trwa' && <>
-                <p><span className="meta">Bot zrozumiał:</span> {w.podsumowanie}{w.pytanie ? <><br /><span className="meta">Pyta:</span> {w.pytanie}</> : null}</p>
-                {w.pozycje.length > 0 && <ul className="poz">{w.pozycje.map((p, i) => <li key={i}>{p}</li>)}</ul>}
-                <p className="meta">{String(w.sekundy).replace('.', ',')} s{w.koszt != null ? `, ${w.koszt.toFixed(3).replace('.', ',')} $` : ''}</p>
-              </>}
-            </div>}
-          </li>;
-        })}</ul>
-      </details>;
-    })}</div>}
-    {lista && <div className="spr-bar">
-      {bieg ? <button type="button" className="btn pri" disabled><Spin />Sprawdzam… {zrobBieg}/{bieg.length}</button>
-        : <button type="button" className="btn pri" disabled={!wybrane.length} onClick={() => pusc(wybrane)}>{wybrane.length ? `Sprawdź ${testow(wybrane.length)}, ${koszt(wybrane.length)}` : 'Zaznacz testy'}</button>}
-      {!bieg && wybrane.length > 0 && <button type="button" className="btn" onClick={() => setZazn(new Set())}>Odznacz</button>}
-      {!bieg && !wybrane.length && zle.length > 0 && <button type="button" className="btn" onClick={() => pusc(zle)}>Powtórz niezaliczone ({zle.length})</button>}
-      {!bieg && !wybrane.length && <button type="button" className="btn" onClick={() => ask({ title: 'Puścić cały sprawdzian?', text: `${testow(lista.length)}, ${koszt(lista.length)}. Trwa 1–2 minuty.`, yes: 'Puść cały', onYes: () => { pusc(lista.map(x => x.id)); } })}>Puść cały</button>}
-    </div>}
-  </div>;
-}
-
-// ---------- firma demo do pokazów ----------
-type StanDemo = { jest: false } | { jest: true; toDemo: boolean; loginy: { email: string; role: string; name: string }[]; telegramWDemo: boolean; mamTelegram: boolean };
-function FirmaDemo() {
-  const { act, ask } = useP();
-  const [st, setSt] = useState<StanDemo | null>(null);
-  const [haslo, setHaslo] = useState('');
-  const odswiez = useCallback(() => api('demo-stan', {}).then(setSt).catch(() => setSt({ jest: false })), []);
-  useEffect(() => { odswiez(); }, [odswiez]);
-  if (!st) return null;
-  if (!st.jest) return <div className="card pad">
-    <h3 className="mt0">Firma demo (do pokazów)</h3>
-    <p className="meta">Osobna firma z przykładowym cennikiem, klientami i zleceniami na każdym etapie (pomiary dziś, montaż dziś, produkcja…). Twoje prawdziwe dane zostają nietknięte.</p>
-    <Btn k="demo" cls="pri" onClick={async () => { const r = await act('demo', 'demo-utworz', {}, { ok: 'Firma demo gotowa' }); if (r) { setHaslo(r.haslo); odswiez(); } }}>Utwórz firmę demo</Btn>
-  </div>;
-  if (st.toDemo) return <div className="card pad">
-    <h3 className="mt0">To jest firma demo</h3>
-    <p className="meta">Po pokazie przywróć dane do stanu początkowego (daty liczą się od dziś).</p>
-    <Btn k="dres" cls="pri" onClick={() => ask({ title: 'Wyczyścić demo i wgrać dane od nowa?', yes: 'Resetuj', onYes: async () => { await act('dres', 'demo-reset', {}, { ok: 'Demo zresetowane' }); location.reload(); } })}>Resetuj demo</Btn>
-  </div>;
-  return <div className="card pad">
-    <h3 className="mt0">Firma demo (do pokazów)</h3>
-    <p className="meta">Zaloguj się w drugiej przeglądarce albo oknie prywatnym. Jedno hasło do wszystkich trzech kont.</p>
-    <ul className="kvl">{st.loginy.map(l => <li key={l.email}><span className="meta">{ROLE_PL[l.role as keyof typeof ROLE_PL] ?? l.role}:</span> <b>{l.email}</b></li>)}</ul>
-    {haslo ? <div className="note info mt8">Hasło (zapisz, nie pokażę go drugi raz): <b className="big">{haslo}</b></div>
-      : <button className="btn xs mt6" onClick={async () => { const r = await act('dpw', 'demo-haslo', {}); if (r) setHaslo(r.haslo); }}>Nowe hasło do demo</button>}
-    <h4 className="mt12">Telegram na czas pokazu</h4>
-    {st.telegramWDemo
-      ? <><p className="meta">Twój Telegram pisze teraz do <b>firmy demo</b>.</p>
-        <Btn k="dtg" cls="pri" onClick={async () => { await act('dtg', 'demo-telegram', { naDemo: false }, { ok: 'Telegram wrócił do firmy' }); odswiez(); }}>Wróć Telegramem do firmy</Btn></>
-      : <><p className="meta">Przełącz, a głosówki i zdjęcia trafią do demo zamiast do prawdziwej firmy.</p>
-        <Btn k="dtg" disabled={!st.mamTelegram} onClick={async () => { await act('dtg', 'demo-telegram', { naDemo: true }, { ok: 'Telegram pisze do demo' }); odswiez(); }}>Przełącz Telegram na demo</Btn>
-        {!st.mamTelegram && <span className="meta"> najpierw połącz Telegram (wyżej)</span>}</>}
-    <div className="row mt12">
-      <Btn k="dres" onClick={() => ask({ title: 'Wyczyścić demo i wgrać dane od nowa?', yes: 'Resetuj', onYes: () => act('dres', 'demo-reset', {}, { ok: 'Demo zresetowane' }) })}>Resetuj demo</Btn>
-    </div>
-  </div>;
-}
-
-// ---------- gwarancja na ofercie ----------
-type GwarWiersz = { nazwa: string; lata: number | null; kiedy: Gwarancja['kiedy'] };
-function Gwarancje({ zapisane }: { zapisane: Gwarancja[] }) {
-  const { act } = useP();
-  const [l, setL] = useState<GwarWiersz[]>(zapisane);
-  const zm = JSON.stringify(l) !== JSON.stringify(zapisane);
-  const set = (i: number, p: Partial<GwarWiersz>) => setL(l.map((x, j) => j === i ? { ...x, ...p } : x));
-  return <div className="card pad">
-    <h3 className="mt0">Gwarancja na ofercie</h3>
-    <p className="meta">Wyróżniona w PDF pod kwotą do zapłaty i dopisana do tekstu dla klienta. Zmiana działa od następnego przeliczenia; oferty już zatwierdzone zostają bez zmian.</p>
-    {l.map((g, i) => <div key={i} className="gwar-w mt8">
-      <label className="fld">Na co<input className="in" value={g.nazwa} maxLength={60} placeholder="np. silniki elektryczne" onChange={e => set(i, { nazwa: e.target.value })} /></label>
-      <label className="fld">Ile lat<PoleLiczba calkowita value={g.lata} onChange={v => set(i, { lata: v })} /></label>
-      <label className="fld">Kiedy pokazać<select className="in" value={g.kiedy} onChange={e => set(i, { kiedy: e.target.value as Gwarancja['kiedy'] })}>
-        <option value="naped">gdy jest napęd</option><option value="montaz">gdy jest montaż</option><option value="zawsze">zawsze</option></select></label>
-      <button className="btn xs" onClick={() => setL(l.filter((_, j) => j !== i))} aria-label={`Usuń gwarancję: ${g.nazwa}`}>Usuń</button>
-    </div>)}
-    {!l.length && <p className="meta mt8">Oferty są teraz bez informacji o gwarancji.</p>}
-    <div className="row mt12">
-      <Btn k="gwar" cls="pri" disabled={!zm} onClick={() => act('gwar', 'ustawienia', { gwarancje: l }, { ok: 'Zapisane' })}>Zapisz</Btn>
-      {l.length < 6 && <button className="btn" onClick={() => setL([...l, { nazwa: '', lata: null, kiedy: 'zawsze' }])}>+ Dodaj gwarancję</button>}
-    </div>
-  </div>;
-}
-
-// ---------- dane firmy na ofercie ----------
-function FirmaOferta({ data }: { data: Data }) {
-  const { act } = useP();
-  const s = data.settings;
-  const [f, setF] = useState({ firm_name: s.firm_name, address: s.address, phone: s.phone, vat_pct: s.vat_pct, oferta_wazna_dni: s.oferta_wazna_dni, oferta_stopka: s.oferta_stopka });
-  const zm = JSON.stringify(f) !== JSON.stringify({ firm_name: s.firm_name, address: s.address, phone: s.phone, vat_pct: s.vat_pct, oferta_wazna_dni: s.oferta_wazna_dni, oferta_stopka: s.oferta_stopka });
-  return <div className="card pad">
-    <h3 className="mt0">Dane na ofercie</h3>
-    <p className="meta">To widzi klient w nagłówku PDF i w tekście oferty.</p>
-    <label className="f">Nazwa firmy</label><input className="in" value={f.firm_name} onChange={e => setF({ ...f, firm_name: e.target.value })} />
-    <div className="g2">
-      <div><label className="f">Adres</label><input className="in" value={f.address} onChange={e => setF({ ...f, address: e.target.value })} /></div>
-      <div><label className="f">Telefon</label><input className="in" value={f.phone} onChange={e => setF({ ...f, phone: e.target.value })} /></div>
-      <div><label className="f">Domyślny VAT (gdy cennik nie ma stawki)</label><select className="in" value={f.vat_pct} onChange={e => setF({ ...f, vat_pct: Number(e.target.value) })}><option value={8}>8% (montaż w mieszkaniu)</option><option value={23}>23%</option></select></div>
-      <div><label className="f">Oferta ważna (dni)</label><input className="in" inputMode="numeric" value={f.oferta_wazna_dni} onChange={e => setF({ ...f, oferta_wazna_dni: Number(e.target.value) || 0 })} /></div>
-    </div>
-    <label className="f">Stopka oferty (warunki, zaliczka, termin)</label>
-    <textarea className="in" style={{ minHeight: 70 }} value={f.oferta_stopka} onChange={e => setF({ ...f, oferta_stopka: e.target.value })} placeholder="np. Zaliczka 50% przy zamówieniu. Termin realizacji do 3 tygodni od pomiaru." />
-    <div className="row mt8"><Btn k="firma" cls="pri" disabled={!zm} onClick={() => act('firma', 'ustawienia', f, { ok: 'Zapisane' })}>Zapisz</Btn></div>
   </div>;
 }

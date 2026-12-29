@@ -32,11 +32,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
     if (firma && firma !== u.org_id) return json({ blad: 'W innej karcie przełączono firmę. Odśwież stronę.', inna_firma: true }, 409);
     const org = u.org_id, who = u.email;
     const owner = () => { if (u.role !== 'wlasciciel') throw new svc.UserError('Tylko właściciel może to zmienić.'); };
-    // zakład: produkcja → gotowe do montażu; monter: termin montażu, „zamontowane” i cofnięcie tej pomyłki. Nic więcej.
+    // zakład: produkcja → gotowe do montażu; monter: termin montażu, „zamontowane” i cofnięcie tej pomyłki, zdjęcie do zlecenia. Nic więcej.
     if (svc.ograniczona(u.role)) {
       const ok = action === 'zlecenie-karta' || (action === 'zadanie-odhacz' && await svc.czyMojeZadanie(org, String(b.id), u.id, u.role)) || (u.role === 'zaklad'
         ? action === 'zlecenie-etap' && ['produkcja', 'gotowe_do_montazu'].includes(b.stage)
-        : (action === 'zlecenie-etap' && ['zamontowane', 'gotowe_do_montazu'].includes(b.stage)) || (action === 'zlecenie-termin' && b.rodzaj === 'montaz'));
+        : (action === 'zlecenie-etap' && ['zamontowane', 'gotowe_do_montazu'].includes(b.stage)) || (action === 'zlecenie-termin' && b.rodzaj === 'montaz')
+        || (action === 'dok-dodaj' && (!b.wpis_id || await dok.czyMojWpis(org, who, String(b.wpis_id)))));
       if (!ok) return json({ blad: 'Brak uprawnień do tej zmiany.' }, 403);
     }
     // sprawdzian bota i firma demo: tylko w firmach testowych (settings.narzedzia_test)
@@ -88,7 +89,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
         if (svc.ograniczona(u.role)) k.historia = k.historia.filter((h: any) => !/ofert/i.test(h.action)).map((h: any) => ({ ...h, details: null }));
         return json(k);
       }
-      case 'dok-dodaj': return json({ ok: true, id: await dok.dodajZPanelu(org, who, b) });
+      case 'dok-dodaj': return json({ ok: true, id: await dok.dodajZPanelu(org, who, svc.ograniczona(u.role) ? { ...b, z_cenami: false } : b) });
       case 'dok-usun': await dok.usunWpis(org, who, String(b.id)); break;
       case 'dok-ceny': await dok.ustawCeny(org, who, String(b.id), !!b.z_cenami); break;
       case 'pomiar-ceny': await dok.ustawCenyPomiaru(org, who, String(b.order_id), !!b.z_cenami); break;
