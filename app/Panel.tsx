@@ -2,7 +2,7 @@
 // Szkielet panelu: nagłówek z liczbami, zakładki, odświeżanie na żywo, loadery na przyciskach, podświetlenie zmian, dymki zamiast confirm().
 // Wzorce wyciągnięte z CRM wizyt. Zakładki domenowe (zlecenia, kalendarz montaży, klienci) dopisz obok „Dziś”.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Btn, P, PoleLiczba, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, zl, type Act, type Ask, type Data, type Gwarancja, type Proposal, type Tab, type Task } from './ui.tsx';
+import { Btn, Spin, P, PoleLiczba, ROLE_OPIS, ROLE_PL, TZ, api, dzis, godz, kiedy, temu, useP, ustawFirme, zl, type Act, type Ask, type Data, type Gwarancja, type Proposal, type Tab, type Task } from './ui.tsx';
 import { CennikTab, Klienci, Oferty, Zlecenia } from './rolety.tsx';
 import { Dzis } from './dzis.tsx';
 import { Znak } from './logo.tsx';
@@ -498,72 +498,110 @@ function Ustawienia({ data }: { data: Data }) {
 }
 
 // ---------- sprawdzian bota: scenariusze na prawdziwym AI, bez zapisu danych ----------
-type Scen = { id: string; tytul: string; opis: string; rodzaj: string; tekst: string; zdjecie: boolean };
+type Scen = { id: string; grupa: string; tytul: string; opis: string; rodzaj: string; tekst: string; zdjecie: boolean };
 type WynikScen = { ok: boolean; problemy: string[]; podsumowanie: string; pytanie: string | null; sekundy: number; pozycje: string[]; koszt?: number | null } | 'trwa' | null;
-const MODELE_SPR = [['claude-sonnet-5-6', 'Sonnet (obecny)'], ['claude-opus-5-5', 'Opus (droższy)']];
+/** Koszt w $: pierwszy test po przerwie zapisuje cennik w pamięci AI na godzinę, kolejne tylko go czytają. */
+const MODELE_SPR = [
+  { id: 'claude-sonnet-5-6', nazwa: 'Sonnet (obecny)', pierwszy: 0.11, kolejny: 0.01 },
+  { id: 'claude-opus-5-5', nazwa: 'Opus (droższy)', pierwszy: 0.22, kolejny: 0.02 },
+];
+const testow = (n: number) => n + (n === 1 ? ' test' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? ' testy' : ' testów');
+const usd = (x: number) => x.toFixed(2).replace('.', ',') + ' $';
 function SprawdzianBota() {
+  const { ask } = useP();
   const [lista, setLista] = useState<Scen[] | null>(null);
+  const [zazn, setZazn] = useState<Set<string>>(new Set());
   // wyniki osobno dla każdego modelu, żeby dało się je porównać; przełącznik zablokowany w trakcie
-  const [model, setModel] = useState(MODELE_SPR[0][0]);
+  const [model, setModel] = useState(MODELE_SPR[0].id);
   const [wyniki, setWyniki] = useState<Record<string, Record<string, WynikScen>>>({});
-  const wyn = wyniki[model] ?? {};
-  const setWyn = (f: (w: Record<string, WynikScen>) => Record<string, WynikScen>) => setWyniki(a => ({ ...a, [model]: f(a[model] ?? {}) }));
+  const [ostatni, setOstatni] = useState<Record<string, number>>({});   // kiedy model ostatnio odpowiedział
+  const [bieg, setBieg] = useState<string[] | null>(null);
   const [otw, setOtw] = useState<string | null>(null);
   const [blad, setBlad] = useState('');
+  // sama lista nic nie kosztuje: AI rusza dopiero po kliknięciu „Sprawdź”
+  const wczytaj = useCallback(() => { setBlad(''); api('bot-test-lista', {}).then(setLista).catch(e => setBlad((e as Error).message)); }, []);
+  useEffect(() => { wczytaj(); }, [wczytaj]);
+  const wyn = wyniki[model] ?? {};
+  const setWyn = (f: (w: Record<string, WynikScen>) => Record<string, WynikScen>) => setWyniki(a => ({ ...a, [model]: f(a[model] ?? {}) }));
   const jeden = async (id: string) => {
     setWyn(w => ({ ...w, [id]: 'trwa' }));
-    try { const r = await api('bot-test', { id, model }); setWyn(w => ({ ...w, [id]: r })); }
+    try { const r = await api('bot-test', { id, model }); setWyn(w => ({ ...w, [id]: r })); if (r.koszt != null) setOstatni(o => ({ ...o, [model]: Date.now() })); }
     catch (e) { setWyn(w => ({ ...w, [id]: { ok: false, problemy: [(e as Error).message], podsumowanie: '', pytanie: null, sekundy: 0, pozycje: [] } })); }
   };
-  const wszystkie = async (tylko?: string[]) => {
-    setBlad('');
-    let l = lista;
-    if (!l) { try { l = await api('bot-test-lista', {}) as Scen[]; setLista(l); } catch (e) { setBlad((e as Error).message); return; } }
-    const kolejka = l.filter(x => !tylko || tylko.includes(x.id));
-    setWyn(w => ({ ...w, ...Object.fromEntries(kolejka.map(x => [x.id, null])) }));
-    const pierwszy = kolejka.shift();
-    if (pierwszy) await jeden(pierwszy.id);   // sam: zapisuje cennik w cache AI, reszta czyta go za ułamek ceny
-    await Promise.all([0, 1, 2].map(async () => { for (let x = kolejka.shift(); x; x = kolejka.shift()) await jeden(x.id); }));
+  const pusc = async (ids: string[]) => {
+    if (bieg || !ids.length) return;
+    setBieg(ids);
+    setWyn(w => ({ ...w, ...Object.fromEntries(ids.map(id => [id, null])) }));
+    const kolejka = [...ids];
+    await jeden(kolejka.shift()!);   // sam: zapisuje cennik w cache AI, reszta czyta go za ułamek ceny
+    await Promise.all([0, 1, 2].map(async () => { for (let id = kolejka.shift(); id; id = kolejka.shift()) await jeden(id); }));
+    setBieg(null);
   };
-  const zrob = Object.values(wyn).filter(w => w && w !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
-  const trwa = Object.values(wyn).some(w => w === 'trwa' || w === null) && zrob.length < (lista?.length ?? 0);
-  const ok = zrob.filter(w => w.ok).length;
-  const suma = (m: string) => {
-    const w = Object.values(wyniki[m] ?? {}).filter(x => x && x !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
-    return w.length ? `${w.filter(x => x.ok).length}/${w.length} zaliczone, ${w.reduce((s, x) => s + (x.koszt ?? 0), 0).toFixed(2).replace('.', ',')} $, śr. ${(w.reduce((s, x) => s + x.sekundy, 0) / w.length).toFixed(1).replace('.', ',')} s` : 'jeszcze nie sprawdzony';
+  const m = MODELE_SPR.find(x => x.id === model)!;
+  const koszt = (n: number) => 'ok. ' + usd((Date.now() - (ostatni[model] ?? 0) < 55 * 60_000 ? m.kolejny : m.pierwszy) + (n - 1) * m.kolejny);
+  const gotowe = (w: Record<string, WynikScen>) => Object.values(w).filter(x => x && x !== 'trwa') as Exclude<WynikScen, 'trwa' | null>[];
+  const suma = (id: string) => {
+    const w = gotowe(wyniki[id] ?? {});
+    return w.length ? `${w.filter(x => x.ok).length}/${w.length} zaliczone, ${usd(w.reduce((s, x) => s + (x.koszt ?? 0), 0))}, śr. ${(w.reduce((s, x) => s + x.sekundy, 0) / w.length).toFixed(1).replace('.', ',')} s` : 'jeszcze nie sprawdzony';
   };
+  const zaznacz = (ids: string[], tak: boolean) => setZazn(z => { const n = new Set(z); for (const id of ids) if (tak) n.add(id); else n.delete(id); return n; });
+  const wybrane = lista?.filter(x => zazn.has(x.id)).map(x => x.id) ?? [];
   const zle = Object.entries(wyn).filter(([, w]) => w && w !== 'trwa' && !w.ok).map(([id]) => id);
+  const zrobBieg = bieg?.filter(id => wyn[id] && wyn[id] !== 'trwa').length ?? 0;
+  const grupy = [...new Set(lista?.map(x => x.grupa))];
   return <div className="card pad">
     <h3 className="mt0">Sprawdzian bota</h3>
-    <p className="meta">Kilkanaście typowych wiadomości (głosówki z liczbami słowami, zdjęcie odręcznej kartki, wymiary w mm, poprawka po zatwierdzeniu, „materiał jest”, terminy) puszczonych przez prawdziwe AI. Nic nie zapisuje w danych firmy. Trwa ok. 1–2 minuty. Wybór modelu działa tylko tutaj, bot na Telegramie się nie zmienia.</p>
-    <div className="zl-seg mt8" role="tablist">{MODELE_SPR.map(([m, n]) => <button key={m} type="button" role="tab" aria-selected={m === model} disabled={trwa} onClick={() => setModel(m)}>{n}</button>)}</div>
-    {Object.keys(wyniki).length > 0 && <p className="meta mt6">{MODELE_SPR.map(([m, n]) => <span key={m} style={{ display: 'block' }}>{n}: {suma(m)}</span>)}</p>}
-    <div className="row mt8">
-      <Btn k="spr" cls="pri" disabled={trwa} onClick={() => wszystkie()}>{trwa ? `Sprawdzam… ${zrob.length}/${lista?.length ?? '?'}` : zrob.length ? 'Sprawdź jeszcze raz' : 'Uruchom sprawdzian'}</Btn>
-      {zle.length > 0 && !trwa && <button className="btn" onClick={() => wszystkie(zle)}>Powtórz tylko niezaliczone ({zle.length})</button>}
-      {zrob.length > 0 && !trwa && <span className={'pill ' + (ok === zrob.length ? 'st-gotowa' : 'st-odrzucona')}>{ok}/{zrob.length} zaliczone</span>}
-    </div>
-    {blad && <div className="note bad mt10">{blad}</div>}
-    {lista && <ul className="spr mt12">{lista.map(x => {
-      const w = wyn[x.id];
-      return <li key={x.id} className={w && w !== 'trwa' ? (w.ok ? 'ok' : 'zle') : ''}>
-        <button className="lnk spr-h" onClick={() => setOtw(otw === x.id ? null : x.id)}>
-          <span className="spr-i">{w === 'trwa' ? '⏳' : w == null ? '·' : w.ok ? '✅' : '❌'}</span>
-          <b>{x.tytul}</b>{w && w !== 'trwa' && <span className="meta"> · {w.sekundy} s</span>}
-        </button>
-        {w && w !== 'trwa' && !w.ok && <ul className="spr-p">{w.problemy.map((p, i) => <li key={i}>{p}</li>)}</ul>}
-        {otw === x.id && <div className="spr-d">
-          <p className="meta">{x.opis}</p>
-          {x.zdjecie && <img src="/sprawdzian/kartka-pomiar.jpg" alt="Kartka z pomiaru" className="spr-img" />}
-          <p><span className="meta">{x.rodzaj === 'glos' ? '🎤 Głosówka' : x.rodzaj === 'zdjecie' ? '📷 Zdjęcie z podpisem' : '✍️ Tekst'}:</span> „{x.tekst}”</p>
-          {w && w !== 'trwa' && <>
-            <p><span className="meta">Bot zrozumiał:</span> {w.podsumowanie}{w.pytanie ? <><br /><span className="meta">Pyta:</span> {w.pytanie}</> : null}</p>
-            {w.pozycje.length > 0 && <ul className="poz">{w.pozycje.map((p, i) => <li key={i}>{p}</li>)}</ul>}
-          </>}
-          <button className="btn xs mt6" disabled={w === 'trwa'} onClick={() => jeden(x.id)}>Sprawdź ten jeden</button>
-        </div>}
-      </li>;
-    })}</ul>}
+    <p className="meta">Przykładowe wiadomości puszczone przez prawdziwe AI. Nic nie zapisuje w danych firmy. Płacisz tylko za testy, które puścisz: pierwszy po godzinnej przerwie kosztuje {'ok. ' + usd(m.pierwszy)}, każdy następny {'ok. ' + usd(m.kolejny)}.</p>
+    <div className="zl-seg mt8" role="tablist" aria-label="Model AI do sprawdzenia">{MODELE_SPR.map(x => <button key={x.id} type="button" role="tab" aria-selected={x.id === model} disabled={!!bieg} onClick={() => setModel(x.id)}>{x.nazwa}</button>)}</div>
+    <p className="meta mt6">Wybór modelu działa tylko tutaj, bot na Telegramie się nie zmienia.</p>
+    {MODELE_SPR.some(x => gotowe(wyniki[x.id] ?? {}).length > 0) && <p className="meta mt6">{MODELE_SPR.map(x => <span key={x.id} style={{ display: 'block' }}>{x.nazwa}: {suma(x.id)}</span>)}</p>}
+    {blad && <div className="note bad mt10">{blad} <button className="btn xs" onClick={wczytaj}>Spróbuj ponownie</button></div>}
+    {!lista && !blad && <p className="meta mt10">Wczytuję listę testów…</p>}
+    {lista && <div className="spr-g mt12">{grupy.map(g => {
+      const testy = lista.filter(x => x.grupa === g), ids = testy.map(x => x.id);
+      const ile = ids.filter(id => zazn.has(id)).length;
+      const w = gotowe(Object.fromEntries(ids.map(id => [id, wyn[id]])));
+      const dobre = w.filter(x => x.ok).length;
+      return <details key={g}>
+        <summary>
+          <input type="checkbox" className="zl-cb" checked={ile === ids.length} disabled={!!bieg} ref={el => { if (el) el.indeterminate = ile > 0 && ile < ids.length; }}
+            onClick={e => e.stopPropagation()} onChange={() => zaznacz(ids, ile < ids.length)} aria-label={`Zaznacz grupę: ${g}`} />
+          <b>{g}</b>
+          {w.length > 0 ? <span className={'pill ' + (dobre === w.length ? 'st-gotowa' : 'st-odrzucona')}>{dobre}/{w.length} zaliczone</span> : <span className="meta">{testow(ids.length)}</span>}
+        </summary>
+        <ul className="spr">{testy.map(x => {
+          const w = wyn[x.id], czeka = !!bieg?.includes(x.id) && w === null;
+          return <li key={x.id} className={w && w !== 'trwa' ? (w.ok ? 'ok' : 'zle') : ''}>
+            <div className="spr-w">
+              <input type="checkbox" className="zl-cb" checked={zazn.has(x.id)} disabled={!!bieg} onChange={e => zaznacz([x.id], e.target.checked)} aria-label={`Zaznacz: ${x.tytul}`} />
+              <button type="button" className="lnk spr-h" aria-expanded={otw === x.id} onClick={() => setOtw(otw === x.id ? null : x.id)}>
+                <span>{x.tytul}</span>
+                {w && w !== 'trwa' && <span className={'spr-s ' + (w.ok ? 'ok' : 'zle')}>{w.ok ? '✓ zaliczony' : '✕ niezaliczony'}</span>}
+              </button>
+              <button type="button" className="btn xs" disabled={!!bieg} onClick={() => pusc([x.id])} aria-label={`Sprawdź tylko: ${x.tytul}`}>{w === 'trwa' ? <><Spin />Trwa</> : czeka ? 'Czeka' : w ? 'Powtórz' : 'Sprawdź'}</button>
+            </div>
+            {w && w !== 'trwa' && !w.ok && <ul className="spr-p">{w.problemy.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+            {otw === x.id && <div className="spr-d">
+              <p className="meta">{x.opis}</p>
+              {x.zdjecie && <img src="/sprawdzian/kartka-pomiar.jpg" alt="Kartka z pomiaru" className="spr-img" />}
+              <p><span className="meta">{x.rodzaj === 'glos' ? '🎤 Głosówka' : x.rodzaj === 'zdjecie' ? '📷 Zdjęcie z podpisem' : '✍️ Tekst'}:</span> „{x.tekst}”</p>
+              {w && w !== 'trwa' && <>
+                <p><span className="meta">Bot zrozumiał:</span> {w.podsumowanie}{w.pytanie ? <><br /><span className="meta">Pyta:</span> {w.pytanie}</> : null}</p>
+                {w.pozycje.length > 0 && <ul className="poz">{w.pozycje.map((p, i) => <li key={i}>{p}</li>)}</ul>}
+                <p className="meta">{String(w.sekundy).replace('.', ',')} s{w.koszt != null ? `, ${w.koszt.toFixed(3).replace('.', ',')} $` : ''}</p>
+              </>}
+            </div>}
+          </li>;
+        })}</ul>
+      </details>;
+    })}</div>}
+    {lista && <div className="spr-bar">
+      {bieg ? <button type="button" className="btn pri" disabled><Spin />Sprawdzam… {zrobBieg}/{bieg.length}</button>
+        : <button type="button" className="btn pri" disabled={!wybrane.length} onClick={() => pusc(wybrane)}>{wybrane.length ? `Sprawdź ${testow(wybrane.length)}, ${koszt(wybrane.length)}` : 'Zaznacz testy'}</button>}
+      {!bieg && wybrane.length > 0 && <button type="button" className="btn" onClick={() => setZazn(new Set())}>Odznacz</button>}
+      {!bieg && !wybrane.length && zle.length > 0 && <button type="button" className="btn" onClick={() => pusc(zle)}>Powtórz niezaliczone ({zle.length})</button>}
+      {!bieg && !wybrane.length && <button type="button" className="btn" onClick={() => ask({ title: 'Puścić cały sprawdzian?', text: `${testow(lista.length)}, ${koszt(lista.length)}. Trwa 1–2 minuty.`, yes: 'Puść cały', onYes: () => { pusc(lista.map(x => x.id)); } })}>Puść cały</button>}
+    </div>}
   </div>;
 }
 
