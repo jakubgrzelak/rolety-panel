@@ -1,6 +1,7 @@
 'use client';
 // „Wyślij klientowi”: gotowy tekst oferty do SMS-a, WhatsAppa albo do udostępnienia razem z PDF. Wysyła człowiek ze swojego telefonu.
 import { useEffect, useState } from 'react';
+import { Ikona } from './ikony.tsx';
 import { Btn, api, nrOferty, useP, type Oferta } from './ui.tsx';
 
 /** Numer do linków: „601 234 567” → 48601234567, „+49 170…” zostaje. */
@@ -12,6 +13,7 @@ const numer = (t: string | null) => {
 export function WyslijOferte({ o, zamknij }: { o: Oferta; zamknij: () => void }) {
   const { act, toast } = useP();
   const [tekst, setTekst] = useState<string | null>(null);
+  const [zmiana, setZmiana] = useState(false);
   const [pdf, setPdf] = useState<File | null>(null);
   useEffect(() => {
     api('oferta-tekst', { id: o.id }).then(r => setTekst(r.tekst)).catch(e => { toast(e.message, true); zamknij(); });
@@ -26,18 +28,21 @@ export function WyslijOferte({ o, zamknij }: { o: Oferta; zamknij: () => void })
   const kopiuj = () => navigator.clipboard.writeText(tekst!).then(() => toast('Tekst skopiowany'), () => toast('Nie udało się skopiować. Przytrzymaj tekst i skopiuj ręcznie.', true));
   return <>
     <div className="chg-back" onClick={zamknij} />
-    <div className="chg sheet wyslij" role="dialog" aria-modal="true" aria-label="Wyślij ofertę klientowi">
-      <div className="row between"><b className="big">Wyślij ofertę {nrOferty(o)}</b><button className="btn" onClick={zamknij}>Zamknij</button></div>
-      {tekst == null ? <span className="sk mt8" style={{ height: 140 }} /> : <>
-        <p className="bubble pre wyslij-t">{tekst}</p>
-        <div className="wyslij-p">
-          {tel && <a className="btn pri" href={`sms:+${tel}?&body=${t}`}>SMS</a>}
-          {tel && <a className="btn pri" href={`https://wa.me/${tel}?text=${t}`} target="_blank" rel="noreferrer">WhatsApp</a>}
-          {pdf && <button className="btn" onClick={udostepnij}>Tekst i PDF</button>}
-          <button className="btn" onClick={kopiuj}>Kopiuj tekst</button>
-        </div>
-        {!tel && <p className="meta mt8">Klient nie ma wpisanego numeru telefonu, więc nie ma przycisków SMS i WhatsApp.</p>}
-        {o.status === 'gotowa' && <Btn k={'wys' + o.id} cls="ok wyslij-ok" onClick={async () => { if (await act('wys' + o.id, 'oferta-status', { id: o.id, status: 'wyslana' }, { ok: 'Oznaczona jako wysłana' })) zamknij(); }}>✓ Wysłałem, oznacz ofertę</Btn>}
+    <div className="dodaj wyslij" role="dialog" aria-modal="true" aria-label="Wyślij ofertę klientowi">
+      <div className="dodaj-g"><h2>Jak wysłać ofertę?</h2><button type="button" className="ikb" aria-label="Zamknij" autoFocus onClick={zamknij}><Ikona n="x" /></button></div>
+      <p className="meta">{[o.klient.imie_nazwisko, o.klient.telefon].filter(Boolean).join(', ')}</p>
+      {tekst == null ? <span className="sk" style={{ height: 180 }} /> : <>
+        {zmiana ? <textarea className="in" rows={10} value={tekst} onChange={e => setTekst(e.target.value)} aria-label="Tekst dla klienta" /> : <div className="wyslij-t"><p className="pre">{tekst}</p></div>}
+        <button type="button" className="dz-lnk wyslij-l" onClick={() => setZmiana(!zmiana)}><Ikona n={zmiana ? 'ok' : 'olowek'} s={20} />{zmiana ? 'Gotowe' : 'Zmień tekst'}</button>
+        {pdf && <><button type="button" className="btn duzy pri" onClick={udostepnij}><Ikona n="plik" s={20} />Wyślij PDF z tekstem</button><p className="meta srodek">Telefon zapyta, czym wysłać: WhatsApp, Messenger albo e-mail.</p></>}
+        {tel && <div className="dz-para">
+          <a className={'btn duzy' + (pdf ? '' : ' pri')} href={`https://wa.me/${tel}?text=${t}`} target="_blank" rel="noreferrer">WhatsApp</a>
+          <a className="btn duzy tylko-tel" href={`sms:+${tel}?&body=${t}`}>SMS</a></div>}
+        <div className="dz-para">{!pdf && <a className="btn duzy" href={`/api/oferta/${o.id}/pdf`} target="_blank" rel="noreferrer"><Ikona n="plik" s={20} />Otwórz PDF</a>}<button type="button" className="btn duzy" onClick={kopiuj}>Skopiuj tekst</button></div>
+        {!tel && <p className="meta">Nie ma numeru telefonu klienta, więc nie da się stąd otworzyć WhatsAppa ani SMS-a.</p>}
+        {o.status === 'gotowa' && <div className="wyslij-czy"><b>Czy oferta poszła do klienta?</b><div className="dz-para">
+          <Btn k={'wys' + o.id} cls="duzy ton" onClick={async () => { if (await act('wys' + o.id, 'oferta-status', { id: o.id, status: 'wyslana' }, { ok: 'Zapisane. Przypomnimy, gdy klient się nie odezwie.' })) zamknij(); }}><Ikona n="ok" s={20} />Tak, wysłana</Btn>
+          <button type="button" className="btn duzy" onClick={zamknij}>Jeszcze nie</button></div></div>}
       </>}
     </div>
   </>;
