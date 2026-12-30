@@ -230,10 +230,11 @@ export function Dzis({ d, zadania, wierszZadania }: { d: Data; zadania: (lista: 
 
 /** Szybkie wyceny bez danych klienta: do odszukania, gdy ktoś wróci. */
 function SzybkieWyceny({ d }: { d: Data }) {
-  const { act, go } = useP();
+  const { act, ask, go } = useP();
   const data = (iso: string) => new Date(iso).toLocaleDateString('pl-PL', { timeZone: TZ, day: '2-digit', month: '2-digit' });
   return <Zwin tytul="Szybkie wyceny" n={d.szybkie.length}><ul className="dz-lista">{d.szybkie.map(s => <li key={s.id} className="dz-prosty pion"><div>
     {s.opis.map((o, i) => <div key={i}><b>{o.tytul}</b>{o.szczegoly && <p>{o.szczegoly}</p>}</div>)}
     <p>{dzien(s.wyceniona_at) === dzienPlus(0) ? `dziś ${godz(s.wyceniona_at)}` : dniTemu(s.wyceniona_at)}, zniknie {data(s.zniknie_at)}</p></div>
-    <div className="dz-cena"><b>{zlote(s.brutto, false)}</b><Btn k={'sw' + s.id} cls="duzy" onClick={async () => { const r = await act('sw' + s.id, 'oferta-z-szybkiej', { id: s.id }); if (r?.id) go('oferty', r.id); }}>Zrób ofertę</Btn></div></li>)}</ul></Zwin>;
+    <div className="dz-cena"><b>{zlote(s.brutto, false)}</b><Btn k={'sw' + s.id} cls="duzy" onClick={async () => { const r = await act('sw' + s.id, 'oferta-z-szybkiej', { id: s.id }); if (r?.id) go('oferty', r.id); }}>Zrób ofertę</Btn></div>
+    <button type="button" className="dz-lnk of-usun" onClick={() => ask({ title: `Usunąć wycenę na ${zlote(s.brutto, false)}?`, text: 'Tego nie da się cofnąć.', yes: 'Usuń', no: 'Zostaw', bad: true, onYes: () => act('swu' + s.id, 'szybka-usun', { id: s.id }, { ok: 'Wycena usunięta' }) })}>Usuń wycenę</button></li>)}</ul></Zwin>;
 }

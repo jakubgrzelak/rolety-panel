@@ -11,6 +11,7 @@ import { pool } from '@/lib/db.ts';
 import * as dok from '@/lib/dokumentacja.ts';
 import { przypiszZPanelu } from '@/lib/dokumentacja-bot.ts';
 import * as demo from '@/lib/demo.ts';
+import { coZniknie, usunNaStale, usunSzybka } from '@/lib/usuwanie.ts';
 
 export const maxDuration = 90;   // sprawdzian bota: jedno wywołanie AI ze zdjęciem
 
@@ -99,6 +100,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ action: string
       case 'klient-zapisz': return json({ ok: true, id: await rol.zapiszKlienta(org, who, b) });
       case 'klient-karta': return json(await rol.kartaKlienta(org, String(b.id)));
       case 'klient-szukaj': return json(await rol.szukajKlientow(org, String(b.q ?? '')));
+      // usuwanie na stałe (tylko właściciel; szybką wycenę może skasować też biuro)
+      case 'usun-podglad': owner(); return json(await coZniknie(org, b.rodzaj, String(b.id)));
+      case 'usun': owner(); await usunNaStale(org, who, b.rodzaj, String(b.id)); break;
+      case 'szybka-usun': await usunSzybka(org, who, String(b.id)); break;
       // cennik
       case 'cennik-siatka': return json(await cen.siatkaProduktu(org, String(b.product_id)));
       case 'cennik-cena': await cen.ustawCeneReczna(org, who, String(b.id), b.cena); break;

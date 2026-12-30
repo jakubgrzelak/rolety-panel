@@ -1,6 +1,7 @@
 'use client';
 // Wspólne elementy panelu: typy danych z /api/panel, kontekst akcji, przyciski z loaderem, formaty dat i kwot.
 import { createContext, useContext, useEffect, useState, type RefObject } from 'react';
+import { pytanieUsun, type Rodzaj } from '../lib/usuwanie-tekst.ts';
 
 // ---------- typy ----------
 export interface Task { id: string; title: string; note: string; day: string; starts_at: string | null; duration_min?: number | null; done_at: string | null; done_by: string | null; source: string; auto_key: string | null; assignee_name: string | null; assignee_id?: string | null; assignee_role?: string | null; done_name?: string | null; pilne?: boolean; order_id?: string | null; offer_id?: string | null; zl_nr?: number | null; zl_klient?: string; of_nr?: number | null; of_status?: string; of_klient?: string }
@@ -82,6 +83,16 @@ export function Btn({ k, cls = '', children, disabled, onClick, title }: { k?: s
   const { busy } = useP();
   const b = !!k && busy.has(k);
   return <button type="button" className={'btn ' + cls + (b ? ' busy' : '')} disabled={disabled || b} aria-busy={b} onClick={onClick} title={title}>{b && <Spin />}{children}</button>;
+}
+
+/** „Usuń” na dole karty (tylko właściciel): najpierw pyta serwer, co zniknie, potem człowieka. */
+export function UsunNaStale({ rodzaj, id, tytul, napis, ok, poUsunieciu }: { rodzaj: Rodzaj; id: string; tytul: string; napis: string; ok: string; poUsunieciu: () => void }) {
+  const { act, ask, busy } = useP();
+  const k = 'usun' + id;
+  return <button type="button" className="dz-lnk of-usun" disabled={busy.has(k)} onClick={async () => {
+    const z = await act(k, 'usun-podglad', { rodzaj, id });
+    if (z) ask({ title: tytul, text: pytanieUsun(rodzaj, z, n => zl(n, false)), yes: 'Usuń na stałe', no: 'Zostaw', bad: true, onYes: async () => { if (await act(k, 'usun', { rodzaj, id }, { ok })) poUsunieciu(); } });
+  }}>{napis}</button>;
 }
 
 /** Pole liczbowe: przyjmuje przecinek i kropkę, a wpisany tekst („120,”) zostaje w polu, dopóki ktoś pisze. */

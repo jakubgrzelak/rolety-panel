@@ -438,6 +438,8 @@ input.tc{margin:2px 0 0;width:15px;height:15px;flex:none;accent-color:var(--acc)
 .chg.sheet{left:0;right:0;bottom:0;top:auto;width:auto;max-width:none;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom));animation-name:chg-sheet}
 .chg.sheet .chg-act .btn{flex:1;min-height:44px}
 .chg.sheet .chg-act .chg-undo{flex-basis:100%;text-align:center;margin:4px 0 0}
+.chg.pyt{width:400px;font-size:17px;padding:18px}.chg.pyt .meta{font-size:16px;line-height:1.45}.chg.pyt .btn{flex:1;min-height:48px;font-size:16px}
+.chg.pyt.zle .chg-ic{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad);font-weight:700}
 .chg-back{position:fixed;inset:0;z-index:69;background:rgb(0 0 0 / .28);animation:chg-fade .18s}
 @keyframes chg-in{from{opacity:0;transform:scale(.96) translateY(4px)}to{opacity:1;transform:none}}
 @keyframes chg-up{from{opacity:0;transform:translate(-50%,10px)}to{opacity:1;transform:translateX(-50%)}}

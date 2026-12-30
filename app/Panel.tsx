@@ -21,9 +21,9 @@ function AskBox({ a, close }: { a: Ask; close: () => void }) {
   const [w, setW] = useState('');
   return <>
     <div className="chg-back" onClick={close} />
-    <div className="chg bottom" role="dialog" aria-modal="true">
-      <div className="chg-head"><span className="chg-ic">?</span><span>{a.title}</span></div>
-      {a.text && <p className="meta mt8">{a.text}</p>}
+    <div className={'chg bottom pyt' + (a.bad ? ' zle' : '')} role="dialog" aria-modal="true" aria-label={a.title}>
+      <div className="chg-head"><span className="chg-ic">{a.bad ? '!' : '?'}</span><span>{a.title}</span></div>
+      {a.text && <p className="meta mt8 pre">{a.text}</p>}
       {a.word && <input className="in mt8" value={w} onChange={e => setW(e.target.value)} placeholder={`Wpisz ${a.word}`} autoFocus />}
       <div className="row chg-act">
         <button className={'btn ' + (a.bad ? 'bad' : 'pri')} disabled={!!a.word && w !== a.word} onClick={() => { close(); a.onYes(); }}>{a.yes}</button>

@@ -7,7 +7,7 @@ import { Galeria } from './galeria.tsx';
 import { Ikona } from './ikony.tsx';
 import { WyslijOferte } from './wyslij.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
-import { Btn, PoleLiczba, api, nrOferty, temu, useP, zl, type Data, type Klient, type Oferta, type Pozycja, type WynikPoz, type Wyliczenie } from './ui.tsx';
+import { Btn, UsunNaStale, PoleLiczba, api, nrOferty, temu, useP, zl, type Data, type Klient, type Oferta, type Pozycja, type WynikPoz, type Wyliczenie } from './ui.tsx';
 import { brutto, inneDodatki, montazWCenie, opisGwarancji, opisM2, opisM2Pozycji, opisRabatu, stawkiVat, Z_SUM_SZEF } from '../lib/wycena.ts';
 import { dniTemu } from '../lib/dzis.ts';
 
@@ -154,6 +154,7 @@ function Strona({ o, d }: { o: Oferta; d: Data }) {
         : o.status !== 'anulowana' && <button type="button" className="dz-lnk of-usun" onClick={() => ask({ title: `Anulować ofertę ${nrOferty(o)}?`,
           text: o.status === 'przyjeta' ? 'Oferta przestanie obowiązywać. Zlecenie wróci do etapu oferty tylko wtedy, gdy materiał nie jest jeszcze zamówiony. Jeśli chcesz coś zmienić, użyj raczej „Zmień ofertę”.' : 'Oferta przestanie obowiązywać i zostanie w historii zlecenia.',
           yes: 'Anuluj ofertę', no: 'Zostaw', bad: true, onYes: () => act('anul' + o.id, 'oferta-status', { id: o.id, status: 'anulowana' }, { ok: 'Oferta anulowana' }) })}>Anuluj ofertę</button>}
+      {d.owner && ['anulowana', 'odrzucona'].includes(o.status) && <UsunNaStale rodzaj="oferta" id={o.id} tytul={o.nr ? `Usunąć ofertę nr ${nrOferty(o)}?` : 'Usunąć ten szkic na stałe?'} napis="Usuń ofertę na stałe" ok="Oferta usunięta" poUsunieciu={() => { if (o.order_id) go('zlecenia', o.order_id); else go('dzis'); }} />}
     </div>
 
     <aside className="of-bok">
