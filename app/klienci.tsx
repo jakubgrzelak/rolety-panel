@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Prowadz, Zadzwon, Zwin } from './dzis.tsx';
 import { Ikona } from './ikony.tsx';
 import { OsobaFirma } from './oferta.tsx';
-import { Btn, ETAP_PL, STATUS_OFERTY, api, data as dataPl, useP, useSzeroki, zl, type Data, type KlientRow } from './ui.tsx';
+import { Btn, ETAP_PL, STATUS_OFERTY, UsunNaStale, api, data as dataPl, useP, useSzeroki, zl, type Data, type KlientRow } from './ui.tsx';
 import { doZrobienia } from '../lib/dzis.ts';
 import { stanZlecenia, tekstPasuje, zakonczone } from '../lib/zlecenia.ts';
 
@@ -70,6 +70,7 @@ function KartaKlienta({ id, d }: { id: string; d: Data }) {
       <Zwin tytul="Oferty" n={k.oferty.length}><ul className="dz-lista zl-lista">{k.oferty.map(o => { const jest = d.oferty.some(x => x.id === o.id);
         const tresc = <><b>{o.brutto ? zl(o.brutto, false) : 'Bez ceny'}</b>{jest && <Ikona n="dalej" s={20} />}<span className="opis">{duza(STATUS_OFERTY[o.status])}{o.nr ? `, nr ${o.nr}` : ''}, {dataPl(o.created_at)}</span></>;
         return <li key={o.id}>{jest ? <button type="button" className="zl-wiersz" onClick={() => go('oferty', o.id)}>{tresc}</button> : <div className="zl-wiersz">{tresc}</div>}</li>; })}</ul></Zwin>
+      {d.owner && <UsunNaStale rodzaj="klient" id={k.id} tytul={`Usunąć klienta: ${k.name}?`} napis="Usuń klienta" ok="Klient usunięty" poUsunieciu={() => go('klienci')} />}
     </>}
   </div>;
 }

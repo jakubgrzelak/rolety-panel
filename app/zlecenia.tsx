@@ -7,7 +7,7 @@ import { Galeria } from './galeria.tsx';
 import { Dokumentacja, type Wpis } from './dokumentacja.tsx';
 import { Ikona } from './ikony.tsx';
 import { ZadaniaKarty } from './zadania.tsx';
-import { Btn, useSzeroki, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, useP, zl, type Data, type Zlecenie } from './ui.tsx';
+import { Btn, UsunNaStale, useSzeroki, useZmienEtap, ETAPY, ETAP_PL, STATUS_OFERTY, api, data as dataPl, kiedy, nrOferty, useP, zl, type Data, type Zlecenie } from './ui.tsx';
 import { dniTemu, doZrobienia, dzien, imie, kwota, type Krok } from '../lib/dzis.ts';
 import { FILTRY, KROKI, krokZlecenia, pasuje, stanZlecenia, termin, wFiltrze, zakonczone, type Filtr, type Stan } from '../lib/zlecenia.ts';
 
@@ -230,6 +230,7 @@ function KartaZlecenia({ s, d }: { s: Stan; d: Data }) {
       <Zwin tytul="Historia" zawsze><div className="zl-w">{!karta ? <span className="sk" style={{ height: 60 }} /> : !karta.historia.length ? <p className="meta">Brak wpisów.</p> :
         <ul className="hist">{karta.historia.map((h, i) => <li key={i}><span className="meta">{kiedy(h.at)}</span> {(AKCJA_HIST[h.action] ?? (() => h.action))(h.details)}<small> · {h.actor.replace(/^telegram:/, 'Telegram: ')}</small></li>)}</ul>}</div></Zwin>
     </div>
+    {d.owner && <UsunNaStale rodzaj="zlecenie" id={z.id} tytul={`Usunąć zlecenie nr ${z.nr}${z.client_name ? ', ' + z.client_name : ''}?`} napis="Usuń zlecenie" ok="Zlecenie usunięte" poUsunieciu={() => go('zlecenia')} />}
   </div>;
 }
 
@@ -268,5 +269,6 @@ const AKCJA_HIST: Record<string, (x: any) => string> = {
   'Nowe zlecenie': () => 'Zlecenie utworzone',
   'Zatwierdzono ofertę': x => `Oferta nr ${x?.nr} zatwierdzona${x?.brutto ? ` (${zl(x.brutto, false)})` : ''}`,
   'Dodano do dokumentacji': x => `Dodano do dokumentacji${x?.pliki ? ` (pliki: ${x.pliki})` : ''}`,
+  'Usunięto ofertę': x => `Usunięto ofertę${x?.nr ? ' nr ' + x.nr : ' (szkic)'}`,
   'Status oferty': x => `Oferta${x?.nr ? ' nr ' + x.nr : ''}: ${STATUS_OFERTY[x?.status] ?? x?.status}`,
 };
